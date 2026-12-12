@@ -206,7 +206,12 @@ final class ShareViewModel {
     }
 
     /// Write already-encoded JPEG bytes into the shared container.
-    private static func writeJPEG(_ data: Data) -> String? {
+    ///
+    /// `nonisolated` on purpose: it is called from the detached encode tasks
+    /// above. It touches nothing on the main actor — only `FileManager` and the
+    /// App Group container URL — and `SharedContainerStore` is not actor
+    /// isolated, so no state can race.
+    nonisolated private static func writeJPEG(_ data: Data) -> String? {
         guard let dir = SharedContainerStore.sharedFileDirectory else { return nil }
         let name = "shared-image-\(UUID().uuidString.prefix(8)).jpg"
         do {
