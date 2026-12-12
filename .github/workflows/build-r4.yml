@@ -172,6 +172,11 @@ jobs:
         run: |
           xcodebuild -list -project src/ios/Minis.xcodeproj
           set -o pipefail
+          # Full output goes to a file and is uploaded as an artifact: a
+          # `tail` here hides the one diagnostic that matters, and the compiler
+          # prints diagnostics BEFORE the "Failed frontend command" line, so the
+          # tail only ever keeps the echo of the command itself.
+          set +e
           xcodebuild \
             -project src/ios/Minis.xcodeproj \
             -scheme Minis \
@@ -184,7 +189,15 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            EXPANDED_CODE_SIGN_IDENTITY="" 2>&1 | tail -n 120
+            EXPANDED_CODE_SIGN_IDENTITY="" > xcodebuild.log 2>&1
+          status=$?
+          set -e
+          echo "xcodebuild exit: $status"
+          echo "== diagnostics =="
+          grep -n -E '(^|: )error:|fatal error|Failed frontend command|Please submit a bug report|Stack dump|Undefined symbols|linker command failed|multiple commands produce' xcodebuild.log | head -60 || true
+          echo "== tail =="
+          tail -n 60 xcodebuild.log || true
+          exit $status
 
       - name: Report cache sizes
         if: always()
@@ -343,6 +356,15 @@ jobs:
           name: Minis-dSYMs
           path: build/Minis.xcarchive/dSYMs
           if-no-files-found: warn
+
+      - name: Upload build log
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Minis-xcodebuild-log
+          path: xcodebuild.log
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Upload packages
         uses: actions/upload-artifact@v4
