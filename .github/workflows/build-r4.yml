@@ -274,7 +274,11 @@ jobs:
       # Minis-TrollStore.entitlements and each extension with its own file.
       # Kept separate from the plain IPA: the private keys make an ordinary
       # sideload signer fail.
+      # The unsigned IPA is the primary deliverable and is already built; a
+      # failure while producing the TrollStore variant must not discard it.
       - name: Package TrollStore tipa
+        id: tipa
+        continue-on-error: true
         run: |
           set -e
           rm -rf tipa && mkdir -p tipa
@@ -318,20 +322,30 @@ jobs:
               exit 1
             fi
           fi
-          # iOS 15+ on A12+ kills apps carrying these at launch, with no crash
-          # log (TrollStore README, "Banned entitlements").
-          for banned in dynamic-codesigning com.apple.private.cs.debugger com.apple.private.skip-library-validation; do
-            if grep -q "<key>$banned</key>" "$ENT_DIR/Minis-TrollStore.entitlements"; then
-              echo "::error::Minis-TrollStore.entitlements carries $banned; the app would crash on iOS 15/16"; exit 1
-            fi
-          done
           exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")
           # iOS 15+ package: drop the macOS-style "run unsigned code" keys. They
           # do nothing on iOS (JIT on 15/16 comes from TrollStore's
           # "Open with JIT" = CS_DEBUGGED, which needs only get-task-allow).
+          #
+          # `dynamic-codesigning` must go too: iOS 15+ on A12+ kills an app that
+          # carries it at launch, with no crash log (TrollStore README, "Banned
+          # entitlements"). The source file keeps it because the iOS 14 and
+          # jailbreak variants need it, so the STRIPPED copy is what ships here.
           cp "$ENT_DIR/Minis-TrollStore.entitlements" ent15.plist
           for k in com.apple.security.cs.allow-jit com.apple.security.cs.allow-unsigned-executable-memory dynamic-codesigning; do
             /usr/libexec/PlistBuddy -c "Delete :$k" ent15.plist 2>/dev/null || true
+          done
+          # Validate the plist that is actually used for signing, not the source
+          # file: Minis-TrollStore.entitlements intentionally still carries
+          # dynamic-codesigning for the non-iOS-15 variants, so asserting on it
+          # fails on any correct build (the upstream CI got away with it only
+          # because its entitlements file never had that key).
+          echo "== entitlements to be signed =="
+          plutil -p ent15.plist
+          for banned in dynamic-codesigning com.apple.private.cs.debugger com.apple.private.skip-library-validation; do
+            if grep -q "<key>$banned</key>" ent15.plist; then
+              echo "::error::the iOS 15+ entitlements plist still carries $banned; the app would crash on iOS 15/16"; exit 1
+            fi
           done
           ldid -Sent15.plist "$APP/$exe"
           echo "== main binary entitlements =="
@@ -381,10 +395,12 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Minis-r4-packages
+          # The .tipa is optional here: it needs `ldid`, which is not part of a
+          # stock runner image, and losing it must not lose the IPA.
           path: |
             out/${{ inputs.app_name }}-unsigned.ipa
             out/${{ inputs.app_name }}-TrollStore.tipa
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 30
 
       - name: Publish release
@@ -393,9 +409,12 @@ jobs:
         run: |
           set -e
           tag="ipa-${{ github.run_id }}"
-          gh release create "$tag" \
-            out/${{ inputs.app_name }}-unsigned.ipa \
-            out/${{ inputs.app_name }}-TrollStore.tipa \
+          IPA="out/${{ inputs.app_name }}-unsigned.ipa"
+          TIPA="out/${{ inputs.app_name }}-TrollStore.tipa"
+          ASSETS="$IPA"
+          [ -f "$TIPA" ] && ASSETS="$ASSETS $TIPA"
+          echo "publishing: $ASSETS"
+          gh release create "$tag" $ASSETS \
             --repo "${{ github.repository }}" \
             --target "${{ github.sha }}" \
             --title "Minis Pro 1.8.0 (8) build60-r4 — run ${{ github.run_id }}" \
@@ -413,11 +432,10 @@ jobs:
           - **Tool-result index trap** in AIChatViewModel+ConcurrentTools.
 
           Packages:
-          - $(printf '%s' '${{ inputs.app_name }}')-unsigned.ipa — unsigned, for
-            sideload signers / TrollStore.
-          - $(printf '%s' '${{ inputs.app_name }}')-TrollStore.tipa — ldid-signed
-            with the TrollStore entitlements (no-sandbox, platform-application,
-            device shell). Install with TrollStore on iOS 15+."
+          - MinisPro-unsigned.ipa — unsigned, for sideload signers / TrollStore.
+          - MinisPro-TrollStore.tipa — ldid-signed with the TrollStore
+            entitlements (no-sandbox, platform-application, device shell).
+            Install with TrollStore on iOS 15+."
           echo "Release: https://github.com/${{ github.repository }}/releases/tag/$tag"
 
   # Cheap republish path: no macOS minutes, just move an existing run's
