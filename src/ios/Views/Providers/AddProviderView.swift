@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 // MARK: - AI Data Sharing Consent
@@ -385,6 +386,33 @@ struct AddProviderView: View {
                 showDataSharingConsent = true
             }
         }
+    }
+
+    /// [T-provider-key-paste-button] Read the clipboard ourselves instead of
+    /// relying on the system edit menu.
+    ///
+    /// The API-key field declares `.textContentType(.oneTimeCode)` so AutoFill
+    /// stops treating the surrounding form as a login form, which also means
+    /// iOS puts its own one-time-code affordance in the edit menu instead of the
+    /// ordinary Paste item. This button is the route that does not depend on
+    /// any of that.
+    ///
+    /// Trims whitespace/newlines the same way `saveApiKeyInstance` does, so a
+    /// key copied with a trailing newline pastes cleanly. Also accepts a
+    /// clipboard that only has a URL (some apps put an `sk-…` string there as a
+    /// link), and ignores an empty clipboard rather than clearing the field.
+    private func pasteFromClipboard() {
+        let pb = UIPasteboard.general
+        var candidate = pb.string ?? ""
+        if candidate.isEmpty, let url = pb.url?.absoluteString {
+            candidate = url
+        }
+        let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            errorMessage = AppLocalized("Nothing to paste — the clipboard is empty.")
+            return
+        }
+        apiKeyInput = trimmed
     }
 
     private func handleImport(_ result: Result<URL, Error>) {
@@ -793,6 +821,27 @@ struct AddProviderView: View {
                                 .foregroundColor(.secondary)
                         }
                         .buttonStyle(.plain)
+                        // [T-provider-key-paste-button] An explicit Paste button,
+                        // because the system one is unreliable on this exact
+                        // field: it declares `.textContentType(.oneTimeCode)`
+                        // (see below) so AutoFill treats it as a one-time-code
+                        // box, and iOS then puts its own "paste from Messages"
+                        // affordance in the edit menu instead of the plain Paste
+                        // item. Long-pressing shows the paste banner but inserts
+                        // nothing — reported as "粘贴弹了提示但是没有用".
+                        //
+                        // Reading UIPasteboard directly does not depend on the
+                        // field being the first responder or on AutoFill's menu,
+                        // so it works regardless of what the system decided to
+                        // offer.
+                        Button {
+                            pasteFromClipboard()
+                        } label: {
+                            Image(systemName: CompatSymbol.resolve("doc.on.clipboard"))
+                                .foregroundColor(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(AppLocalized("Paste"))
                     }
                 } header: {
                     Text(AppLocalized("API Key"))

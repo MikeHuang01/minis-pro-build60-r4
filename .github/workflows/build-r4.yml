@@ -348,8 +348,34 @@ jobs:
             fi
           done
           ldid -Sent15.plist "$APP/$exe"
+          # [T-appdata-containers] The iOS 15+ package must end up with EXACTLY
+          # the entitlement set that the working r2 release IPA carries. That
+          # file is vendored (r2-original-release-patches/entitlements.plist) and
+          # was extracted from the shipping build, so it is the ground truth.
+          # A missing com.apple.private.security.storage.AppDataContainers makes
+          # the app lose write access to its own Documents/tmp (rootfs install,
+          # restore scratch) and makes an in-place upgrade look like data loss —
+          # both were reported against a build that omitted it.
           echo "== main binary entitlements =="
           ldid -e "$APP/$exe" || true
+          python3 - "$ENT_DIR/r2-original-release-patches/entitlements.plist" ent15.plist <<'PY'
+          import plistlib, sys
+          want = plistlib.load(open(sys.argv[1], "rb"))
+          have = plistlib.load(open(sys.argv[2], "rb"))
+          missing = sorted(set(want) - set(have))
+          extra = sorted(set(have) - set(want))
+          differing = sorted(k for k in set(want) & set(have) if want[k] != have[k])
+          print("ground truth keys:", len(want), "signed keys:", len(have))
+          if differing:
+              print("::error::entitlement VALUES differ from the proven r2 set:", differing)
+          if missing:
+              print("::error::the signed entitlements are MISSING:", missing)
+          if extra:
+              print("::error::the signed entitlements carry EXTRA keys:", extra)
+          if differing or missing or extra:
+              sys.exit(1)
+          print("entitlements match the proven r2 release set exactly")
+          PY
           cd tipa
           zip -qry "../out/${{ inputs.app_name }}-TrollStore.tipa" Payload
           ls -lh "../out/${{ inputs.app_name }}-TrollStore.tipa"
