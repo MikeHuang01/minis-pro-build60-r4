@@ -274,8 +274,12 @@ jobs:
       # Minis-TrollStore.entitlements and each extension with its own file.
       # Kept separate from the plain IPA: the private keys make an ordinary
       # sideload signer fail.
-      # The unsigned IPA is the primary deliverable and is already built; a
-      # failure while producing the TrollStore variant must not discard it.
+      # The unsigned IPA is the primary deliverable and is already built, so a
+      # TrollStore-only problem must not discard it — but it must not be SILENT
+      # either. `continue-on-error` hides the step's failure from the job
+      # conclusion, and a missing .tipa then only shows up as "the release has
+      # one asset". The guard right after this step turns that back into a hard
+      # failure, so a packaged .tipa is always what the release contains.
       - name: Package TrollStore tipa
         id: tipa
         continue-on-error: true
@@ -358,7 +362,7 @@ jobs:
           # both were reported against a build that omitted it.
           echo "== main binary entitlements =="
           ldid -e "$APP/$exe" || true
-          python3 - "$ENT_DIR/r2-original-release-patches/entitlements.plist" ent15.plist <<'PY'
+          python3 - "$GITHUB_WORKSPACE/r2-original-release-patches/entitlements.plist" ent15.plist <<'PY'
           import plistlib, sys
           want = plistlib.load(open(sys.argv[1], "rb"))
           have = plistlib.load(open(sys.argv[2], "rb"))
@@ -380,6 +384,22 @@ jobs:
           zip -qry "../out/${{ inputs.app_name }}-TrollStore.tipa" Payload
           ls -lh "../out/${{ inputs.app_name }}-TrollStore.tipa"
           shasum -a 256 "../out/${{ inputs.app_name }}-TrollStore.tipa"
+
+      # Turns a silently-dropped .tipa back into a visible failure. Without this
+      # a failed "Package TrollStore tipa" step still reported the job as green
+      # and published an IPA-only release, which reads as "it built" to every
+      # consumer of the release page.
+      - name: Require the TrollStore package
+        if: steps.tipa.outcome != 'skipped'
+        run: |
+          set -e
+          TIPA="out/${{ inputs.app_name }}-TrollStore.tipa"
+          if [ ! -f "$TIPA" ]; then
+            echo "::error::TrollStore packaging failed (step outcome: ${{ steps.tipa.outcome }}) and no .tipa was produced. See the 'Package TrollStore tipa' step for the real error."
+            exit 1
+          fi
+          ls -lh "$TIPA"
+          shasum -a 256 "$TIPA"
 
       - name: Static verification
         run: |
@@ -437,8 +457,14 @@ jobs:
           tag="ipa-${{ github.run_id }}"
           IPA="out/${{ inputs.app_name }}-unsigned.ipa"
           TIPA="out/${{ inputs.app_name }}-TrollStore.tipa"
-          ASSETS="$IPA"
-          [ -f "$TIPA" ] && ASSETS="$ASSETS $TIPA"
+          # Both, always. "Require the TrollStore package" above already turned a
+          # missing .tipa into a failure, so reaching this step without it would
+          # be a bug rather than an acceptable outcome — and publishing an
+          # IPA-only release is precisely the silent half-success that made a
+          # broken build look fine.
+          test -f "$IPA"
+          test -f "$TIPA"
+          ASSETS="$IPA $TIPA"
           echo "publishing: $ASSETS"
           gh release create "$tag" $ASSETS \
             --repo "${{ github.repository }}" \
