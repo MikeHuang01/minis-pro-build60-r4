@@ -1,0 +1,91 @@
+--- a/asbestos/guest-arm64/jit.c
++++ b/asbestos/guest-arm64/jit.c
+@@ -86,6 +86,10 @@
+ static bool dual_map;
+ static _Atomic size_t region_used;
+ static _Atomic bool region_full;   // an allocation failed: what came after runs as gadgets
++// An externally installed region (iOS: prepared by StikDebug/TrollStore) can be
++// smaller than REGION_SIZE, so the bound has to be a variable.
++static size_t region_capacity = REGION_SIZE;
++static bool region_external;
+ 
+ #ifndef ISH_JIT_NO_EMIT   // AOT-only builds never map executable memory
+ static bool map_dual(void) {
+@@ -128,13 +132,29 @@
+ 
+ static uint8_t *region_alloc(size_t bytes) {
+     size_t off = atomic_fetch_add(&region_used, (bytes + 15) & ~(size_t) 15);
+-    if (off + bytes > REGION_SIZE) {
++    if (off + bytes > region_capacity) {
+         region_full = true;
+         return NULL;
+     }
+     return region + off;
+ }
+ 
++// iOS: take an externally prepared RX region plus its writable alias.
++// See jit.h. Must run before the first translation, i.e. before boot.
++void ish_jit_install_region(void *rx, void *rw, size_t bytes) {
++    if (rx == NULL || rw == NULL || bytes < (1u << 20) || bytes > REGION_SIZE)
++        return;
++#ifndef ISH_JIT_NO_EMIT
++    region = rx;
++    rw_delta = (intptr_t) rw - (intptr_t) rx;
++    dual_map = true;
++    region_capacity = bytes;
++    region_external = true;
++    region_used = 0;
++    region_full = false;
++#endif
++}
++
+ // MAP_JIT W^X is per thread and only this thread's fiber runs its native
+ // code, so a thread stays writable across the compiles and links of one
+ // run-loop pass and turns executable again in jit_exec_ready(), right before
+@@ -3466,7 +3486,14 @@
+     bool have_region = false;
+     bool dual = !TARGET_OS_OSX || getenv("ISH_JIT_DUALMAP") != NULL;
+ #ifndef ISH_JIT_NO_EMIT
+-    have_region = dual ? map_dual() : map_jit();
++    if (region_external) {
++        // The app already handed us a prepared region (iOS 26/27, where
++        // mprotect(PROT_EXEC) fails without a debugger).
++        have_region = true;
++        dual_map = true;
++    } else {
++        have_region = dual ? map_dual() : map_jit();
++    }
+ #endif
+     bool have_images = aot_nregistered > 0;
+     if (!have_region && !have_images) {
+--- a/asbestos/guest-arm64/jit.h
++++ b/asbestos/guest-arm64/jit.h
+@@ -35,6 +35,8 @@
+ #ifdef ISH_JIT
+ 
+ #include <stdbool.h>
++#include <stddef.h>
++
+ #include <stdint.h>
+ #include "asbestos/gen.h"
+ 
+@@ -116,5 +118,17 @@
+ // in blocks compiled afterwards (for A/B timing on a device). -1: unknown.
+ int jit_control(const char *cmd, size_t len);
+ 
+-#endif
+-#endif
++// iOS: hand the translator an executable region that an external debugger
++// (StikDebug / TrollStore) has already prepared, plus a writable alias of the
++// same physical pages. Must be called before the first translated block —
++// in practice before ISHKernel boots.
++//
++// On iOS 26/27 an app cannot mprotect anonymous memory to PROT_EXEC, so the
++// internal dual mapping fails and no code is ever translated. This entry point
++// lets the app pass in a region obtained through the debugger instead.
++// rw must alias rx's physical pages; bytes is the usable size (16 KiB pages).
++void ish_jit_install_region(void *rx, void *rw, size_t bytes);
++
++#endif /* ISH_JIT */
++
++#endif /* ASBESTOS_ARM64_JIT_H */

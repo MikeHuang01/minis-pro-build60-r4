@@ -1,0 +1,253 @@
+import Foundation
+import UIKit
+import UniformTypeIdentifiers
+
+/// Processes NSExtensionItems from the share sheet, saves files to the shared
+/// container, and writes a PendingShare for the main app to consume.
+///
+/// Main-actor bound: the view controller reads its state when the time limit
+/// cuts processing short, while a provider load may still be suspended.
+///
+/// [T-share-ext-io-off-main] Every byte-moving step below is deliberately
+/// handed to a detached task. The class is `@MainActor`, so a plain
+/// `FileManager.copyItem` / `UIImage(data:)` / `jpegData(compressionQuality:)`
+/// inside it runs on the extension's MAIN thread — the same thread that has to
+/// repaint the host app's share sheet. Sharing a handful of multi-megabyte
+/// files (the reported case: several 2–6 MB .txt files from Filza, and photos)
+/// then blocked that thread for the whole copy, so the share sheet froze before
+/// Minis was ever asked to open. The extension has an 8 s processing budget
+/// (`ShareViewController.processingLimit`), and `Data(contentsOf:)` on a large
+/// image plus a JPEG re-encode can eat most of it on its own.
+///
+/// Only the bookkeeping (the candidate list) stays on the main actor.
+@MainActor
+final class ShareViewModel {
+    private var pendingItems: [PendingShare.Item] = []
+    private let inlineTextLimit = 1000
+    /// [T-share-one-link] What the providers returned, before the rules in
+    /// `ShareItemRules.reduce` decide what one share keeps.
+    private var candidates: [ShareItemRules.Candidate] = []
+    private var currentGroup = 0
+
+    /// How many items this share produced (after `processExtensionItems`).
+    var itemCount: Int { pendingItems.count }
+
+    /// Process all extension items from the share context.
+    func processExtensionItems(_ extensionItems: [NSExtensionItem]) async {
+        pendingItems.removeAll()
+        candidates.removeAll()
+
+        // Create the transfer directory once, before any copy needs it.
+        if let dir = SharedContainerStore.sharedFileDirectory {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+
+        for (group, extensionItem) in extensionItems.enumerated() {
+            guard let attachments = extensionItem.attachments else { continue }
+            currentGroup = group
+
+            for provider in attachments {
+                if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
+                    await processURL(provider)
+                } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
+                    await processText(provider)
+                } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+                    await processImage(provider)
+                } else if provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) {
+                    await processVideo(provider)
+                } else if provider.hasItemConformingToTypeIdentifier(UTType.item.identifier) {
+                    await processFile(provider)
+                }
+            }
+        }
+        finalizeItems()
+    }
+
+    /// [T-share-one-link] Apply the rules, then turn what is left into items.
+    /// Also called when processing is cut short by the extension's time limit,
+    /// so whatever was loaded by then is still delivered.
+    func finalizeItems() {
+        let kept = ShareItemRules.reduce(candidates)
+        if kept.count != candidates.count {
+            NSLog("[ShareExt] rules kept %d of %d loaded values", kept.count, candidates.count)
+        }
+        pendingItems = kept.compactMap { candidate in
+            switch candidate.source {
+            case .attachment:
+                return .init(kind: .attachment, value: candidate.value)
+            case .webURL:
+                return .init(kind: .inlineText, value: candidate.value)
+            case .text:
+                guard candidate.value.count > inlineTextLimit else {
+                    return .init(kind: .inlineText, value: candidate.value)
+                }
+                let fileName = "shared-text-\(UUID().uuidString.prefix(8)).txt"
+                guard let dir = SharedContainerStore.sharedFileDirectory else { return nil }
+                // Written synchronously on purpose: `save()` runs immediately
+                // after this and the main app may read the file as soon as the
+                // request completes, so a deferred write would race it. The
+                // string is already in memory, so this is a disk write only —
+                // the expensive work (image decode + JPEG re-encode) is what
+                // the off-main helpers below exist for.
+                try? candidate.value.write(to: dir.appendingPathComponent(fileName),
+                                           atomically: true, encoding: .utf8)
+                return .init(kind: .attachment, value: fileName)
+            }
+        }
+    }
+
+    private func add(_ source: ShareItemRules.Candidate.Source, _ value: String) {
+        candidates.append(.init(source: source, value: value, group: currentGroup))
+    }
+
+    /// Save pending share and return true on success.
+    /// [T-share-buffer-merge] MERGE with any unconsumed previous share instead
+    /// of overwriting it. Rapid consecutive shares (user shares screenshot A,
+    /// then B a few seconds later, before the main app ran
+    /// processPendingShare) used to silently lose A: this save() replaced the
+    /// App Group record wholesale. Attachment file names are UUID-suffixed so
+    /// the merged item lists never collide on disk. The 300s window matches
+    /// checkForPendingShare's staleness cutoff; anything older is abandoned
+    /// content whose files the main app will clean up.
+    func save() -> Bool {
+        guard !pendingItems.isEmpty else { return false }
+        var items = pendingItems
+        if let existing = SharedContainerStore.loadPendingShare(),
+           Date().timeIntervalSince(existing.timestamp) < 300 {
+            NSLog("[ShareExt] save: merging %d existing unconsumed items with %d new",
+                  existing.items.count, pendingItems.count)
+            // [T-share-one-link] The same link shared twice in a row stays one line.
+            items = ShareItemRules.merge(existing: existing.items, new: items)
+        }
+        let share = PendingShare(items: items, timestamp: Date())
+        SharedContainerStore.savePendingShare(share)
+        return true
+    }
+
+    // MARK: - Processors
+
+    private func processURL(_ provider: NSItemProvider) async {
+        guard let item = try? await provider.loadItem(forTypeIdentifier: UTType.url.identifier),
+              let url = item as? URL else { return }
+
+        // file:// URLs are local files — treat as file attachment, not inline text
+        if url.isFileURL {
+            if let name = await Self.copyFileToShared(from: url) {
+                add(.attachment, name)
+            }
+            return
+        }
+
+        add(.webURL, url.absoluteString)
+    }
+
+    private func processText(_ provider: NSItemProvider) async {
+        guard let item = try? await provider.loadItem(forTypeIdentifier: UTType.plainText.identifier),
+              let text = item as? String else { return }
+
+        // Long text becomes a file in `finalizeItems`, after the rules ran.
+        add(.text, text)
+    }
+
+    private func processImage(_ provider: NSItemProvider) async {
+        guard let item = try? await provider.loadItem(forTypeIdentifier: UTType.image.identifier) else { return }
+
+        // Decoding and re-encoding a full-size photo is the single most
+        // expensive thing this extension can do, so it happens off-main.
+        let fileName: String? = await Task.detached(priority: .userInitiated) {
+            var image: UIImage?
+            if let uiImage = item as? UIImage {
+                image = uiImage
+            } else if let imageData = item as? Data {
+                image = UIImage(data: imageData)
+            } else if let url = item as? URL, let data = try? Data(contentsOf: url) {
+                image = UIImage(data: data)
+            }
+            guard let image,
+                  let dir = SharedContainerStore.sharedFileDirectory,
+                  let jpegData = image.jpegData(compressionQuality: 0.85) else { return nil }
+            let name = "shared-image-\(UUID().uuidString.prefix(8)).jpg"
+            do {
+                try jpegData.write(to: dir.appendingPathComponent(name))
+                return name
+            } catch {
+                NSLog("[ShareExt] image write failed: %@", error.localizedDescription)
+                return nil
+            }
+        }.value
+
+        if let fileName { add(.attachment, fileName) }
+    }
+
+    private func processVideo(_ provider: NSItemProvider) async {
+        guard let item = try? await provider.loadItem(forTypeIdentifier: UTType.movie.identifier),
+              let url = item as? URL else { return }
+
+        let ext = url.pathExtension.lowercased()
+        let suffix = ext.isEmpty ? "mov" : ext
+        let fileName = "shared-video-\(UUID().uuidString.prefix(8)).\(suffix)"
+        if await Self.copy(from: url, toFileName: fileName) {
+            add(.attachment, fileName)
+        }
+    }
+
+    private func processFile(_ provider: NSItemProvider) async {
+        guard let item = try? await provider.loadItem(forTypeIdentifier: UTType.item.identifier),
+              let url = item as? URL else { return }
+
+        let fileName = "shared-\(UUID().uuidString.prefix(8))_\(url.lastPathComponent)"
+        if await Self.copy(from: url, toFileName: fileName) {
+            add(.attachment, fileName)
+        }
+    }
+
+    // MARK: - Off-main file work
+
+    /// Copy a local file URL into the shared container, off the main thread.
+    /// Images go through the JPEG pipeline so downstream sends stay small.
+    private static func copyFileToShared(from url: URL) async -> String? {
+        let ext = url.pathExtension.lowercased()
+        let isImage = ["jpg", "jpeg", "png", "gif", "webp", "heic"].contains(ext)
+
+        if isImage {
+            let jpegName: String? = await Task.detached(priority: .userInitiated) {
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                guard let data = try? Data(contentsOf: url),
+                      let image = UIImage(data: data),
+                      let dir = SharedContainerStore.sharedFileDirectory,
+                      let jpegData = image.jpegData(compressionQuality: 0.85) else { return nil }
+                let name = "shared-image-\(UUID().uuidString.prefix(8)).jpg"
+                do {
+                    try jpegData.write(to: dir.appendingPathComponent(name))
+                    return name
+                } catch {
+                    NSLog("[ShareExt] image write failed: %@", error.localizedDescription)
+                    return nil
+                }
+            }.value
+            // A file the image pipeline could not read is still a valid
+            // attachment; fall through to the plain copy instead of dropping it.
+            if let jpegName { return jpegName }
+        }
+
+        let fileName = "shared-\(UUID().uuidString.prefix(8))_\(url.lastPathComponent)"
+        return await copy(from: url, toFileName: fileName) ? fileName : nil
+    }
+
+    /// Plain byte copy into the shared container, off the main thread.
+    private static func copy(from url: URL, toFileName fileName: String) async -> Bool {
+        await Task.detached(priority: .userInitiated) {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            guard let dir = SharedContainerStore.sharedFileDirectory else { return false }
+            do {
+                try FileManager.default.copyItem(at: url, to: dir.appendingPathComponent(fileName))
+                return true
+            } catch {
+                NSLog("[ShareExt] copy failed for %@: %@", url.lastPathComponent, error.localizedDescription)
+                return false
+            }
+        }.value
+    }
+}

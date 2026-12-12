@@ -1,0 +1,33 @@
+{
+  "app": {"bundle_id": "com.openminis.app", "short_version": "1.8.0", "build": "7"},
+  "upstream": {
+    "repository": "https://github.com/OpenMinis/OpenMinis.git",
+    "tag": "1.15",
+    "commit": "6eda5523a9c14fa8edc4fd9fb72e643fe47f23be"
+  },
+  "ci_snapshot": {
+    "repository": "https://github.com/3173270152/minis-ci-build.git",
+    "commit": "c312d5e4f72ba8402968c3ea76c91e511165e625",
+    "feature_patch_sha256": "aaba3103af8c474fdd650ab135b752919c625cb6f5bf229864545ffc6200771e",
+    "feature_patch_applied": true,
+    "apply_reject_files": 0,
+    "app_group_fallback_applied": true,
+    "app_group_helper_sha256": "a3dd3da1bd564cca00f4c79db55fe5d4024f90746d975e3ae9b24b4ddb4dc09e",
+    "ish_jit_patch_sha256": "3b321cce5280e6641efd307f09bc8525e433e837cbe9787b6b60182bed4edbc7"
+  },
+  "dependencies": {
+    "ish_arm64_repository": "https://github.com/OpenMinis/ish-arm64.git",
+    "ish_arm64_commit": "c5c264da19148512167aa493d7bd4e50aae1b74e",
+    "ish_jit_patch_applied": true,
+    "proot_repository": "https://github.com/OpenMinis/proot.git",
+    "proot_commit": "8b31a69345730692f2f49a88694fdcaec78b2031"
+  },
+  "r2_overlay": {
+    "repository": "https://github.com/wuchuanchuan1-hue/minis-pro.git",
+    "tag": "v1.8.0-build60-r2",
+    "commit": "e66aa20dea2dbe39dad6cb074f1d73291508f57e",
+    "note": "Release fixes are binary patches; upstream did not publish full Swift source for the r2 binary"
+  },
+  "r2_ipa_sha256": "512462e2f44cd70ca6777115ef5aff56f56e67a6ede12638ce2baa11c056e833",
+  "r2_ipa_runtime_tested": false
+}

@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!--
+	  Entitlements for TrollStore / jailbroken installs only.
+
+	  DO NOT ship this file with an App Store build: platform-application,
+	  no-sandbox and dynamic-codesigning are private/undocumented, and AMFI
+	  rejects them on a normally-provisioned app. Use it by pointing the build
+	  configuration's CODE_SIGN_ENTITLEMENTS at this file for the JB/TrollStore
+	  variant, signing with ldid -S<this file>.
+
+	  What each key buys:
+	    platform-application            - run as a platform binary; prerequisite
+	                                      for the executable-memory routes below
+	    com.apple.private.security.no-sandbox - read paths outside the container
+	                                      (system file reading, plan §2.4)
+	    dynamic-codesigning             - honour mmap/mprotect PROT_EXEC without a
+	                                      debugger (TrollStore path)
+	    com.apple.security.cs.allow-jit - same, via the public spelling
+	    allow-unsigned-executable-memory- legacy alias some jailbreaks still check
+	    disable-library-validation      - load the bundled dylibs/frameworks
+	    get-task-allow                  - lets a debugger attach (StikDebug path)
+	    com.apple.developer.kernel.increased-memory-limit - higher jetsam ceiling;
+	                                      the JIT region is real dirty memory
+	    com.apple.private.persona-mgmt  - spawn device-shell children as root
+	                                      (persona uid 0, TrollStore root route)
+	    (no container-required key: TrollStore documents no-sandbox alone
+	     as the unsandboxing route that still keeps the app's data
+	     container; container-required = true forced the sandboxed
+	     container profile back on and undid no-sandbox.)
+	-->
+	<key>platform-application</key>
+	<true/>
+	<key>com.apple.private.security.no-sandbox</key>
+	<true/>
+	<key>dynamic-codesigning</key>
+	<true/>
+	<key>com.apple.security.cs.allow-jit</key>
+	<true/>
+	<key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+	<true/>
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
+	<key>get-task-allow</key>
+	<true/>
+	<key>com.apple.developer.kernel.increased-memory-limit</key>
+	<true/>
+	<key>com.apple.private.persona-mgmt</key>
+	<true/>
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.com.openminis.app</string>
+	</array>
+</dict>
+</plist>

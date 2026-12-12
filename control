@@ -1,0 +1,9 @@
+Package: com.openminis.app
+Name: Minis Pro
+Version: 1.6.0
+Architecture: iphoneos-arm64
+Description: AI agent app with an embedded ARM64 Linux shell (iSH-ARM64)
+Maintainer: OpenMinis
+Author: OpenMinis
+Section: Applications
+Depends: firmware (>= 14.0)
