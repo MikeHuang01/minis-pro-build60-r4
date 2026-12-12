@@ -84,8 +84,12 @@ enum KernelBootThread {
             return
         }
         // Not settled yet: either start the boot, or join the one in flight.
-        let waiting = { (result: KernelBootOutcome) in
-            Task { @MainActor in completion(result) }
+        // The closure must be `Void`-returning; `Task { … }` returns a Task, so
+        // the body has to be a statement, not an expression.
+        let waiting: (KernelBootOutcome) -> Void = { result in
+            Task { @MainActor in
+                completion(result)
+            }
         }
         waiters.append(waiting)
         guard !started else {

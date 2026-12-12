@@ -1753,7 +1753,7 @@ enum BackgroundToolRegistry {
     private static var entries: [String: Entry] = [:]
 
     static func insert(_ id: String, title: String = "", sessionId: String? = nil,
-                       task: Task<ToolExecOutcome, Never>? = nil) {
+                       task: Task<AIChatViewModel.ToolExecOutcome, Never>? = nil) {
         lock.lock()
         entries[id] = Entry(id: id, title: title, sessionId: sessionId, startedAt: Date(),
                             cancel: { task?.cancel() })

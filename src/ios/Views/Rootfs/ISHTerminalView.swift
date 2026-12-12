@@ -317,11 +317,14 @@ class ISHTerminalViewModel: ObservableObject {
         // involved because the terminal owns its own start sequence.
         if !ISHKernel.shared.isBooted {
             logger.info("[StartShell] booting the kernel on the dedicated boot thread")
+            // `logger` is an instance property, so a non-escaping closure that
+            // only needs it is cleaner without capturing `self` at all.
+            let bootLog = logger
             KernelBootThread.perform(work: {
                 let installStart = CFAbsoluteTimeGetCurrent()
                 do {
                     try RootfsManager.shared.installIfNeeded()
-                    logger.info("[StartShell] installIfNeeded: \(String(format: "%.1f", (CFAbsoluteTimeGetCurrent() - installStart) * 1000))ms")
+                    bootLog.info("[StartShell] installIfNeeded: \(String(format: "%.1f", (CFAbsoluteTimeGetCurrent() - installStart) * 1000))ms")
                 } catch {
                     return .failed("Failed to install rootfs: \(error.localizedDescription)")
                 }
@@ -329,7 +332,7 @@ class ISHTerminalViewModel: ObservableObject {
                 let bootStart = CFAbsoluteTimeGetCurrent()
                 let rootPath = RootfsManager.shared.rootfsPath.path
                 let err = ISHKernel.shared.boot(withRootPath: rootPath)
-                logger.info("[StartShell] boot: \(String(format: "%.1f", (CFAbsoluteTimeGetCurrent() - bootStart) * 1000))ms")
+                bootLog.info("[StartShell] boot: \(String(format: "%.1f", (CFAbsoluteTimeGetCurrent() - bootStart) * 1000))ms")
                 if err < 0 {
                     return .failed("Failed to boot kernel: \(err)")
                 }
