@@ -152,31 +152,70 @@ final class ShareViewModel {
     private func processImage(_ provider: NSItemProvider) async {
         guard let item = try? await provider.loadItem(forTypeIdentifier: UTType.image.identifier) else { return }
 
-        // Decoding and re-encoding a full-size photo is the single most
-        // expensive thing this extension can do, so it happens off-main.
+        // Reduce the provider's payload to a value the detached task may carry
+        // BEFORE leaving the main actor. Decoding and re-encoding a full-size
+        // photo is the single most expensive thing this extension does, so none
+        // of it may happen here on the main actor — `UIImage.jpegData` included.
+        let payload: ImagePayload?
+        if let image = item as? UIImage {
+            payload = .image(ImageBox(image))
+        } else if let data = item as? Data {
+            payload = .encodedData(data)
+        } else if let url = item as? URL {
+            payload = .fileURL(url)
+        } else {
+            payload = nil
+        }
+        guard let payload else { return }
+
         let fileName: String? = await Task.detached(priority: .userInitiated) {
-            var image: UIImage?
-            if let uiImage = item as? UIImage {
-                image = uiImage
-            } else if let imageData = item as? Data {
-                image = UIImage(data: imageData)
-            } else if let url = item as? URL, let data = try? Data(contentsOf: url) {
+            let image: UIImage?
+            switch payload {
+            case .image(let box):
+                image = box.image
+            case .encodedData(let data):
                 image = UIImage(data: data)
+            case .fileURL(let url):
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                image = (try? Data(contentsOf: url)).flatMap { UIImage(data: $0) }
             }
-            guard let image,
-                  let dir = SharedContainerStore.sharedFileDirectory,
-                  let jpegData = image.jpegData(compressionQuality: 0.85) else { return nil }
-            let name = "shared-image-\(UUID().uuidString.prefix(8)).jpg"
-            do {
-                try jpegData.write(to: dir.appendingPathComponent(name))
-                return name
-            } catch {
-                NSLog("[ShareExt] image write failed: %@", error.localizedDescription)
-                return nil
-            }
+            guard let image, let jpeg = image.jpegData(compressionQuality: 0.85) else { return nil }
+            return Self.writeJPEG(jpeg)
         }.value
 
         if let fileName { add(.attachment, fileName) }
+    }
+
+    /// What the provider handed us, narrowed to something a detached task may
+    /// legally carry.
+    private enum ImagePayload: Sendable {
+        case image(ImageBox)
+        case encodedData(Data)
+        case fileURL(URL)
+    }
+
+    /// `UIImage` is immutable once decoded and only ever read here (a
+    /// `jpegData` encode), so carrying it across the actor boundary is safe
+    /// even though the type is not itself `Sendable`. It has to be carried,
+    /// not encoded early: encoding it on the main actor is exactly the cost
+    /// this fix removes.
+    private struct ImageBox: @unchecked Sendable {
+        let image: UIImage
+        init(_ image: UIImage) { self.image = image }
+    }
+
+    /// Write already-encoded JPEG bytes into the shared container.
+    private static func writeJPEG(_ data: Data) -> String? {
+        guard let dir = SharedContainerStore.sharedFileDirectory else { return nil }
+        let name = "shared-image-\(UUID().uuidString.prefix(8)).jpg"
+        do {
+            try data.write(to: dir.appendingPathComponent(name))
+            return name
+        } catch {
+            NSLog("[ShareExt] image write failed: %@", error.localizedDescription)
+            return nil
+        }
     }
 
     private func processVideo(_ provider: NSItemProvider) async {
@@ -215,16 +254,8 @@ final class ShareViewModel {
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                 guard let data = try? Data(contentsOf: url),
                       let image = UIImage(data: data),
-                      let dir = SharedContainerStore.sharedFileDirectory,
                       let jpegData = image.jpegData(compressionQuality: 0.85) else { return nil }
-                let name = "shared-image-\(UUID().uuidString.prefix(8)).jpg"
-                do {
-                    try jpegData.write(to: dir.appendingPathComponent(name))
-                    return name
-                } catch {
-                    NSLog("[ShareExt] image write failed: %@", error.localizedDescription)
-                    return nil
-                }
+                return Self.writeJPEG(jpegData)
             }.value
             // A file the image pipeline could not read is still a valid
             // attachment; fall through to the plain copy instead of dropping it.
