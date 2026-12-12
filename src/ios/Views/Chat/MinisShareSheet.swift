@@ -157,7 +157,7 @@ final class MinisPDFScrollView: UIScrollView {
         pageView.layer.cornerRadius = 4
         pageView.clipsToBounds = true
         addSubview(pageView)
-        pageLabel.font = .preferredFont(forTextStyle: .caption)
+        pageLabel.font = UIFont.preferredFont(forTextStyle: .caption1)
         pageLabel.textColor = .secondaryLabel
         pageLabel.textAlignment = .center
         pageLabel.backgroundColor = UIColor.secondarySystemBackground.withAlphaComponent(0.9)

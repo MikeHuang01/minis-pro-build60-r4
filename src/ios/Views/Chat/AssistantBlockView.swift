@@ -3157,7 +3157,7 @@ enum ParticleDissolve {
                 count += 1
                 if count > 900 { break }
                 let p = CALayer()
-                p.frame = CGRect(x: x, y: y, width: 1.8, height: 1.8)
+                p.frame = CGRect(x: CGFloat(x), y: CGFloat(y), width: 1.8, height: 1.8)
                 p.cornerRadius = 0.9
                 p.backgroundColor = color.cgColor
                 container.addSublayer(p)

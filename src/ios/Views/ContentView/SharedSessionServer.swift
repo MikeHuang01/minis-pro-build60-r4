@@ -19,6 +19,7 @@
 
 import Foundation
 import Network
+import SwiftUI
 import UIKit
 
 final class SharedSessionServer: ObservableObject {
