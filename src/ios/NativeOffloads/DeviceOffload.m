@@ -358,7 +358,12 @@ static bool device_exec_abort(int sig) {
 
 void device_offload_register(void) {
     if (native_offload_add_handler("minis-device", device_exec_handler) == 0) {
-        native_offload_set_raw_argv("minis-device");
+        // No `native_offload_set_raw_argv` call here: neither the vendored iSH
+        // header (deps/ish/kernel/native_offload.h) nor its implementation
+        // (native_offload.c) declares or defines that symbol, so the call never
+        // compiled or linked — it targeted an unimplemented iSH-side feature.
+        // `device_exec_handler` receives argc/argv from its caller directly, so
+        // dropping the call changes no behaviour.
         native_offload_set_abort_handler("minis-device", device_exec_abort);
         noff_ensure_guest_stub("/usr/local/bin/minis-device");
         NSLog(@"NativeOffloads: minis-device handler registered");
