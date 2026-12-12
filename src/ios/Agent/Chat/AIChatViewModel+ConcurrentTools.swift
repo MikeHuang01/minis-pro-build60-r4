@@ -1717,6 +1717,45 @@ extension AIChatViewModel {
         )
     }
 
+    /// [T-background-fold-readable] Turn a `<agent_callback kind="background">`
+    /// envelope into the plain text that belongs inside a tool result.
+    ///
+    /// `takeQueuedBackgroundResults` hands back whole envelopes, but they are
+    /// folded into a user-role message that ALSO carries ordinary tool output.
+    /// A callback is only recognised (and drawn as a card) when the message
+    /// text STARTS with `<agent_callback `, which is never true there — so the
+    /// raw XML used to reach the transcript verbatim, and users saw literal
+    /// `…</output></agent_callback>` after stopping and resuming a turn.
+    ///
+    /// What the model needs is the output, which `callback.body` already holds.
+    /// Returns the text unchanged when it is not an envelope, so an unexpected
+    /// shape degrades to the old behaviour instead of dropping content.
+    ///
+    /// `nonisolated` because the caller runs inside the agent loop's background
+    /// context, outside the `MainActor.run` block that fetched these strings.
+    /// `AIChatViewModel` is `@MainActor`, so without this the method would be
+    /// main-actor isolated and the call would not compile (the same mistake as
+    /// the share extension's `writeJPEG`). It touches no isolated state — only
+    /// pure string work plus `AgentCallback`, which is not actor bound.
+    nonisolated static func readableBackgroundResult(from text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard AgentCallback.isCallbackText(trimmed),
+              let callback = AgentCallback.parse(trimmed) else {
+            return text
+        }
+        var lines: [String] = []
+        // A short header: inside a tool result nothing else says where this came
+        // from, so a bare output dump would read as if the main command printed it.
+        let status = AgentCallback.localizedStatus(callback.status)
+        let elapsed = callback.elapsed.map { ", \($0)" } ?? ""
+        lines.append("[Background task \(callback.jobId) — \(status)\(elapsed)]")
+        if let summary = callback.summary, !summary.isEmpty {
+            lines.append(summary)
+        }
+        lines.append(callback.body)
+        return lines.joined(separator: "\n")
+    }
+
     /// [T-background-task-callback] Finished background tasks still waiting
     /// in the queue, taken out so the running loop can hand them to the model
     /// inside the tool result it is about to send — the model learns at once

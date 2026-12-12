@@ -169,7 +169,26 @@ struct AgentCallback: Equatable {
         // the instruction being injected, not a result or a progress note.
         let bodyTag = Self.bodyTag(for: kind)
         lines.append("<\(bodyTag)>")
-        lines.append(body)
+        // [T-agent-callback-body-escape] ESCAPE the payload, exactly like
+        // `summary` and `other_sub_agents` above.
+        //
+        // The body is a tool's raw output (shell text, file contents, an agent's
+        // answer) and therefore routinely contains `<`, `>` and `&`. Writing it
+        // unescaped produced envelopes that `parse` could not read back:
+        //   * a body containing a literal `</output>` (or any body whose own
+        //     text ends with the closing tag of its element) made `element()`'s
+        //     `.backwards` search land on the WRONG closing tag, so the body was
+        //     truncated or the parse failed outright;
+        //   * an unbalanced `<` in shell output could hide the real close.
+        // A failed parse is not cosmetic: `ChatMessage.agentCallback` returns
+        // nil for it, so the envelope renders as an ordinary left-aligned text
+        // bubble — the raw XML the user sees after resuming a stopped turn
+        // ("对话工作到一半暂停再继续，上面会出现这种文字").
+        //
+        // Parsing already unescapes the body (`element(...).map(unescapeText)`),
+        // so round-tripping is symmetric and older unescaped envelopes still
+        // parse: `unescapeText` is a no-op on text that has no entities.
+        lines.append(Self.escapeText(body))
         lines.append("</\(bodyTag)>")
         lines.append("</\(Self.tag)>")
         return lines.joined(separator: "\n")
@@ -199,7 +218,13 @@ struct AgentCallback: Equatable {
         // [T-scheduled-task-card] `prompt` for a scheduled firing: the body is
         // the instruction being injected, not a result or a progress note.
         let bodyTag = Self.bodyTag(for: kind)
-        let body = element(bodyTag, in: inner) ?? String(inner).trimmingCharacters(in: .whitespacesAndNewlines)
+        // [T-agent-callback-body-escape] Unescape to mirror `xml`, which now
+        // escapes the payload. Dropping the escape on the parse side would show
+        // `&lt;` / `&amp;` to the user in every callback card; keeping it here
+        // means an old envelope (written before the escape existed) is still
+        // read correctly, because `unescapeText` leaves entity-free text alone.
+        let body = element(bodyTag, in: inner).map(unescapeText)
+            ?? String(inner).trimmingCharacters(in: .whitespacesAndNewlines)
         var identityPayload: [String: Any] = [:]
         for key in identityAttrs { if let v = attrs[key] { identityPayload[key] = v } }
         if let tier = attrs["model"] { identityPayload["tier_used"] = tier }

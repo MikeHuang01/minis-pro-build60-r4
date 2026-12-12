@@ -2199,10 +2199,28 @@ extension AIChatViewModel {
             // [T-background-task-callback] Background tasks that finished while
             // this batch ran ride along with its results, so the model knows
             // right away instead of after its turn ends.
+            //
+            // [T-background-fold-readable] Fold in a READABLE summary, not the
+            // raw `<agent_callback …>` envelope.
+            //
+            // The envelope is written for the standalone-callback path, where
+            // it arrives as its own user message and `ChatMessage.agentCallback`
+            // recognises it (prefix test) and draws a callback card. Folded into
+            // a tool result it is just a `.text` part of a user message that
+            // begins with ordinary tool output, so:
+            //   * the prefix test fails, no card is drawn, and
+            //   * nothing anywhere stripped the XML back out,
+            // which is why users saw literal `…</output></agent_callback>` text
+            // in the transcript after a turn was stopped and resumed (the
+            // background task finished during that window and got folded in).
+            // The model does not need the envelope: what it acts on is the tool
+            // output, which the summary below already carries in full.
             let finishedBackground = await MainActor.run { self.takeQueuedBackgroundResults() }
             if !finishedBackground.isEmpty {
                 logger.info("[BackgroundTool] folded \(finishedBackground.count) finished background task(s) into the tool result")
-                for text in finishedBackground { toolResultParts.append(.text(text)) }
+                for text in finishedBackground {
+                    toolResultParts.append(.text(Self.readableBackgroundResult(from: text)))
+                }
             }
 
             // Add tool results as a user message
