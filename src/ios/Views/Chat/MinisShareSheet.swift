@@ -353,7 +353,6 @@ private final class MinisPDFTiledCanvasView: UIView {
             tiled.tileSize = CGSize(width: 512, height: 512)
             tiled.levelsOfDetail = 1
             tiled.levelsOfDetailBias = 4
-            tiled.fadeDuration = 0.08
             tiled.contentsScale = UIScreen.main.scale
         }
     }
