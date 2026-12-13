@@ -67,6 +67,10 @@ let block = String(model[b.lowerBound..<e.upperBound])
 let plannerSource = source("Agent/MessageList/ToolFoldPlanner.swift")
 guard let pe = plannerSource.range(of: "// END ToolFoldPlanner") else { print("❌ planner block not found"); exit(1) }
 let planner = String(plannerSource[..<pe.lowerBound])
+guard let styleStart = plannerSource.range(of: "enum ToolCallStyle: String, CaseIterable {") else {
+    print("❌ ToolCallStyle definition not found"); exit(1)
+}
+let toolCallStyle = String(plannerSource[styleStart.lowerBound...])
 
 let tests = #"""
 var fails = 0
@@ -327,7 +331,7 @@ exit(fails == 0 ? 0 : 1)
 let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("chat-share-\(UUID().uuidString)")
 try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
 defer { try? FileManager.default.removeItem(at: tmp) }
-try ("import Foundation\nimport CoreGraphics\n" + block + "\n" + planner).write(to: tmp.appendingPathComponent("model.swift"), atomically: true, encoding: .utf8)
+try ("import Foundation\nimport CoreGraphics\n" + block + "\n" + planner + "\n" + toolCallStyle).write(to: tmp.appendingPathComponent("model.swift"), atomically: true, encoding: .utf8)
 try ("import Foundation\nimport CoreGraphics\n" + tests).write(to: tmp.appendingPathComponent("main.swift"), atomically: true, encoding: .utf8)
 let bin = tmp.appendingPathComponent("t")
 
