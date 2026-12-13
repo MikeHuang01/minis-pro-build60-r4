@@ -384,7 +384,16 @@ private final class MinisPDFTiledCanvasView: UIView {
             context.setFillColor(UIColor.white.cgColor)
             context.fill(pageFrame.rect)
             context.clip(to: pageFrame.rect)
-            let transform = page.getDrawingTransform(.mediaBox, rect: pageFrame.rect,
+
+            // `UIView.draw(_:)`'s graphics context uses UIKit's y-down device
+            // coordinates. Build a local y-up page coordinate system first,
+            // then ask Core Graphics for the PDF-page transform in that local
+            // rect. This keeps the page upright and lets the system page
+            // rotation be respected without constructing a PDFKit view.
+            context.translateBy(x: pageFrame.rect.minX, y: pageFrame.rect.maxY)
+            context.scaleBy(x: 1, y: -1)
+            let localPageRect = CGRect(origin: .zero, size: pageFrame.rect.size)
+            let transform = page.getDrawingTransform(.mediaBox, rect: localPageRect,
                                                       rotate: 0, preserveAspectRatio: true)
             context.concatenate(transform)
             context.drawPDFPage(page)

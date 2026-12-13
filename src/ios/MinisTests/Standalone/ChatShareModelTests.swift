@@ -392,7 +392,9 @@ check("share PDF uses the original-style vertical continuous Core Graphics previ
       && picker.contains("topClearance: ChatShareFormatSwitch.clearance")
       && pdfPreview.contains("private final class MinisPDFTiledCanvasView")
       && pdfPreview.contains("y = rect.maxY + 12")
-      && pdfPreview.contains("page.getDrawingTransform(.mediaBox, rect: pageFrame.rect,")
+      && pdfPreview.contains("page.getDrawingTransform(.mediaBox, rect: localPageRect,")
+      && pdfPreview.contains("context.translateBy(x: pageFrame.rect.minX, y: pageFrame.rect.maxY)")
+      && pdfPreview.contains("context.scaleBy(x: 1, y: -1)")
       && !pdfPreview.contains("PDFView()"))
 check("the continuous preview keeps pinch/double-tap zoom and avoids rasterizing every page",
       pdfPreview.contains("func viewForZooming(in scrollView: UIScrollView) -> UIView? { pageCanvas }")
