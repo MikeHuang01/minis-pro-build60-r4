@@ -121,185 +121,276 @@ enum MinisSharePolicy {
     }
 }
 
-/// PDF preview that does not instantiate PDFKit/PDFView.
+/// PDF preview with the original vertically-continuous page flow, implemented
+/// without PDFKit/PDFView.
 ///
-/// PDFKit on the device's iOS 16.0.2 build has a repeatable EXC_BREAKPOINT
-/// family while laying out/rendering documents. Core Graphics is the same PDF
-/// parser used to create Minis exports, but avoids PDFKit's view/layout stack.
+/// The original OpenMinis preview used `PDFView` with
+/// `.singlePageContinuous` + `.vertical`. PDFKit's view/layout stack has a
+/// repeatable EXC_BREAKPOINT family on the target iOS 16.0.2 device, so this
+/// keeps that crash fix while restoring the original scroll behavior. A single
+/// `CATiledLayer` covers the document and draws only the tiles Core Animation
+/// requests; it does not rasterize all pages of a long chat into memory.
 struct MinisPDFPreviewView: UIViewRepresentable {
     let url: URL
+    var topClearance: CGFloat = 0
 
-    func makeUIView(context: Context) -> MinisPDFScrollView {
-        MinisPDFScrollView()
+    func makeUIView(context: Context) -> MinisPDFContinuousPreviewView {
+        MinisPDFContinuousPreviewView(topClearance: topClearance)
     }
 
-    func updateUIView(_ view: MinisPDFScrollView, context: Context) {
+    func updateUIView(_ view: MinisPDFContinuousPreviewView, context: Context) {
         guard view.loadedURL != url else { return }
         view.load(url: url)
     }
 }
 
-final class MinisPDFScrollView: UIScrollView {
-    private(set) var loadedURL: URL?
-    private let pageView = UIImageView()
-    private let pageLabel = UILabel()
-    private var generation = 0
-    private var pageCount = 0
-    private var pageIndex = 1
+private struct MinisPDFPageSize: Sendable {
+    let pageIndex: Int
+    let width: CGFloat
+    let height: CGFloat
+}
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        alwaysBounceVertical = true
+private struct MinisPDFPageFrame: Sendable {
+    let pageIndex: Int
+    let rect: CGRect
+}
+
+final class MinisPDFContinuousPreviewView: UIView, UIScrollViewDelegate {
+    private(set) var loadedURL: URL?
+    private let topClearance: CGFloat
+    private let scrollView = UIScrollView()
+    private let pageCanvas = MinisPDFTiledCanvasView()
+    private let pageLabel = UILabel()
+    private var pageSizes: [MinisPDFPageSize] = []
+    private var pageFrames: [MinisPDFPageFrame] = []
+    private var totalPageCount = 0
+    private var generation = 0
+    private var layoutWidth: CGFloat = 0
+    private var activePage = 1
+
+    init(topClearance: CGFloat = 0) {
+        self.topClearance = max(0, topClearance)
+        super.init(frame: .zero)
+
         backgroundColor = .secondarySystemBackground
-        contentInsetAdjustmentBehavior = .never
-        pageView.contentMode = .scaleAspectFit
-        pageView.backgroundColor = .white
-        pageView.layer.cornerRadius = 4
-        pageView.clipsToBounds = true
-        addSubview(pageView)
+        scrollView.delegate = self
+        scrollView.backgroundColor = .secondarySystemBackground
+        scrollView.contentInsetAdjustmentBehavior = .never
+        scrollView.alwaysBounceVertical = true
+        scrollView.showsVerticalScrollIndicator = true
+        scrollView.showsHorizontalScrollIndicator = true
+        scrollView.decelerationRate = .fast
+        scrollView.minimumZoomScale = 1
+        scrollView.maximumZoomScale = 4
+        addSubview(scrollView)
+        scrollView.addSubview(pageCanvas)
+
         pageLabel.font = UIFont.preferredFont(forTextStyle: .caption1)
         pageLabel.textColor = .secondaryLabel
         pageLabel.textAlignment = .center
         pageLabel.backgroundColor = UIColor.secondarySystemBackground.withAlphaComponent(0.9)
         pageLabel.layer.cornerRadius = 8
         pageLabel.clipsToBounds = true
+        pageLabel.isHidden = true
         addSubview(pageLabel)
 
-        let previous = UISwipeGestureRecognizer(target: self, action: #selector(showPreviousPage(_:)))
-        previous.direction = .right
-        addGestureRecognizer(previous)
-        let next = UISwipeGestureRecognizer(target: self, action: #selector(showNextPage(_:)))
-        next.direction = .left
-        addGestureRecognizer(next)
+        let doubleTap = UITapGestureRecognizer(target: self, action: #selector(doubleTapped(_:)))
+        doubleTap.numberOfTapsRequired = 2
+        scrollView.addGestureRecognizer(doubleTap)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        guard bounds.width > 0 else { return }
-        let pageWidth = bounds.width - 32
-        if pageView.image != nil {
-            let ratio = pageView.image!.size.height / max(pageView.image!.size.width, 1)
-            let height = pageWidth * ratio
-            pageView.frame = CGRect(x: 16, y: 16, width: pageWidth, height: height)
-            contentSize = CGSize(width: bounds.width, height: height + 32)
-        }
+        scrollView.frame = bounds
         pageLabel.frame = CGRect(x: max(16, bounds.width - 92), y: 16, width: 76, height: 28)
+        guard bounds.width > 0, !pageSizes.isEmpty,
+              abs(layoutWidth - bounds.width) > 0.5 else { return }
+        rebuildPageLayout(preserving: activePage)
     }
 
     func load(url: URL) {
         loadedURL = url
         generation += 1
         let token = generation
-        pageView.image = nil
-        pageCount = 0
-        pageIndex = 1
-        pageLabel.text = ""
-        render(url: url, index: 1, token: token, loadCount: true)
-    }
+        pageSizes = []
+        pageFrames = []
+        totalPageCount = 0
+        activePage = 1
+        pageLabel.text = "…"
+        pageLabel.isHidden = false
+        pageCanvas.configure(url: url, pageFrames: [])
+        pageCanvas.frame = .zero
+        scrollView.contentSize = .zero
 
-    @objc private func showPreviousPage(_ gesture: UISwipeGestureRecognizer) {
-        guard pageIndex > 1, let url = loadedURL else { return }
-        pageIndex -= 1
-        generation += 1
-        render(url: url, index: pageIndex, token: generation, loadCount: false)
-    }
-
-    @objc private func showNextPage(_ gesture: UISwipeGestureRecognizer) {
-        guard pageIndex < pageCount, let url = loadedURL else { return }
-        pageIndex += 1
-        generation += 1
-        render(url: url, index: pageIndex, token: generation, loadCount: false)
-    }
-
-    private func render(url: URL, index: Int, token: Int, loadCount: Bool) {
-        pageLabel.text = pageCount > 0 ? "\(index) / \(pageCount)" : "…"
+        // Page-count and page-box parsing is file I/O; keep it off the UI thread.
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            // The renderer derives its own device scale, so no scale is passed
-            // here (an earlier version clamped it to 1.5, which was one of the
-            // reasons the page looked soft).
-            let result = Self.renderPage(url: url, index: index,
-                                         needsCount: loadCount)
+            guard let document = CGPDFDocument(url as CFURL) else {
+                DispatchQueue.main.async {
+                    guard let self, self.generation == token, self.loadedURL == url else { return }
+                    self.pageLabel.text = AppLocalized("Could not read PDF")
+                }
+                return
+            }
+            guard document.numberOfPages > 0 else {
+                DispatchQueue.main.async {
+                    guard let self, self.generation == token, self.loadedURL == url else { return }
+                    self.pageLabel.text = AppLocalized("Could not read PDF")
+                }
+                return
+            }
+            let total = document.numberOfPages
+            var sizes: [MinisPDFPageSize] = []
+            for index in 1...total {
+                guard let page = document.page(at: index) else { continue }
+                let box = page.getBoxRect(.mediaBox).standardized
+                guard box.width > 0, box.height > 0 else { continue }
+                let rotation = (abs(page.rotationAngle) % 360)
+                let rotated = rotation == 90 || rotation == 270
+                sizes.append(MinisPDFPageSize(pageIndex: index,
+                                              width: rotated ? box.height : box.width,
+                                              height: rotated ? box.width : box.height))
+            }
             DispatchQueue.main.async {
                 guard let self, self.generation == token, self.loadedURL == url else { return }
-                if let count = result.count { self.pageCount = count }
-                guard let image = result.image else {
+                guard !sizes.isEmpty else {
                     self.pageLabel.text = AppLocalized("Could not read PDF")
                     return
                 }
-                self.pageView.image = image
-                self.pageLabel.text = "\(index) / \(self.pageCount)"
-                self.setNeedsLayout()
-                self.layoutIfNeeded()
-                self.setContentOffset(.zero, animated: false)
+                self.pageSizes = sizes
+                self.totalPageCount = total
+                self.pageLabel.text = "1 / \(total)"
+                self.rebuildPageLayout(preserving: 1)
             }
         }
     }
 
-    private static func renderPage(url: URL, index: Int,
-                                   needsCount: Bool) -> (count: Int?, image: UIImage?) {
-        guard let document = CGPDFDocument(url as CFURL), document.numberOfPages >= index,
-              let page = document.page(at: index) else { return (needsCount ? 0 : nil, nil) }
-        let box = page.getBoxRect(.mediaBox).standardized
-        guard box.width > 0, box.height > 0 else { return (needsCount ? document.numberOfPages : nil, nil) }
-
-        // [T-pdf-preview-upside-down] Draw with the PDF page's OWN transform and
-        // rasterise at the device pixel density.
-        //
-        // What was wrong before:
-        //   * orientation — the old code applied
-        //         translate(0, height); scale(s, -s); translate(-minX, -minY)
-        //     which is the flip for a UIKit-style y-DOWN context. A
-        //     `CGContext(data:...)` bitmap context is y-UP already, and
-        //     `drawPDFPage` maps the page's y-UP space straight into it. So the
-        //     extra scale(-s) mirrored the page and it rendered upside down.
-        //     The correct y-UP sequence scales only by +s.
-        //   * sharpness — the old code capped the raster at 1800 px on the long
-        //     edge and, worse, handed the result to `UIImage(cgImage:scale:)`
-        //     with that same small factor. `UIImage` then reports a SIZE in
-        //     points equal to pixels/scale, so the image view laid it out at a
-        //     point size that had nothing to do with the page's real size, and
-        //     `scaleAspectFit` resampled it again. Text went soft.
-        //
-        // Now the bitmap is exactly what the screen can show (page points ×
-        // this device's scale, capped only to stay inside a sane allocation),
-        // the image carries `scale` so its point size equals the PDF page size,
-        // and the render uses the page's own text/vector drawing — the same
-        // Core Graphics path the export writer uses, so glyphs stay vector-
-        // crisp rather than being resampled from an unrelated bitmap.
-        let deviceScale = max(UIScreen.main.scale, 1)
-        // Raster at the pixels this screen can actually show, with 1.5x
-        // headroom so the view's downscale stays crisp (downscaling is what
-        // makes vector text look soft). 4096 is only a safety cap: an A4 page
-        // at the 1.5x target is ~1935x2737 (~21 MB), well inside a phone
-        // budget — the earlier 1800px cap was the actual blur source.
-        let screenWidthPixels = UIScreen.main.bounds.width * deviceScale
-        let targetWidthPixels = max(screenWidthPixels * 1.5, 1200)
-        let pixelScale = min(targetWidthPixels / box.width,
-                             4096 / max(box.width, box.height))
-        let width = max(1, Int((box.width * pixelScale).rounded()))
-        let height = max(1, Int((box.height * pixelScale).rounded()))
-        guard let context = CGContext(data: nil, width: width, height: height,
-                                      bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpaceCreateDeviceRGB(),
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
-            return (needsCount ? document.numberOfPages : nil, nil)
+    private func rebuildPageLayout(preserving page: Int) {
+        guard bounds.width > 0, !pageSizes.isEmpty else { return }
+        let pageWidth = max(1, bounds.width - 32)
+        let top = max(16, topClearance)
+        var y = top
+        var frames: [MinisPDFPageFrame] = []
+        frames.reserveCapacity(pageSizes.count)
+        for size in pageSizes {
+            let height = pageWidth * size.height / max(size.width, 1)
+            let rect = CGRect(x: 16, y: y, width: pageWidth, height: height)
+            frames.append(MinisPDFPageFrame(pageIndex: size.pageIndex, rect: rect))
+            y = rect.maxY + 12
         }
-        // White page, like a PDF reader; the document itself may be transparent.
-        context.setFillColor(UIColor.white.cgColor)
-        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        // y-UP bitmap: scale by +s and shift the media box origin. No flip.
-        context.saveGState()
-        context.scaleBy(x: pixelScale, y: pixelScale)
-        context.translateBy(x: -box.minX, y: -box.minY)
-        context.drawPDFPage(page)
-        context.restoreGState()
+        let contentHeight = max(bounds.height, y - 12 + 16)
+        pageFrames = frames
+        layoutWidth = bounds.width
+        pageCanvas.frame = CGRect(x: 0, y: 0, width: bounds.width, height: contentHeight)
+        pageCanvas.configure(url: loadedURL, pageFrames: frames)
+        scrollView.contentSize = pageCanvas.bounds.size
+        scrollView.minimumZoomScale = 1
+        scrollView.maximumZoomScale = 4
+        scrollView.setZoomScale(1, animated: false)
 
-        // `scale: pixelScale` makes `image.size` equal the page's point size, so
-        // the view shows it 1:1 and does not resample.
-        let image = context.makeImage().map { UIImage(cgImage: $0, scale: pixelScale, orientation: .up) }
-        return (needsCount ? document.numberOfPages : nil, image)
+        let index = pageFrames.firstIndex(where: { $0.pageIndex >= page }) ?? (frames.count - 1)
+        let targetY = index == 0 ? 0 : max(0, frames[index].rect.midY - bounds.height * 0.42)
+        scrollView.setContentOffset(CGPoint(x: 0, y: targetY), animated: false)
+        updatePageIndicator()
+        pageCanvas.setNeedsDisplay()
+    }
+
+    func viewForZooming(in scrollView: UIScrollView) -> UIView? { pageCanvas }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) { updatePageIndicator() }
+
+    func scrollViewDidZoom(_ scrollView: UIScrollView) { updatePageIndicator() }
+
+    private func updatePageIndicator() {
+        guard !pageFrames.isEmpty, scrollView.bounds.height > 0 else { return }
+        let scale = max(scrollView.zoomScale, 0.01)
+        let probeY = (scrollView.contentOffset.y + scrollView.bounds.height * 0.42) / scale
+        let best = pageFrames.enumerated().min { left, right in
+            distance(from: probeY, to: left.element.rect) < distance(from: probeY, to: right.element.rect)
+        }
+        guard let best else { return }
+        activePage = best.element.pageIndex
+        pageLabel.text = "\(activePage) / \(totalPageCount)"
+    }
+
+    private func distance(from y: CGFloat, to rect: CGRect) -> CGFloat {
+        if y < rect.minY { return rect.minY - y }
+        if y > rect.maxY { return y - rect.maxY }
+        return 0
+    }
+
+    @objc private func doubleTapped(_ gesture: UITapGestureRecognizer) {
+        if scrollView.zoomScale > scrollView.minimumZoomScale + 0.01 {
+            scrollView.setZoomScale(scrollView.minimumZoomScale, animated: true)
+            return
+        }
+        let zoom = min(2, scrollView.maximumZoomScale)
+        let size = CGSize(width: scrollView.bounds.width / zoom,
+                          height: scrollView.bounds.height / zoom)
+        let point = gesture.location(in: pageCanvas)
+        let rect = CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2,
+                          width: size.width, height: size.height)
+        scrollView.zoom(to: rect, animated: true)
+    }
+}
+
+/// A tiled canvas keeps long PDFs cheap: only visible tile rectangles are drawn,
+/// directly from the vector PDF. Every tile gets its own CGPDFDocument instance,
+/// because Core Graphics PDF objects are not shared across concurrent tile draws.
+private final class MinisPDFTiledCanvasView: UIView {
+    private let stateLock = NSLock()
+    private var documentURL: URL?
+    private var pageFrames: [MinisPDFPageFrame] = []
+
+    override class var layerClass: AnyClass { CATiledLayer.self }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isOpaque = true
+        backgroundColor = .secondarySystemBackground
+        if let tiled = layer as? CATiledLayer {
+            tiled.tileSize = CGSize(width: 512, height: 512)
+            tiled.levelsOfDetail = 1
+            tiled.levelsOfDetailBias = 4
+            tiled.fadeDuration = 0.08
+            tiled.contentsScale = UIScreen.main.scale
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func configure(url: URL?, pageFrames: [MinisPDFPageFrame]) {
+        stateLock.lock()
+        documentURL = url
+        self.pageFrames = pageFrames
+        stateLock.unlock()
+        setNeedsDisplay()
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard let context = UIGraphicsGetCurrentContext() else { return }
+        context.setFillColor(UIColor.secondarySystemBackground.cgColor)
+        context.fill(rect)
+
+        stateLock.lock()
+        let url = documentURL
+        let frames = pageFrames
+        stateLock.unlock()
+        guard let url, !frames.isEmpty, let document = CGPDFDocument(url as CFURL) else { return }
+
+        for pageFrame in frames where pageFrame.rect.intersects(rect) {
+            guard let page = document.page(at: pageFrame.pageIndex) else { continue }
+            context.saveGState()
+            context.setFillColor(UIColor.white.cgColor)
+            context.fill(pageFrame.rect)
+            context.clip(to: pageFrame.rect)
+            let transform = page.getDrawingTransform(.mediaBox, rect: pageFrame.rect,
+                                                      rotate: 0, preserveAspectRatio: true)
+            context.concatenate(transform)
+            context.drawPDFPage(page)
+            context.restoreGState()
+        }
     }
 }
 

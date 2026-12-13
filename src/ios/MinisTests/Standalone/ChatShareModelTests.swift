@@ -382,6 +382,19 @@ check("the long image draws text as glyphs too (sharp at 3x), not the views' 2x 
 
 // [T-share-fold-tools]
 let picker = source("Views/Chat/ChatShareSelectionView.swift")
+let pdfPreview = source("Views/Chat/MinisShareSheet.swift")
+check("share PDF uses the original-style vertical continuous Core Graphics preview",
+      picker.contains("MinisPDFPreviewView(url: result.url,")
+      && picker.contains("topClearance: ChatShareFormatSwitch.clearance")
+      && pdfPreview.contains("private final class MinisPDFTiledCanvasView")
+      && pdfPreview.contains("y = rect.maxY + 12")
+      && pdfPreview.contains("page.getDrawingTransform(.mediaBox, rect: pageFrame.rect,")
+      && !pdfPreview.contains("PDFView()"))
+check("the continuous preview keeps pinch/double-tap zoom and avoids rasterizing every page",
+      pdfPreview.contains("func viewForZooming(in scrollView: UIScrollView) -> UIView? { pageCanvas }")
+      && pdfPreview.contains("scrollView.zoom(to: rect, animated: true)")
+      && pdfPreview.contains("pageFrames.enumerated().min")
+      && pdfPreview.contains("CATiledLayer.self"))
 // [T-share-hide-title] [T-share-title-toggle] The title on/off is an option of the
 // rendered result: it sits in the preview's control strip, not in the picker.
 // [T-share-opts-not-remembered] Like width / tables / appearance, not remembered:

@@ -54,6 +54,13 @@ jobs:
           grep -n 'CURRENT_PROJECT_VERSION = 8;' src/ios/Minis.xcodeproj/project.pbxproj | head -3
           echo "source tree OK"
 
+      # Fast, source-only regression check before the expensive native/Xcode
+      # build. It compiles the share-model harness and pins the PDF preview back
+      # to continuous vertical page flow while ensuring the iOS 16 PDFKit
+      # workaround, zoom wiring, and vector/tiled renderer remain in place.
+      - name: Test chat share model and PDF preview wiring
+        run: swift src/ios/MinisTests/Standalone/ChatShareModelTests.swift
+
       - name: Normalise script modes
         run: |
           cd "$GITHUB_WORKSPACE"
