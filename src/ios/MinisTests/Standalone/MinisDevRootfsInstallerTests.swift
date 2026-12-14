@@ -138,7 +138,7 @@ check("missing host-side RootHide build tools are reported but not auto-installe
        && rootfs.contains("MISSING:v1/fakeroot-wrapper")
        && rootfs.contains("MISSING:root-mode/sudo")
        && rootfs.contains("missingHostTools: missingHostTools")
-       && view.contains("v1 may need the listed host tools; v2 bundles its Alpine compiler runtime")
+       && view.contains("V1 may need the listed host tools; v2 bundles its Alpine compiler runtime")
        && view.contains("root-mode/sudo is only needed if Run Device Commands as Root is enabled")
        && view.contains("archive’s optional debs were not installed"))
 check("cancel removes temporary archives and the UI warns about RootFS reset",
