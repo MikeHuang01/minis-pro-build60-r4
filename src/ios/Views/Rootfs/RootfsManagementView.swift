@@ -267,101 +267,101 @@ struct RootfsManagementView: View {
                     }
                 },
                 content: {
-            if !deviceEnvironment.info.kinds.contains(.roothide) {
-                Text(AppLocalized("This environment requires RootHide; deployment is disabled on this device."))
-                    .font(.caption)
-                    .foregroundColor(.orange)
-            }
-            HStack {
-                Text(AppLocalized("Status"))
-                Spacer()
-                Text(viewModel.minisDevStateText)
-                    .foregroundColor(viewModel.minisDevIsManaged ? .secondary : .orange)
-            }
-
-            if let archiveName = viewModel.minisDevArchiveName {
-                Text(String(format: AppLocalized("Selected: %@"), archiveName))
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                    .lineLimit(2)
-            }
-
-            Button {
-                showMinisDevFileImporter = true
-            } label: {
-                Label(AppLocalized("Choose MinisDevOfflineKit.tar.gz from Files"),
-                      systemImage: CompatSymbol.resolve("doc.badge.arrow.up"))
-            }
-            .disabled(viewModel.isProcessing || !viewModel.canDeployMinisDev)
-
-            TextField(AppLocalized("Authorized HTTPS URL to MinisDevOfflineKit.tar.gz"),
-                      text: $viewModel.minisDevDownloadURL)
-                .compat14TextInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .keyboardType(.URL)
-                .disabled(viewModel.isProcessing)
-
-            Button {
-                viewModel.downloadMinisDevFromURL()
-            } label: {
-                Label(AppLocalized("Download and Deploy"),
-                      systemImage: CompatSymbol.resolve("arrow.down.circle"))
-            }
-            .disabled(viewModel.isProcessing || !viewModel.canDeployMinisDev
-                      || viewModel.minisDevDownloadURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-            if viewModel.minisDevIsManaged {
-                CompatRoleButton(.destructive) {
-                    viewModel.showMinisDevRemoveConfirmation = true
-                } label: {
-                    Label(AppLocalized("Remove MinisDev Environment"),
-                          systemImage: CompatSymbol.resolve("trash"))
-                }
-                .disabled(viewModel.isProcessing || !viewModel.canDeployMinisDev)
-            }
-
-            if let missingTools = viewModel.minisDevMissingHostTools {
-                if missingTools.isEmpty {
-                    Text(AppLocalized("Required device-side build tools were found during deployment. No deb packages were installed."))
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                } else {
-                    Text(String(format: AppLocalized("Environment deployed, but these device-side dependencies are missing: %@. V1 may need the listed host tools; v2 bundles its Alpine compiler runtime but still needs native link/sign tools. root-mode/sudo is only needed if Run Device Commands as Root is enabled. The archive’s optional debs were not installed."),
-                                missingTools.joined(separator: ", ")))
-                        .font(.caption)
-                        .foregroundColor(.orange)
-                }
-            } else if viewModel.minisDevIsManaged {
-                Text(AppLocalized("Host-tool availability was not recorded for this deployment. Replace the environment to check it; no deb packages are installed automatically."))
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-            }
-
-            if viewModel.isMinisDevOperation {
-                HStack(spacing: 12) {
-                    if let fraction = viewModel.minisDevProgress {
-                        ProgressView(value: fraction)
-                            .frame(maxWidth: 130)
-                    } else {
-                        ProgressView()
-                            .compatControlSize(.small)
+                    if !deviceEnvironment.info.kinds.contains(.roothide) {
+                        Text(AppLocalized("This environment requires RootHide; deployment is disabled on this device."))
+                            .font(.caption)
+                            .foregroundColor(.orange)
                     }
-                    Text(viewModel.minisDevStatusMessage)
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                        .lineLimit(2)
-                    Spacer(minLength: 0)
-                    CompatRoleButton(.cancel, AppLocalized("Cancel")) {
-                        viewModel.cancelMinisDevOperation()
+                    HStack {
+                        Text(AppLocalized("Status"))
+                        Spacer()
+                        Text(viewModel.minisDevStateText)
+                            .foregroundColor(viewModel.minisDevIsManaged ? .secondary : .orange)
                     }
-                    .font(.caption)
-                }
-            } else if !viewModel.minisDevStatusMessage.isEmpty {
-                Text(viewModel.minisDevStatusMessage)
-                    .font(.caption)
-                    .foregroundColor(viewModel.minisDevOperationSucceeded ? .green : .red)
-            }
-        })
+
+                    if let archiveName = viewModel.minisDevArchiveName {
+                        Text(String(format: AppLocalized("Selected: %@"), archiveName))
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .lineLimit(2)
+                    }
+
+                    Button {
+                        showMinisDevFileImporter = true
+                    } label: {
+                        Label(AppLocalized("Choose MinisDevOfflineKit.tar.gz from Files"),
+                              systemImage: CompatSymbol.resolve("doc.badge.arrow.up"))
+                    }
+                    .disabled(viewModel.isProcessing || !viewModel.canDeployMinisDev)
+
+                    TextField(AppLocalized("Authorized HTTPS URL to MinisDevOfflineKit.tar.gz"),
+                              text: $viewModel.minisDevDownloadURL)
+                        .compat14TextInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                        .disabled(viewModel.isProcessing)
+
+                    Button {
+                        viewModel.downloadMinisDevFromURL()
+                    } label: {
+                        Label(AppLocalized("Download and Deploy"),
+                              systemImage: CompatSymbol.resolve("arrow.down.circle"))
+                    }
+                    .disabled(viewModel.isProcessing || !viewModel.canDeployMinisDev
+                              || viewModel.minisDevDownloadURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                    if viewModel.minisDevIsManaged {
+                        CompatRoleButton(.destructive) {
+                            viewModel.showMinisDevRemoveConfirmation = true
+                        } label: {
+                            Label(AppLocalized("Remove MinisDev Environment"),
+                                  systemImage: CompatSymbol.resolve("trash"))
+                        }
+                        .disabled(viewModel.isProcessing || !viewModel.canDeployMinisDev)
+                    }
+
+                    if let missingTools = viewModel.minisDevMissingHostTools {
+                        if missingTools.isEmpty {
+                            Text(AppLocalized("Required device-side build tools were found during deployment. No deb packages were installed."))
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        } else {
+                            Text(String(format: AppLocalized("Environment deployed, but these device-side dependencies are missing: %@. V1 may need the listed host tools; v2 bundles its Alpine compiler runtime but still needs native link/sign tools. root-mode/sudo is only needed if Run Device Commands as Root is enabled. The archive’s optional debs were not installed."),
+                                        missingTools.joined(separator: ", ")))
+                                .font(.caption)
+                                .foregroundColor(.orange)
+                        }
+                    } else if viewModel.minisDevIsManaged {
+                        Text(AppLocalized("Host-tool availability was not recorded for this deployment. Replace the environment to check it; no deb packages are installed automatically."))
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+
+                    if viewModel.isMinisDevOperation {
+                        HStack(spacing: 12) {
+                            if let fraction = viewModel.minisDevProgress {
+                                ProgressView(value: fraction)
+                                    .frame(maxWidth: 130)
+                            } else {
+                                ProgressView()
+                                    .compatControlSize(.small)
+                            }
+                            Text(viewModel.minisDevStatusMessage)
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                .lineLimit(2)
+                            Spacer(minLength: 0)
+                            CompatRoleButton(.cancel, AppLocalized("Cancel")) {
+                                viewModel.cancelMinisDevOperation()
+                            }
+                            .font(.caption)
+                        }
+                    } else if !viewModel.minisDevStatusMessage.isEmpty {
+                        Text(viewModel.minisDevStatusMessage)
+                            .font(.caption)
+                            .foregroundColor(viewModel.minisDevOperationSucceeded ? .green : .red)
+                    }
+                })
     }
 }
 
@@ -731,9 +731,10 @@ class RootfsManagementViewModel: ObservableObject {
             defer { if ownsArchive { try? FileManager.default.removeItem(at: archive) } }
             do {
                 try MinisDevEnvironmentInstaller.install(from: archive, replacingManaged: replace,
-                     handle: shellHandle) { phase in
+                    handle: shellHandle) { phase in
                     DispatchQueue.main.async {
-                        self.minisDevStatusMessage = AppLocalized(Compat14LocalizationValue(phase))
+                        self.minisDevStatusMessage = AppLocalized(
+                            Compat14LocalizationValue(key: "%@", arguments: [phase]))
                     }
                 }
                 DispatchQueue.main.async {
