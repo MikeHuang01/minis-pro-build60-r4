@@ -265,7 +265,7 @@ struct RootfsManagementView: View {
                     if let reason = viewModel.minisDevUnavailableReason {
                         Text(reason).foregroundColor(.orange)
                     }
-                }) {
+                }, content: {
                     if !deviceEnvironment.info.kinds.contains(.roothide) {
                         Text(AppLocalized("This environment requires RootHide; deployment is disabled on this device."))
                             .font(.caption)
@@ -360,7 +360,7 @@ struct RootfsManagementView: View {
                             .font(.caption)
                             .foregroundColor(viewModel.minisDevOperationSucceeded ? .green : .red)
                     }
-        }
+        })
     }
 }
 
@@ -731,10 +731,7 @@ class RootfsManagementViewModel: ObservableObject {
             do {
                 try MinisDevEnvironmentInstaller.install(from: archive, replacingManaged: replace,
                     handle: shellHandle) { phase in
-                    DispatchQueue.main.async {
-                        self.minisDevStatusMessage = AppLocalized(
-                            Compat14LocalizationValue(key: "%@", arguments: [phase]))
-                    }
+                    DispatchQueue.main.async { self.minisDevStatusMessage = phase }
                 }
                 DispatchQueue.main.async {
                     self.finishMinisDevOperation(success: true,
