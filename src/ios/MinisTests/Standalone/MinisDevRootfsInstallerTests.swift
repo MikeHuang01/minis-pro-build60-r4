@@ -161,11 +161,14 @@ func sourceSection(_ text: String, from start: String, until end: String) -> Str
 
 func sourceFunctionBody(_ signature: String, in text: String) -> String? {
     guard let signatureRange = text.range(of: signature),
-          let openingBrace = text[signatureRange.lowerBound...].firstIndex(of: "{"),
-          let closingBrace = text.range(of: "\n    }", range: openingBrace.upperBound..<text.endIndex) else {
+          let openingBrace = text[signatureRange.lowerBound...].firstIndex(of: "{") else {
         return nil
     }
-    return String(text[openingBrace.upperBound..<closingBrace.lowerBound])
+    let openingBraceIndex = text.index(after: openingBrace)
+    guard let closingBrace = text.range(of: "\n    }", range: openingBraceIndex..<text.endIndex) else {
+        return nil
+    }
+    return String(text[openingBraceIndex..<closingBrace.lowerBound])
 }
 
 let recoverySource = sourceSection(rootfs,
