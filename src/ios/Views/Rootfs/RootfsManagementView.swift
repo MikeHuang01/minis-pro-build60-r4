@@ -265,8 +265,7 @@ struct RootfsManagementView: View {
                     if let reason = viewModel.minisDevUnavailableReason {
                         Text(reason).foregroundColor(.orange)
                     }
-                },
-                content: {
+                }) {
                     if !deviceEnvironment.info.kinds.contains(.roothide) {
                         Text(AppLocalized("This environment requires RootHide; deployment is disabled on this device."))
                             .font(.caption)
@@ -361,7 +360,7 @@ struct RootfsManagementView: View {
                             .font(.caption)
                             .foregroundColor(viewModel.minisDevOperationSucceeded ? .green : .red)
                     }
-                })
+        }
     }
 }
 
