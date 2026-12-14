@@ -566,7 +566,12 @@ private struct ChatSharePreviewSheet: View {
                 ZStack {
                     if let result = rendered[key] {
                         if key.format == .pdf {
-                            ChatExportPDFPreview(url: result.url)
+                            // Match the original OpenMinis PDF interaction:
+                            // pages scroll continuously from top to bottom.
+                            // The shared preview now draws through Core Graphics
+                            // so this does not reintroduce the PDFKit crash.
+                            MinisPDFPreviewView(url: result.url,
+                                                topClearance: ChatShareFormatSwitch.clearance)
                         } else {
                             ChatExportImagePreview(url: result.url, scale: result.scale)
                         }
@@ -750,21 +755,6 @@ private struct ChatExportImagePreview: UIViewRepresentable {
             let bottom = max(0, free - top)
             contentInset = UIEdgeInsets(top: top, left: dx, bottom: bottom, right: dx)
         }
-    }
-}
-
-/// A PDF preview backed by Core Graphics rather than PDFKit. PDFKit's view/layout
-/// stack is unstable on the iOS 16.0.2 device used by this build.
-private struct ChatExportPDFPreview: UIViewRepresentable {
-    let url: URL
-
-    func makeUIView(context: Context) -> MinisPDFScrollView {
-        MinisPDFScrollView()
-    }
-
-    func updateUIView(_ view: MinisPDFScrollView, context: Context) {
-        guard view.loadedURL != url else { return }
-        view.load(url: url)
     }
 }
 

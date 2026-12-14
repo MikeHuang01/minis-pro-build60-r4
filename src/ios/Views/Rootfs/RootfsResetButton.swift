@@ -38,9 +38,9 @@ struct RootfsResetButton: View {
                 prominentButton
             }
         }
-        .disabled(isProcessing)
+        .disabled(isProcessing || ISHKernel.shared.isBooted || RootfsManager.shared.didResetWhileBooted)
         .compatAlert(AppLocalized("Reset Rootfs?"), isPresented: $showResetAlert,
-            message: AppLocalized("This will delete the entire rootfs. All data will be lost. The app will need to restart.")) {
+            message: AppLocalized("This deletes the entire RootFS and all data. If iSH has been opened in this app process, quit and relaunch Minis, then reset before opening a chat or terminal. Restart again after reset to reinstall.")) {
 
             CompatAlertAction(AppLocalized("Cancel"), role: .cancel) {
 
@@ -51,7 +51,7 @@ struct RootfsResetButton: View {
             }
         }
         .compatAlert(AppLocalized("Reset with Backup?"), isPresented: $showBackupAlert,
-            message: AppLocalized("This will backup /root directory before resetting. You can restore it later.")) {
+            message: AppLocalized("This copies /root to temporary app storage before resetting. The backup may be lost after force-quit or relaunch; save important data elsewhere first. If iSH has been opened, relaunch Minis and reset before opening a chat or terminal.")) {
 
             CompatAlertAction(AppLocalized("Cancel"), role: .cancel) {
 

@@ -67,6 +67,10 @@ let block = String(model[b.lowerBound..<e.upperBound])
 let plannerSource = source("Agent/MessageList/ToolFoldPlanner.swift")
 guard let pe = plannerSource.range(of: "// END ToolFoldPlanner") else { print("❌ planner block not found"); exit(1) }
 let planner = String(plannerSource[..<pe.lowerBound])
+guard let styleStart = plannerSource.range(of: "enum ToolCallStyle: String, CaseIterable {") else {
+    print("❌ ToolCallStyle definition not found"); exit(1)
+}
+let toolCallStyle = String(plannerSource[styleStart.lowerBound...])
 
 let tests = #"""
 var fails = 0
@@ -327,7 +331,7 @@ exit(fails == 0 ? 0 : 1)
 let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("chat-share-\(UUID().uuidString)")
 try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
 defer { try? FileManager.default.removeItem(at: tmp) }
-try ("import Foundation\nimport CoreGraphics\n" + block + "\n" + planner).write(to: tmp.appendingPathComponent("model.swift"), atomically: true, encoding: .utf8)
+try ("import Foundation\nimport CoreGraphics\n" + block + "\n" + planner + "\n" + toolCallStyle).write(to: tmp.appendingPathComponent("model.swift"), atomically: true, encoding: .utf8)
 try ("import Foundation\nimport CoreGraphics\n" + tests).write(to: tmp.appendingPathComponent("main.swift"), atomically: true, encoding: .utf8)
 let bin = tmp.appendingPathComponent("t")
 
@@ -360,7 +364,7 @@ let menus = (["Views/Chat/ChatMessageViews.swift"]
              .map(source) + [messageListV3Source(), markdownModuleSource()]).joined()
 check("no menu still offers Copy Screenshot", !menus.contains("AppLocalized(\"Copy Screenshot\")"))
 check("user, reply, footer and selection menus offer Share Chat…",
-      menus.components(separatedBy: "Label(LKey(\"Share Chat…\"), systemImage: \"square.and.arrow.up\")").count - 1 >= 4
+      menus.components(separatedBy: "Label(LKey(\"Share Chat…\"), systemImage: CompatSymbol.resolve(\"square.and.arrow.up\"))").count - 1 >= 4
       && menus.contains("title: AppLocalized(\"Share Chat…\"),"))
 let list = messageListV3Source()
 check("the list's Share… opens the picker for that message",
@@ -382,6 +386,21 @@ check("the long image draws text as glyphs too (sharp at 3x), not the views' 2x 
 
 // [T-share-fold-tools]
 let picker = source("Views/Chat/ChatShareSelectionView.swift")
+let pdfPreview = source("Views/Chat/MinisShareSheet.swift")
+check("share PDF uses the original-style vertical continuous Core Graphics preview",
+      picker.contains("MinisPDFPreviewView(url: result.url,")
+      && picker.contains("topClearance: ChatShareFormatSwitch.clearance")
+      && pdfPreview.contains("private final class MinisPDFTiledCanvasView")
+      && pdfPreview.contains("y = rect.maxY + 12")
+      && pdfPreview.contains("page.getDrawingTransform(.mediaBox, rect: localPageRect,")
+      && pdfPreview.contains("context.translateBy(x: pageFrame.rect.minX, y: pageFrame.rect.maxY)")
+      && pdfPreview.contains("context.scaleBy(x: 1, y: -1)")
+      && !pdfPreview.contains("PDFView()"))
+check("the continuous preview keeps pinch/double-tap zoom and avoids rasterizing every page",
+      pdfPreview.contains("func viewForZooming(in scrollView: UIScrollView) -> UIView? { pageCanvas }")
+      && pdfPreview.contains("scrollView.zoom(to: rect, animated: true)")
+      && pdfPreview.contains("pageFrames.enumerated().min")
+      && pdfPreview.contains("CATiledLayer.self"))
 // [T-share-hide-title] [T-share-title-toggle] The title on/off is an option of the
 // rendered result: it sits in the preview's control strip, not in the picker.
 // [T-share-opts-not-remembered] Like width / tables / appearance, not remembered:
@@ -423,9 +442,10 @@ check("keys earlier builds stored for share options are purged when the preview 
 check("debug render accepts hideHeader", renderer.contains("options.hideHeader = params[\"hideHeader\"] as? Bool ?? false"))
 let plannerFile = source("Agent/MessageList/ToolFoldPlanner.swift")
 check("ONE fold rule: the chat list and the share export both use ToolFoldPlanner.foldedRuns",
-      list.contains("let folded = ToolFoldPlanner.foldedRuns(in: Array(message.blocks.prefix(horizon)))")
-      && renderer.contains("let runs = ToolFoldPlanner.foldedRuns(in: Array(m.blocks.prefix(horizon)))")
-      && plannerFile.contains("static func foldedRuns(in blocks: [AssistantBlock]) -> [FoldedRun] {\n        plan(inputs(for: blocks), enabled: true)"))
+       list.contains("let folded = ToolFoldPlanner.foldedRuns(in: Array(message.blocks.prefix(horizon)))")
+       && renderer.contains("let runs = ToolFoldPlanner.foldedRuns(in: Array(m.blocks.prefix(horizon)))")
+       && plannerFile.contains("static func foldedRuns(in blocks: [AssistantBlock],")
+       && plannerFile.contains("plan(inputs(for: blocks, markNotes: !live), enabled: true, live: live)"))
 check("…with the same fold horizon for a reply still being written",
       list.contains("ToolFoldPlanner.foldHorizon(for: message, runningMessageId: runningId,")
       && renderer.contains("ToolFoldPlanner.foldHorizon(for: m, runningMessageId: runningMessageId,")

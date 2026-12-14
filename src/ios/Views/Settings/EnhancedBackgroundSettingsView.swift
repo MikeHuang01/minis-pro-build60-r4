@@ -27,7 +27,7 @@ struct EnhancedBackgroundSettingsView: View {
                 Toggle(AppLocalized("Enhanced Background Execution"), isOn: $keepAlive.enhancedBackgroundEnabled)
                     .focusHighlight(shouldFocus("enhancedBackgroundExecution", current: keepAlive.enhancedBackgroundEnabled))
             } footer: {
-                Text(AppLocalized("Keeps agent tasks running when the app is in the background. Shows progress via Live Activity on the Lock Screen and Dynamic Island. Also turns on Background Speak so text-to-speech narration keeps playing."))
+                Text(AppLocalized("Helps agent tasks continue when the app is in the background, subject to iOS background limits; iOS may still suspend or terminate the app. Shows progress via Live Activity on the Lock Screen and Dynamic Island. Also turns on Background Speak so text-to-speech narration keeps playing."))
             }
 
             // [T-bka-continued-setting] iOS 26+ only (BGContinuedProcessingTask).
@@ -39,7 +39,7 @@ struct EnhancedBackgroundSettingsView: View {
                     Toggle("Prefer Continued Background Processing (iOS 26+)", isOn: $keepAlive.continuedProcessingPreferred)
                         .focusHighlight(shouldFocus("continuedProcessingPreferred", current: keepAlive.continuedProcessingPreferred))
                 } footer: {
-                    Text("Shows a Minis task status on screen so the task keeps processing in the background.")
+                    Text("Requests continued background processing and shows a Minis task status; iOS still decides whether and how long the task may continue.")
                 }
             }
 

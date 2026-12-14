@@ -8,10 +8,13 @@
 import Foundation
 import Compression
 import SQLite3
+import Darwin
+import CryptoKit
 
 class RootfsManager {
     static let shared = RootfsManager()
     private let logger = AppLogger(category: "RootfsManager")
+    private let lifecycleLock = NSRecursiveLock()
 
     /// [T-mcp-cli-help-and-readonly-ios] Guest path of the bundled minis-mcp-cli
     /// Python lib. Its files are mounted read-only (see applyDefaultMountOverlay).
@@ -31,6 +34,15 @@ class RootfsManager {
     private(set) var didResetWhileBooted = false
 
     private init() {}
+
+    /// Serialize RootFS mutation with the only irreversible fakefs mount/boot.
+    /// The recursive lock allows a boot transaction to call installIfNeeded()
+    /// while holding the same gate through `ISHKernel.boot`.
+    func withLifecycleLock<T>(_ body: () throws -> T) rethrows -> T {
+        lifecycleLock.lock()
+        defer { lifecycleLock.unlock() }
+        return try body()
+    }
 
     var rootfsPath: URL {
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -167,6 +179,11 @@ class RootfsManager {
     }
 
     func installIfNeeded() throws {
+        lifecycleLock.lock(); defer { lifecycleLock.unlock() }
+        guard !ISHKernel.shared.isBooted, !didResetWhileBooted else {
+            throw NSError(domain: "RootfsManager", code: 5,
+                          userInfo: [NSLocalizedDescriptionKey: "Quit and reopen Minis before installing or repairing RootFS; the Linux filesystem is already mounted."])
+        }
         if FileManager.default.fileExists(atPath: rootfsPath.path) && !isInstalled {
             logger.warning("[Rootfs] arch tag missing or mismatched — will delete and reinstall \(currentArch). archTag=\(archTagDiagnostic()) path=\(rootfsPath.path)")
             try discardOldRootfs()
@@ -174,6 +191,10 @@ class RootfsManager {
 
         guard !isInstalled else {
             logger.info("[Rootfs] already installed (\(currentArch)) at \(rootfsPath.path)")
+            // [T-minisdev-rootfs-recovery] Reconcile a deployment that was
+            // interrupted between the host-directory rename and its fakefs
+            // metadata transaction before iSH mounts this filesystem.
+            MinisDevEnvironmentInstaller.recoverInterruptedOperations()
             return
         }
 
@@ -210,6 +231,8 @@ class RootfsManager {
         // Flag fresh install so first-boot tasks (e.g. mirror auto-detect) can trigger.
         UserDefaults.standard.set(true, forKey: "rootfs.freshInstall")
 
+        MinisDevEnvironmentInstaller.recoverInterruptedOperations()
+
         logger.info("[Rootfs] installation complete (\(currentArch)) at \(rootfsPath.path)")
     }
 
@@ -218,6 +241,11 @@ class RootfsManager {
     /// - Returns: URL of backup directory if keepUserData was true, nil otherwise
     @discardableResult
     func reset(keepUserData: Bool = false) throws -> URL? {
+        lifecycleLock.lock(); defer { lifecycleLock.unlock() }
+        guard !ISHKernel.shared.isBooted, !didResetWhileBooted else {
+            throw NSError(domain: "RootfsManager", code: 6,
+                          userInfo: [NSLocalizedDescriptionKey: "Quit and reopen Minis before resetting RootFS; the Linux filesystem is already mounted."])
+        }
         logger.warning("[Rootfs] reset requested — deleting \(rootfsPath.path)")
 
         var backupURL: URL?
@@ -249,11 +277,10 @@ class RootfsManager {
             logger.warning("[Rootfs] rootfs removed from \(rootfsPath.path)")
         }
 
-        // [T-rootfs-reset-terminal-crash] If the kernel already booted this
-        // session, its fakefs is now mounted against a deleted tree. The kernel
-        // cannot be re-mounted or un-booted in-process, so mark the session
-        // poisoned; the terminal start path checks this and refuses to reuse the
-        // stale mount (which would crash) until the app is relaunched.
+        // Defense in depth for a legacy/external boot path that does not take
+        // the lifecycle gate. The entry guard above normally makes this branch
+        // unreachable; if a kernel nevertheless appears mid-reset, mark the
+        // session poisoned so terminal startup refuses the stale mount.
         if ISHKernel.shared.isBooted {
             didResetWhileBooted = true
             logger.warning("Rootfs reset while kernel booted; terminal disabled until app relaunch")
@@ -267,6 +294,11 @@ class RootfsManager {
     /// Restore user data from a backup
     /// - Parameter backupURL: URL of backup created by reset(keepUserData: true)
     func restoreUserData(from backupURL: URL) throws {
+        lifecycleLock.lock(); defer { lifecycleLock.unlock() }
+        guard !ISHKernel.shared.isBooted, !didResetWhileBooted else {
+            throw NSError(domain: "RootfsManager", code: 4,
+                          userInfo: [NSLocalizedDescriptionKey: "Quit and reopen Minis before restoring RootFS data; the Linux filesystem is already mounted."])
+        }
         guard isInstalled else {
             throw NSError(
                 domain: "RootfsManager",
@@ -430,6 +462,36 @@ class RootfsManager {
         sqlite3_bind_blob(stmt, index, utf8, Int32(utf8.count), Self.SQLITE_TRANSIENT)
     }
 
+    private func bindPathBlobChecked(_ stmt: OpaquePointer, index: Int32, path: String) -> Bool {
+        let utf8 = Array(path.utf8)
+        return sqlite3_bind_blob(stmt, index, utf8, Int32(utf8.count), Self.SQLITE_TRANSIENT) == SQLITE_OK
+    }
+
+    private func isRealDirectoryWithoutFollowingSymlinks(_ url: URL) -> Bool {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else { return false }
+        return (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR)
+    }
+
+    private func isRegularFileWithoutFollowingSymlinks(_ url: URL) -> Bool {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else { return false }
+        return (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG)
+    }
+
+    /// MinisDev recovery touches the fakefs backing tree directly. Validate
+    /// Documents itself and each app-controlled child directory with lstat.
+    /// Do not walk from `/`: on iOS `/var` may be a platform symlink, while
+    /// ancestors above the sandbox Documents directory are not app-writable.
+    func hasSafeBackingStore() -> Bool {
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let metadata = rootfsPath.appendingPathComponent("meta.db")
+        return isRealDirectoryWithoutFollowingSymlinks(documents)
+            && isRealDirectoryWithoutFollowingSymlinks(rootfsPath)
+            && isRealDirectoryWithoutFollowingSymlinks(dataPath)
+            && isRegularFileWithoutFollowingSymlinks(metadata)
+    }
+
     func ensureFakefsMetadata(for linuxPath: String, isDirectory: Bool, mode: UInt32? = nil) {
         let metaDBPath = rootfsPath.appendingPathComponent("meta.db").path
         var db: OpaquePointer?
@@ -438,6 +500,13 @@ class RootfsManager {
         defer { sqlite3_close(db) }
 
         let effectiveMode: UInt32 = mode ?? (isDirectory ? 0o040755 : 0o100644)
+        _ = upsertFakefsMetadata(db: db, linuxPath: linuxPath, mode: effectiveMode)
+    }
+
+    /// Insert or update one fakefs path using an already-open database.
+    /// Returns false on any SQLite error so bulk managed-tree registration can
+    /// roll the complete change back instead of leaving a partially visible tree.
+    private func upsertFakefsMetadata(db: OpaquePointer, linuxPath: String, mode effectiveMode: UInt32) -> Bool {
         var statBytes: [UInt8] = Array(repeating: 0, count: 16)
         let leMode = effectiveMode.littleEndian
         withUnsafeBytes(of: leMode) { src in
@@ -449,37 +518,145 @@ class RootfsManager {
         // default_mount file with different permissions).
         var checkStmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, "SELECT inode FROM paths WHERE path = ?", -1, &checkStmt, nil) == SQLITE_OK,
-              let checkStmt else { return }
+              let checkStmt else { return false }
         defer { sqlite3_finalize(checkStmt) }
 
         bindPathBlob(checkStmt, index: 1, path: linuxPath)
-        if sqlite3_step(checkStmt) == SQLITE_ROW {
+        let lookup = sqlite3_step(checkStmt)
+        if lookup == SQLITE_ROW {
             let existingInode = sqlite3_column_int64(checkStmt, 0)
             var updateStmt: OpaquePointer?
             guard sqlite3_prepare_v2(db, "UPDATE stats SET stat = ? WHERE inode = ?", -1, &updateStmt, nil) == SQLITE_OK,
-                  let updateStmt else { return }
+                  let updateStmt else { return false }
             defer { sqlite3_finalize(updateStmt) }
             sqlite3_bind_blob(updateStmt, 1, statBytes, Int32(statBytes.count), Self.SQLITE_TRANSIENT)
             sqlite3_bind_int64(updateStmt, 2, existingInode)
-            sqlite3_step(updateStmt)
-            return
+            return sqlite3_step(updateStmt) == SQLITE_DONE
         }
+        guard lookup == SQLITE_DONE else { return false }
 
         var insertStatStmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, "INSERT INTO stats (stat) VALUES (?)", -1, &insertStatStmt, nil) == SQLITE_OK,
-              let insertStatStmt else { return }
+              let insertStatStmt else { return false }
         defer { sqlite3_finalize(insertStatStmt) }
 
         sqlite3_bind_blob(insertStatStmt, 1, statBytes, Int32(statBytes.count), Self.SQLITE_TRANSIENT)
-        guard sqlite3_step(insertStatStmt) == SQLITE_DONE else { return }
+        guard sqlite3_step(insertStatStmt) == SQLITE_DONE else { return false }
 
         var insertPathStmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, "INSERT OR REPLACE INTO paths (path, inode) VALUES (?, last_insert_rowid())", -1, &insertPathStmt, nil) == SQLITE_OK,
-              let insertPathStmt else { return }
+              let insertPathStmt else { return false }
         defer { sqlite3_finalize(insertPathStmt) }
 
         bindPathBlob(insertPathStmt, index: 1, path: linuxPath)
-        sqlite3_step(insertPathStmt)
+        return sqlite3_step(insertPathStmt) == SQLITE_DONE
+    }
+
+    /// [T-minisdev-register-tree] Register an app-managed subtree with the real
+    /// file type and POSIX mode from lstat, including symlinks. The generic
+    /// registrar below is intentionally lightweight and historically treated
+    /// every non-directory as a regular file; Theos SDKs require executable
+    /// scripts and symlink headers/libraries, so a deployed SDK must retain
+    /// those metadata distinctions. One SQLite transaction keeps a 14k-entry
+    /// SDK registration bounded and all-or-nothing.
+    func registerManagedSubtreeInMetaDB(hostRoot: URL) throws {
+        struct Item {
+            let linuxPath: String
+            let mode: UInt32
+            let isDirectory: Bool
+        }
+
+        let fm = FileManager.default
+        let dataPrefix = dataPath.standardizedFileURL.path
+        let root = hostRoot.standardizedFileURL.path
+        guard isRealDirectoryWithoutFollowingSymlinks(rootfsPath),
+              isRealDirectoryWithoutFollowingSymlinks(dataPath),
+              isRegularFileWithoutFollowingSymlinks(rootfsPath.appendingPathComponent("meta.db")) else {
+            throw NSError(domain: "RootfsManager", code: 19,
+                          userInfo: [NSLocalizedDescriptionKey: "RootFS data/meta.db must be real directories/files, not symlinks"])
+        }
+        guard root.hasPrefix(dataPrefix + "/"), root != dataPrefix else {
+            throw NSError(domain: "RootfsManager", code: 20,
+                          userInfo: [NSLocalizedDescriptionKey: "Managed tree is outside the RootFS data directory"])
+        }
+
+        func item(at path: String) throws -> Item {
+            var st = stat()
+            guard lstat(path, &st) == 0 else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno),
+                              userInfo: [NSFilePathErrorKey: path])
+            }
+            let kind = st.st_mode & mode_t(S_IFMT)
+            guard kind == mode_t(S_IFDIR) || kind == mode_t(S_IFREG) || kind == mode_t(S_IFLNK) else {
+                throw NSError(domain: "RootfsManager", code: 21,
+                              userInfo: [NSLocalizedDescriptionKey: "Unsupported special file in managed tree: \(path)"])
+            }
+            return Item(linuxPath: path == dataPrefix ? "/" : String(path.dropFirst(dataPrefix.count)),
+                        mode: UInt32(st.st_mode), isDirectory: kind == mode_t(S_IFDIR))
+        }
+
+        var items: [Item] = []
+        var stack: [String] = [root]
+        while let current = stack.popLast() {
+            let currentItem = try item(at: current)
+            items.append(currentItem)
+            guard currentItem.isDirectory else { continue }
+            let children = try fm.contentsOfDirectory(atPath: current)
+            for name in children {
+                let child = (current as NSString).appendingPathComponent(name)
+                let childItem = try item(at: child) // lstat: never follows symlink directories
+                items.append(childItem)
+                if childItem.isDirectory { stack.append(child) }
+            }
+        }
+
+        // Include host-backed parents (normally /root) so fakefs can traverse
+        // to the installed tree even on a repaired/custom rootfs.
+        let rootLinux = try item(at: root).linuxPath
+        var parent = (rootLinux as NSString).deletingLastPathComponent
+        while parent != "/" && !parent.isEmpty {
+            let host = dataPrefix + parent
+            if fm.fileExists(atPath: host) {
+                var st = stat()
+                if lstat(host, &st) == 0, (st.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR) {
+                    items.append(Item(linuxPath: parent, mode: UInt32(st.st_mode), isDirectory: true))
+                }
+            }
+            parent = (parent as NSString).deletingLastPathComponent
+        }
+
+        var unique: [String: Item] = [:]
+        for entry in items { unique[entry.linuxPath] = entry }
+        let ordered = unique.values.sorted {
+            let ld = $0.linuxPath.filter { $0 == "/" }.count
+            let rd = $1.linuxPath.filter { $0 == "/" }.count
+            return ld == rd ? $0.linuxPath < $1.linuxPath : ld < rd
+        }
+
+        var db: OpaquePointer?
+        let dbPath = rootfsPath.appendingPathComponent("meta.db").path
+        guard sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let db else {
+            throw NSError(domain: "RootfsManager", code: 22,
+                          userInfo: [NSLocalizedDescriptionKey: "Could not open fakefs metadata database"])
+        }
+        defer { sqlite3_close(db) }
+        guard sqlite3_exec(db, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK else {
+            throw NSError(domain: "RootfsManager", code: 23,
+                          userInfo: [NSLocalizedDescriptionKey: "Could not begin fakefs metadata transaction"])
+        }
+        do {
+            for entry in ordered where !upsertFakefsMetadata(db: db, linuxPath: entry.linuxPath, mode: entry.mode) {
+                throw NSError(domain: "RootfsManager", code: 24,
+                              userInfo: [NSLocalizedDescriptionKey: "Could not register fakefs path \(entry.linuxPath)"])
+            }
+            guard sqlite3_exec(db, "COMMIT", nil, nil, nil) == SQLITE_OK else {
+                throw NSError(domain: "RootfsManager", code: 25,
+                              userInfo: [NSLocalizedDescriptionKey: "Could not commit fakefs metadata transaction"])
+            }
+        } catch {
+            sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
+            throw error
+        }
     }
 
     func ensureParentDirsInMetaDB(for linuxPath: String) {
@@ -497,52 +674,101 @@ class RootfsManager {
     /// Remove a path (and, if it's a directory subtree, all of its descendants)
     /// from fakefs `meta.db`. Also drops orphaned `stats` rows. Safe to call on
     /// paths that don't exist in meta.db (it's a no-op in that case).
-    func removeFakefsPath(_ linuxPath: String) {
+    @discardableResult
+    func removeFakefsPath(_ linuxPath: String) -> Bool {
         let metaDBPath = rootfsPath.appendingPathComponent("meta.db").path
-        var db: OpaquePointer?
-        guard sqlite3_open_v2(metaDBPath, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK,
-              let db else { return }
+        var openedDB: OpaquePointer?
+        let openResult = sqlite3_open_v2(metaDBPath, &openedDB, SQLITE_OPEN_READWRITE, nil)
+        guard openResult == SQLITE_OK, let db = openedDB else {
+            if let openedDB { sqlite3_close(openedDB) }
+            return false
+        }
         defer { sqlite3_close(db) }
+        guard sqlite3_exec(db, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK else { return false }
+        var transactionOpen = true
+        defer { if transactionOpen { sqlite3_exec(db, "ROLLBACK", nil, nil, nil) } }
 
         // Collect inodes of rows that will be deleted so we can drop their
         // stat rows too (meta.db has no FK cascade).
         var inodes: [Int64] = []
         let prefix = linuxPath.hasSuffix("/") ? linuxPath : linuxPath + "/"
         var selectStmt: OpaquePointer?
-        if sqlite3_prepare_v2(db,
+        let selectPrepareResult = sqlite3_prepare_v2(db,
             "SELECT inode FROM paths WHERE path = ? OR substr(path, 1, ?) = ?",
-            -1, &selectStmt, nil) == SQLITE_OK, let selectStmt {
-            bindPathBlob(selectStmt, index: 1, path: linuxPath)
-            sqlite3_bind_int(selectStmt, 2, Int32(Array(prefix.utf8).count))
-            bindPathBlob(selectStmt, index: 3, path: prefix)
-            while sqlite3_step(selectStmt) == SQLITE_ROW {
-                inodes.append(sqlite3_column_int64(selectStmt, 0))
-            }
-            sqlite3_finalize(selectStmt)
+            -1, &selectStmt, nil)
+        guard selectPrepareResult == SQLITE_OK, let selectStmt else {
+            if let selectStmt { sqlite3_finalize(selectStmt) }
+            return false
         }
-        if inodes.isEmpty { return }
+        guard bindPathBlobChecked(selectStmt, index: 1, path: linuxPath) else {
+            sqlite3_finalize(selectStmt)
+            return false
+        }
+        guard sqlite3_bind_int(selectStmt, 2, Int32(Array(prefix.utf8).count)) == SQLITE_OK else {
+            sqlite3_finalize(selectStmt)
+            return false
+        }
+        guard bindPathBlobChecked(selectStmt, index: 3, path: prefix) else {
+            sqlite3_finalize(selectStmt)
+            return false
+        }
+        var selectResult = SQLITE_OK
+        while true {
+            selectResult = sqlite3_step(selectStmt)
+            if selectResult == SQLITE_ROW {
+                inodes.append(sqlite3_column_int64(selectStmt, 0))
+            } else {
+                break
+            }
+        }
+        sqlite3_finalize(selectStmt)
+        guard selectResult == SQLITE_DONE else { return false }
 
         var deletePathsStmt: OpaquePointer?
-        if sqlite3_prepare_v2(db,
+        let deletePathsPrepareResult = sqlite3_prepare_v2(db,
             "DELETE FROM paths WHERE path = ? OR substr(path, 1, ?) = ?",
-            -1, &deletePathsStmt, nil) == SQLITE_OK, let deletePathsStmt {
-            bindPathBlob(deletePathsStmt, index: 1, path: linuxPath)
-            sqlite3_bind_int(deletePathsStmt, 2, Int32(Array(prefix.utf8).count))
-            bindPathBlob(deletePathsStmt, index: 3, path: prefix)
-            sqlite3_step(deletePathsStmt)
-            sqlite3_finalize(deletePathsStmt)
+            -1, &deletePathsStmt, nil)
+        guard deletePathsPrepareResult == SQLITE_OK, let deletePathsStmt else {
+            if let deletePathsStmt { sqlite3_finalize(deletePathsStmt) }
+            return false
         }
+        guard bindPathBlobChecked(deletePathsStmt, index: 1, path: linuxPath) else {
+            sqlite3_finalize(deletePathsStmt)
+            return false
+        }
+        guard sqlite3_bind_int(deletePathsStmt, 2, Int32(Array(prefix.utf8).count)) == SQLITE_OK else {
+            sqlite3_finalize(deletePathsStmt)
+            return false
+        }
+        guard bindPathBlobChecked(deletePathsStmt, index: 3, path: prefix) else {
+            sqlite3_finalize(deletePathsStmt)
+            return false
+        }
+        let deletePathsResult = sqlite3_step(deletePathsStmt)
+        sqlite3_finalize(deletePathsStmt)
+        guard deletePathsResult == SQLITE_DONE else { return false }
 
         var deleteStatsStmt: OpaquePointer?
-        if sqlite3_prepare_v2(db, "DELETE FROM stats WHERE inode = ?", -1, &deleteStatsStmt, nil) == SQLITE_OK,
-           let deleteStatsStmt {
-            for inode in inodes {
-                sqlite3_reset(deleteStatsStmt)
-                sqlite3_bind_int64(deleteStatsStmt, 1, inode)
-                sqlite3_step(deleteStatsStmt)
-            }
-            sqlite3_finalize(deleteStatsStmt)
+        let deleteStatsPrepareResult = sqlite3_prepare_v2(db,
+            "DELETE FROM stats WHERE inode = ? AND NOT EXISTS (SELECT 1 FROM paths WHERE inode = ?)",
+            -1, &deleteStatsStmt, nil)
+        guard deleteStatsPrepareResult == SQLITE_OK, let deleteStatsStmt else {
+            if let deleteStatsStmt { sqlite3_finalize(deleteStatsStmt) }
+            return false
         }
+        for inode in inodes {
+            guard sqlite3_reset(deleteStatsStmt) == SQLITE_OK,
+                  sqlite3_bind_int64(deleteStatsStmt, 1, inode) == SQLITE_OK,
+                  sqlite3_bind_int64(deleteStatsStmt, 2, inode) == SQLITE_OK,
+                  sqlite3_step(deleteStatsStmt) == SQLITE_DONE else {
+                sqlite3_finalize(deleteStatsStmt)
+                return false
+            }
+        }
+        sqlite3_finalize(deleteStatsStmt)
+        guard sqlite3_exec(db, "COMMIT", nil, nil, nil) == SQLITE_OK else { return false }
+        transactionOpen = false
+        return true
     }
 
     /// Register every existing file/directory under `hostRoot` into `meta.db`,
@@ -647,6 +873,1240 @@ class RootfsManager {
                 }
             }
         }
+    }
+}
+
+// MARK: - MinisDev build environment (T-minisdev-rootfs-install)
+
+/// The offline kit's MinisDevOfflineKit.tar.gz digest, copied from its signed
+/// sidecar and independently verified against the user-provided archive.
+/// The SDK inside this kit is licensed for personal use; the app deliberately
+/// does not bundle or publish the kit.
+enum MinisDevEnvironmentInstaller {
+    static let archiveSHA256 = "ce65e05da91b05d89e7eab98b174020b36fd785ae556e908802bc9b76417f888"
+    static let archiveByteCount: Int64 = 423_673_169
+    static let innerTarSHA256 = "f4d55d786784b8b81abb4b18f4f680dd7b52c643244be9087e1fbbccac6e0f29"
+    static let innerTarByteCount: Int64 = 352_215_040
+    static let toolchainSHA256 = "3d0643480324e1b2708567e621a777ce6033d48e93566dbdeec273374f6c610c"
+    static let expectedToolchainBytes: Int64 = 115_384_657
+    static let expandedTreeBytes: Int64 = 333_453_808
+    static let guestPath = "/root/MinisDev"
+    private static let markerName = ".minisdev-install.json"
+    private static let markerId = "com.openminis.app.minisdev-rootfs/v1"
+    private static let log = AppLogger(category: "MinisDevInstaller")
+    private static let operationLock = NSLock()
+
+    struct InstallMarker: Codable {
+        let schema: Int
+        let markerId: String
+        let archiveSHA256: String
+        let toolchainSHA256: String
+        let missingHostTools: [String]?
+        let installedAt: Date
+    }
+
+    private struct TransactionJournal: Codable {
+        enum Phase: String, Codable {
+            case prepared, oldMoved, targetMoved, registered
+            case rollbackTargetNeedsRegistration
+            case removePending, removeRollbackPending
+        }
+        let phase: Phase
+        let stageName: String?
+        let backupName: String?
+        let trashName: String?
+        let transactionId: String
+    }
+
+    enum State: Equatable {
+        case absent
+        case installed(String)
+        case unmanagedConflict
+        case invalidManaged(String)
+    }
+
+    enum InstallError: LocalizedError {
+        case rootfsMissing
+        case activeSession
+        case noDeviceShell
+        case requiresRootHide
+        case kernelAlreadyBooted
+        case noSpace(required: Int64, available: Int64)
+        case wrongSize(Int64)
+        case checksumMismatch
+        case cancelled
+        case targetConflict
+        case currentAlreadyInstalled
+        case missingHostTool(String)
+        case shellFailed(String)
+        case invalidPayload(String)
+        case metadata(String)
+        case notManaged
+
+        var errorDescription: String? {
+            switch self {
+            case .rootfsMissing: return "RootFS is not installed. Install it first."
+            case .activeSession: return "Stop active agent tasks and terminals before changing the build environment."
+            case .noDeviceShell: return "A RootHide device shell is required to install this device-side build environment."
+            case .requiresRootHide: return "This kit's .deb delivery target is RootHide-specific; it can only be deployed on a detected RootHide install."
+            case .kernelAlreadyBooted: return "Quit and reopen Minis before deploying or removing this environment; the Linux filesystem is already mounted."
+            case .noSpace(let required, let available):
+                return "Not enough free space: need about \(ByteCountFormatter.string(fromByteCount: required, countStyle: .file)), have \(ByteCountFormatter.string(fromByteCount: available, countStyle: .file))."
+            case .wrongSize(let size): return "Wrong archive size (\(size) bytes). Select MinisDevOfflineKit.tar.gz, not the outer environment.zip."
+            case .checksumMismatch: return "Archive SHA-256 does not match the approved MinisDev kit. Nothing was installed."
+            case .cancelled: return "MinisDev deployment was cancelled."
+            case .targetConflict: return "The guest path /root/MinisDev already exists but is not managed by Minis. Move or back it up manually before installing."
+            case .currentAlreadyInstalled: return "This exact MinisDev kit is already deployed."
+            case .missingHostTool(let name): return "The device-side command '\(name)' is missing. Install the required RootHide host tools, then try again."
+            case .shellFailed(let output): return output.isEmpty ? "The device-side extraction command failed." : output
+            case .invalidPayload(let reason): return "The archive contents did not pass validation: \(reason)"
+            case .metadata(let reason): return "Could not register the environment in the Linux filesystem: \(reason)"
+            case .notManaged: return "Refusing to remove /root/MinisDev because it is not marked as installed by Minis."
+            }
+        }
+    }
+
+    private static var rootHostURL: URL {
+        RootfsManager.shared.dataPath.appendingPathComponent("root", isDirectory: true)
+    }
+
+    private static var targetHostURL: URL {
+        rootHostURL.appendingPathComponent("MinisDev", isDirectory: true)
+    }
+
+    private static var markerURL: URL {
+        targetHostURL.appendingPathComponent(markerName)
+    }
+
+    private static var journalURL: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("MinisDevInstallTransaction.json")
+    }
+
+    private static func writeJournal(_ journal: TransactionJournal?) throws {
+        if let journal {
+            try FileManager.default.createDirectory(at: journalURL.deletingLastPathComponent(),
+                                                     withIntermediateDirectories: true)
+            try JSONEncoder().encode(journal).write(to: journalURL, options: .atomic)
+        } else {
+            try? FileManager.default.removeItem(at: journalURL)
+        }
+    }
+
+    private static func safeChild(_ name: String?, prefix: String) -> URL? {
+        guard let name, name.hasPrefix(prefix), !name.contains("/"), name != ".", name != ".." else { return nil }
+        return rootHostURL.appendingPathComponent(name, isDirectory: true)
+    }
+
+    private static func stageOwnerURL(for stage: URL) -> URL {
+        stage.appendingPathComponent(".minisdev-transaction-owner", isDirectory: false)
+    }
+
+    /// After a stage is renamed into the final target, remove its transient
+    /// ownership marker before fakefs registration. Recovery can safely retry
+    /// this operation when the journal still records the transaction.
+    private static func removeOwnedStageMarkerIfPresent(in directory: URL, transactionId: String) throws {
+        let owner = stageOwnerURL(for: directory)
+        guard pathExistsIncludingSymlink(owner) else { return }
+        guard isRealDirectory(directory), isRegularFile(owner),
+              (try? String(contentsOf: owner, encoding: .utf8)) == transactionId else {
+            throw InstallError.metadata("Refusing to remove an unowned MinisDev transaction marker")
+        }
+        try FileManager.default.removeItem(at: owner)
+    }
+
+    /// Reserve an unpredictable stage directory with an in-tree owner marker
+    /// tied to the journal transaction. The journal is written first; only
+    /// after mkdir succeeds is the directory marked as safe to remove.
+    private static func reserveOwnedStage(at stage: URL, transactionId: String) throws {
+        guard UUID(uuidString: transactionId) != nil,
+              stage.lastPathComponent == ".MinisDev.stage-\(transactionId)",
+              safeChild(stage.lastPathComponent, prefix: ".MinisDev.stage-")?.standardizedFileURL.path
+                == stage.standardizedFileURL.path,
+              !pathExistsIncludingSymlink(stage) else {
+            throw InstallError.metadata("Invalid or already occupied MinisDev stage path")
+        }
+        try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: false)
+        let owner = stageOwnerURL(for: stage)
+        guard !pathExistsIncludingSymlink(owner) else {
+            throw InstallError.metadata("MinisDev stage owner record already exists")
+        }
+        do {
+            try Data(transactionId.utf8).write(to: owner, options: .atomic)
+            guard isRegularFile(owner),
+                  (try? String(contentsOf: owner, encoding: .utf8)) == transactionId else {
+                throw InstallError.metadata("Could not verify MinisDev stage ownership")
+            }
+        } catch {
+            // Remove only the exact, empty reservation created above. If
+            // anything is present besides our verified marker, leave it for
+            // recovery rather than deleting an unowned directory.
+            try? removeOwnedStage(named: stage.lastPathComponent,
+                                  transactionId: transactionId,
+                                  allowEmptyUnmarked: true)
+            throw error
+        }
+    }
+
+    /// Remove only a real directory whose in-tree owner marker matches both its
+    /// journaled name and transaction id. Missing stage is already clean; an
+    /// unowned directory or symlink is preserved and leaves the journal.
+    private static func removeOwnedStage(named name: String?, transactionId: String?,
+                                         allowEmptyUnmarked: Bool = false) throws {
+        guard let name else { return }
+        guard let transactionId, UUID(uuidString: transactionId) != nil,
+              name == ".MinisDev.stage-\(transactionId)",
+              let stage = safeChild(name, prefix: ".MinisDev.stage-") else {
+            throw InstallError.metadata("Invalid MinisDev stage recovery identity")
+        }
+        let owner = stageOwnerURL(for: stage)
+        let stageExists = pathExistsIncludingSymlink(stage)
+        guard stageExists else { return }
+        guard isRealDirectory(stage) else {
+            throw InstallError.metadata("Refusing to remove a non-directory MinisDev stage")
+        }
+        if isRegularFile(owner),
+           (try? String(contentsOf: owner, encoding: .utf8)) == transactionId {
+            try FileManager.default.removeItem(at: stage)
+            return
+        }
+        let hasNoOwner = !pathExistsIncludingSymlink(owner)
+        let isEmpty = (try? FileManager.default.contentsOfDirectory(atPath: stage.path).isEmpty) == true
+        guard allowEmptyUnmarked, hasNoOwner, isEmpty else {
+            throw InstallError.metadata("Refusing to remove an unowned MinisDev stage")
+        }
+        try FileManager.default.removeItem(at: stage)
+    }
+
+    /// Recover only our own interrupted rename transactions. A previous target
+    /// wins over an incomplete stage; an installed marker wins over stale
+    /// rollback folders. Unrecognised user directories are never deleted.
+    static func recoverInterruptedOperations() {
+        let fm = FileManager.default
+        guard RootfsManager.shared.hasSafeBackingStore(), isRealDirectory(rootHostURL) else { return }
+        let names = (try? fm.contentsOfDirectory(atPath: rootHostURL.path)) ?? []
+        let backups = names.filter { $0.hasPrefix(".MinisDev.rollback-") }.sorted(by: >)
+        let journal = (try? Data(contentsOf: journalURL)).flatMap { try? JSONDecoder().decode(TransactionJournal.self, from: $0) }
+        guard journal != nil || !backups.isEmpty else { return }
+        if let journal, pathExistsIncludingSymlink(targetHostURL),
+           hasManagedMarker(at: targetHostURL),
+           pathExistsIncludingSymlink(stageOwnerURL(for: targetHostURL)) {
+            do {
+                try removeOwnedStageMarkerIfPresent(in: targetHostURL, transactionId: journal.transactionId)
+            } catch {
+                log.error("[MinisDev] refusing recovery with an unowned target transaction marker: \(error.localizedDescription)")
+                return
+            }
+        }
+        if journal?.phase == .removePending {
+            var deletionCompleted = false
+            if let trash = safeChild(journal?.trashName, prefix: ".MinisDev.remove-") {
+                if pathExistsIncludingSymlink(targetHostURL), hasManagedMarker(at: targetHostURL) {
+                    do { try fm.moveItem(at: targetHostURL, to: trash) }
+                    catch {
+                        log.error("[MinisDev] remove recovery could not stage managed target: \(error.localizedDescription)")
+                        return
+                    }
+                }
+                if pathExistsIncludingSymlink(trash) {
+                    guard hasManagedMarker(at: trash) else {
+                        log.error("[MinisDev] refusing to delete unowned remove-trash \(trash.lastPathComponent)")
+                        return
+                    }
+                    guard RootfsManager.shared.removeFakefsPath(guestPath) else {
+                        log.error("[MinisDev] remove recovery could not clear fakefs metadata; preserving managed trash")
+                        return
+                    }
+                    do {
+                        try fm.removeItem(at: trash) // deletion was explicitly confirmed by the user
+                        deletionCompleted = true
+                    } catch {
+                        log.error("[MinisDev] remove recovery could not delete managed trash: \(error.localizedDescription)")
+                        return
+                    }
+                } else if !pathExistsIncludingSymlink(targetHostURL) {
+                    guard RootfsManager.shared.removeFakefsPath(guestPath) else {
+                        log.error("[MinisDev] remove recovery could not clear fakefs metadata after prior trash deletion")
+                        return
+                    }
+                    deletionCompleted = true
+                }
+            }
+            if deletionCompleted && !pathExistsIncludingSymlink(targetHostURL) {
+                try? writeJournal(nil)
+            }
+        } else if journal?.phase == .removeRollbackPending {
+            if !pathExistsIncludingSymlink(targetHostURL),
+               let trash = safeChild(journal?.trashName, prefix: ".MinisDev.remove-"),
+               hasManagedMarker(at: trash) {
+                do { try fm.moveItem(at: trash, to: targetHostURL) }
+                catch {
+                    log.error("[MinisDev] could not restore environment after interrupted remove: \(error.localizedDescription)")
+                    return
+                }
+            }
+            guard hasManagedMarker(at: targetHostURL) else {
+                log.error("[MinisDev] refusing to alter unowned target during remove rollback recovery")
+                return
+            }
+            do {
+                try RootfsManager.shared.registerManagedSubtreeInMetaDB(hostRoot: targetHostURL)
+                try? writeJournal(nil)
+            } catch {
+                log.error("[MinisDev] retry remove rollback metadata registration failed: \(error.localizedDescription)")
+            }
+        } else if journal?.phase == .rollbackTargetNeedsRegistration {
+            let backup = safeChild(journal?.backupName, prefix: ".MinisDev.rollback-")
+            if let backup, hasManagedMarker(at: backup) {
+                if pathExistsIncludingSymlink(targetHostURL) {
+                    guard hasManagedMarker(at: targetHostURL) else {
+                        log.error("[MinisDev] refusing to replace unowned target during managed rollback recovery")
+                        return
+                    }
+                    guard RootfsManager.shared.removeFakefsPath(guestPath) else {
+                        log.error("[MinisDev] rollback could not clear incomplete target metadata; preserving both trees")
+                        return
+                    }
+                    do { try fm.removeItem(at: targetHostURL) }
+                    catch {
+                        log.error("[MinisDev] could not remove incomplete managed target during rollback: \(error.localizedDescription)")
+                        return
+                    }
+                }
+                do { try fm.moveItem(at: backup, to: targetHostURL) }
+                catch {
+                    log.error("[MinisDev] could not restore managed backup during rollback: \(error.localizedDescription)")
+                    return
+                }
+            } else if journal?.backupName != nil, !hasManagedMarker(at: targetHostURL) {
+                log.error("[MinisDev] rollback backup is absent and target is not marked as managed; preserving journal")
+                return
+            }
+            guard hasManagedMarker(at: targetHostURL) else {
+                log.error("[MinisDev] rollback target/backup is missing or not owned; preserving journal")
+                return
+            }
+            do {
+                try RootfsManager.shared.registerManagedSubtreeInMetaDB(hostRoot: targetHostURL)
+                if let journal {
+                    try removeOwnedStage(named: journal.stageName, transactionId: journal.transactionId,
+                                         allowEmptyUnmarked: true)
+                }
+                if let backup, hasManagedMarker(at: backup) { try fm.removeItem(at: backup) }
+                try writeJournal(nil)
+                log.warning("[MinisDev] restored managed target and metadata after interrupted rollback")
+            } catch {
+                log.error("[MinisDev] rollback target metadata registration still failed: \(error.localizedDescription)")
+            }
+        } else {
+            let journalBackup = safeChild(journal?.backupName, prefix: ".MinisDev.rollback-")
+            let backup = journalBackup.flatMap { pathExistsIncludingSymlink($0) ? $0 : nil }
+                ?? (journal == nil ? backups.first.map { rootHostURL.appendingPathComponent($0) } : nil)
+
+            if journal == nil, !pathExistsIncludingSymlink(targetHostURL),
+               let backup, hasManagedMarker(at: backup) {
+                do {
+                    try fm.moveItem(at: backup, to: targetHostURL)
+                    try RootfsManager.shared.registerManagedSubtreeInMetaDB(hostRoot: targetHostURL)
+                    try? writeJournal(nil)
+                    log.warning("[MinisDev] restored marker-owned rollback left after completed update")
+                } catch {
+                    log.error("[MinisDev] could not restore marker-owned rollback: \(error.localizedDescription)")
+                    return
+                }
+            } else if stateIsManaged() {
+                do {
+                    // Rename can land before the metadata commit. Re-register is
+                    // idempotent; only discard the old copy after it succeeds.
+                    try RootfsManager.shared.registerManagedSubtreeInMetaDB(hostRoot: targetHostURL)
+                    if let journal {
+                        try removeOwnedStage(named: journal.stageName, transactionId: journal.transactionId,
+                                             allowEmptyUnmarked: true)
+                    }
+                    if let backup, hasManagedMarker(at: backup) { try fm.removeItem(at: backup) }
+                    try writeJournal(nil)
+                } catch {
+                    if let backup, hasManagedMarker(at: backup) {
+                        do {
+                            try writeJournal(TransactionJournal(phase: .rollbackTargetNeedsRegistration,
+                                                                 stageName: nil, backupName: backup.lastPathComponent,
+                                                                 trashName: nil, transactionId: journal?.transactionId ?? UUID().uuidString))
+                            guard RootfsManager.shared.removeFakefsPath(guestPath) else {
+                                throw InstallError.metadata("Could not remove failed target metadata before rollback")
+                            }
+                            try fm.removeItem(at: targetHostURL)
+                            try fm.moveItem(at: backup, to: targetHostURL)
+                            try RootfsManager.shared.registerManagedSubtreeInMetaDB(hostRoot: targetHostURL)
+                            try writeJournal(nil)
+                        } catch {
+                            log.error("[MinisDev] recovery rollback will be retried: \(error.localizedDescription)")
+                        }
+                    }
+                    log.error("[MinisDev] recovery metadata registration failed: \(error.localizedDescription)")
+                }
+            } else if !pathExistsIncludingSymlink(targetHostURL), let backup, hasManagedMarker(at: backup) {
+                do {
+                    // Persist the recovery intent before moving the old
+                    // target. If metadata registration then fails, recovery
+                    // must never mistake this marker-owned damaged target for
+                    // a first-install partial and delete it.
+                    try writeJournal(TransactionJournal(phase: .rollbackTargetNeedsRegistration,
+                                                         stageName: journal?.stageName, backupName: backup.lastPathComponent,
+                                                         trashName: nil, transactionId: journal?.transactionId ?? UUID().uuidString))
+                    try fm.moveItem(at: backup, to: targetHostURL)
+                    try RootfsManager.shared.registerManagedSubtreeInMetaDB(hostRoot: targetHostURL)
+                    if let journal {
+                        try removeOwnedStage(named: journal.stageName, transactionId: journal.transactionId,
+                                             allowEmptyUnmarked: true)
+                    }
+                    try writeJournal(nil)
+                    log.warning("[MinisDev] rolled back interrupted update")
+                } catch {
+                    log.error("[MinisDev] interrupted update rollback will be retried: \(error.localizedDescription)")
+                }
+            } else if journal?.phase == .targetMoved, hasManagedMarker(at: targetHostURL), let backup,
+                      hasManagedMarker(at: backup) {
+                // A new target was renamed into place but metadata registration
+                // did not complete; prefer the verified rollback over the
+                // half-visible replacement.
+                do {
+                    try writeJournal(TransactionJournal(phase: .rollbackTargetNeedsRegistration,
+                                                         stageName: nil, backupName: backup.lastPathComponent,
+                                                         trashName: nil, transactionId: journal?.transactionId ?? UUID().uuidString))
+                } catch {
+                    log.error("[MinisDev] could not persist rollback intent; preserving both targets: \(error.localizedDescription)")
+                    return
+                }
+                do {
+                    guard RootfsManager.shared.removeFakefsPath(guestPath) else {
+                        throw InstallError.metadata("Could not remove incomplete target metadata before rollback")
+                    }
+                    try fm.removeItem(at: targetHostURL)
+                }
+                catch {
+                    log.error("[MinisDev] could not remove incomplete new target during rollback: \(error.localizedDescription)")
+                    return
+                }
+                do {
+                    try fm.moveItem(at: backup, to: targetHostURL)
+                    try RootfsManager.shared.registerManagedSubtreeInMetaDB(hostRoot: targetHostURL)
+                    try writeJournal(nil)
+                    log.warning("[MinisDev] rolled back target whose fakefs metadata was incomplete")
+                } catch {
+                    log.error("[MinisDev] rollback metadata registration will be retried: \(error.localizedDescription)")
+                }
+            } else if journal?.backupName != nil, backup == nil,
+                      hasManagedMarker(at: targetHostURL) {
+                // The journal says this was an update, but its backup path is
+                // gone. Never treat the surviving marked directory as a first
+                // install and delete it. Re-index the only surviving managed
+                // tree so it remains visible; if any step fails, retain the
+                // journal and retry on the next launch.
+                do {
+                    try RootfsManager.shared.registerManagedSubtreeInMetaDB(hostRoot: targetHostURL)
+                    if let journal {
+                        try removeOwnedStage(named: journal.stageName, transactionId: journal.transactionId,
+                                             allowEmptyUnmarked: true)
+                    }
+                    try writeJournal(nil)
+                    log.error("[MinisDev] expected rollback backup is missing; preserved and re-registered the only remaining managed target")
+                } catch {
+                    log.error("[MinisDev] surviving managed target recovery will be retried: \(error.localizedDescription)")
+                }
+            } else if journal?.phase == .targetMoved, journal?.backupName == nil,
+                      hasManagedMarker(at: targetHostURL), backup == nil {
+                // First install was renamed into place but never became
+                // visible in fakefs; it is ours (marker written in stage), so
+                // discard only that incomplete managed target and retry later.
+                guard RootfsManager.shared.removeFakefsPath(guestPath) else {
+                    log.error("[MinisDev] incomplete first install metadata cleanup will be retried")
+                    return
+                }
+                do { try fm.removeItem(at: targetHostURL) }
+                catch {
+                    log.error("[MinisDev] incomplete first install cleanup will be retried: \(error.localizedDescription)")
+                    return
+                }
+                try? writeJournal(nil)
+                log.warning("[MinisDev] removed interrupted first deployment")
+            } else if journal?.phase == .prepared || journal?.phase == .oldMoved {
+                var recovered = true
+                var didRestoreBackup = false
+                if journal?.backupName == nil, backup == nil,
+                   pathExistsIncludingSymlink(targetHostURL), hasManagedMarker(at: targetHostURL) {
+                    // First install's stage may have been renamed into place
+                    // just before the process died, while the journal still
+                    // says .prepared. A healthy payload was handled by
+                    // stateIsManaged() above; this is only the incomplete
+                    // marked first-install target. Remove it transactionally
+                    // instead of clearing the journal and leaving ghost rows.
+                    guard RootfsManager.shared.removeFakefsPath(guestPath) else {
+                        log.error("[MinisDev] incomplete prepared first-install metadata cleanup will be retried")
+                        return
+                    }
+                    do { try fm.removeItem(at: targetHostURL) }
+                    catch {
+                        log.error("[MinisDev] incomplete prepared first-install target cleanup will be retried: \(error.localizedDescription)")
+                        return
+                    }
+                    log.warning("[MinisDev] removed incomplete first-install target from prepared phase")
+                }
+                if let backup, hasManagedMarker(at: backup) {
+                    if pathExistsIncludingSymlink(targetHostURL) {
+                        if hasManagedMarker(at: targetHostURL) {
+                            // The new staged directory was renamed into place
+                            // before the phase update; it is owned by this exact
+                            // installer marker but may have incomplete metadata.
+                            do {
+                                guard RootfsManager.shared.removeFakefsPath(guestPath) else {
+                                    throw InstallError.metadata("Could not remove incomplete target metadata before rollback")
+                                }
+                                try fm.removeItem(at: targetHostURL)
+                            }
+                            catch {
+                                recovered = false
+                                log.error("[MinisDev] incomplete target cleanup will be retried: \(error.localizedDescription)")
+                            }
+                        } else {
+                            // A racing/unowned directory appeared at the target.
+                            // Preserve both it and our rollback, and leave the
+                            // journal for manual repair rather than guessing.
+                            recovered = false
+                        }
+                    }
+                    if recovered && !pathExistsIncludingSymlink(targetHostURL) {
+                        do {
+                            try writeJournal(TransactionJournal(phase: .rollbackTargetNeedsRegistration,
+                                                                 stageName: journal?.stageName, backupName: backup.lastPathComponent,
+                                                                 trashName: nil, transactionId: journal?.transactionId ?? UUID().uuidString))
+                            try fm.moveItem(at: backup, to: targetHostURL)
+                            try RootfsManager.shared.registerManagedSubtreeInMetaDB(hostRoot: targetHostURL)
+                            didRestoreBackup = true
+                        } catch {
+                            recovered = false
+                            log.error("[MinisDev] could not restore prior managed environment: \(error.localizedDescription)")
+                        }
+                    }
+                }
+                if recovered, let journal, journal.stageName != nil {
+                    do {
+                        try removeOwnedStage(named: journal.stageName, transactionId: journal.transactionId,
+                                             allowEmptyUnmarked: true)
+                    }
+                    catch {
+                        recovered = false
+                        log.error("[MinisDev] stage cleanup will be retried: \(error.localizedDescription)")
+                    }
+                }
+                // `backup == nil` can mean the journal names an old backup
+                // that has gone missing. Only a transaction that never had an
+                // old target may clear that record as a first install.
+                if recovered, journal?.backupName == nil || didRestoreBackup {
+                    try? writeJournal(nil)
+                }
+            }
+        }
+        if journal == nil, stateIsManaged() {
+            // A kill may occur after the transaction journal was cleared but
+            // before its previous managed copy was deleted. Clean only a copy
+            // carrying our marker; never purge arbitrary user folders merely
+            // because their names share a reserved-looking prefix.
+            for name in backups {
+                let backup = rootHostURL.appendingPathComponent(name, isDirectory: true)
+                if hasManagedMarker(at: backup) { try? fm.removeItem(at: backup) }
+            }
+        }
+    }
+
+    static func state() -> State {
+        let fm = FileManager.default
+        guard pathExistsIncludingSymlink(targetHostURL) else { return .absent }
+        guard isRealDirectory(targetHostURL), hasManagedMarker(at: targetHostURL),
+              let data = try? Data(contentsOf: markerURL),
+              let marker = try? JSONDecoder().decode(InstallMarker.self, from: data),
+              marker.schema == 1,
+              marker.markerId == markerId,
+              isSHA256(marker.archiveSHA256),
+              isSHA256(marker.toolchainSHA256) else {
+            return .unmanagedConflict
+        }
+        let v1 = targetHostURL.appendingPathComponent("v1/build-project.sh")
+        let v2 = targetHostURL.appendingPathComponent("v2/build-v2.py")
+        let toolchain = targetHostURL.appendingPathComponent("v2/toolchain.tar.gz")
+        guard isRealDirectory(targetHostURL.appendingPathComponent("v1")),
+              isRealDirectory(targetHostURL.appendingPathComponent("v2")),
+              isRealDirectory(targetHostURL.appendingPathComponent("shared/theos")),
+              isRegularFile(v1), isRegularFile(v2), isRegularFile(toolchain) else {
+            return .invalidManaged("required files or directories are missing or replaced by symlinks")
+        }
+        return .installed(String(marker.archiveSHA256.prefix(12)))
+    }
+
+    /// The offline kit intentionally does not install its RootHide-native deb
+    /// dependencies. Expose the host tool gap so deployment never implies the
+    /// builder is ready when ld64/ldid/etc. are absent.
+    static func missingHostTools() -> [String]? {
+        guard !isSymlink(targetHostURL),
+              let data = try? Data(contentsOf: markerURL),
+              let marker = try? JSONDecoder().decode(InstallMarker.self, from: data),
+              marker.schema == 1, marker.markerId == markerId,
+              isSHA256(marker.archiveSHA256), isSHA256(marker.toolchainSHA256) else { return nil }
+        return marker.missingHostTools
+    }
+
+    private static func stateIsManaged() -> Bool {
+        stateIsManaged(at: targetHostURL)
+    }
+
+    /// Ownership-only check for an interrupted rollback. Unlike
+    /// `stateIsManaged(at:)`, this deliberately does not require every payload
+    /// file to be healthy: a partially damaged old environment is still the
+    /// one to restore when an update fails.
+    private static func hasManagedMarker(at url: URL) -> Bool {
+        let markerURL = url.appendingPathComponent(markerName)
+        guard isRealDirectory(url), isRegularFile(markerURL),
+              let data = try? Data(contentsOf: markerURL),
+              let marker = try? JSONDecoder().decode(InstallMarker.self, from: data) else { return false }
+        return marker.schema == 1 && marker.markerId == markerId
+            && isSHA256(marker.archiveSHA256) && isSHA256(marker.toolchainSHA256)
+    }
+
+    private static func stateIsManaged(at url: URL) -> Bool {
+        let fm = FileManager.default
+        let markerURL = url.appendingPathComponent(markerName)
+        guard isRealDirectory(url), isRegularFile(markerURL),
+              let data = try? Data(contentsOf: markerURL),
+              let marker = try? JSONDecoder().decode(InstallMarker.self, from: data),
+              marker.schema == 1, marker.markerId == markerId,
+              isSHA256(marker.archiveSHA256), isSHA256(marker.toolchainSHA256) else { return false }
+        for relative in ["v1", "v2", "shared", "shared/theos",
+                         "shared/theos/makefiles", "shared/theos/sdks/iPhoneOS16.4.sdk"] {
+            guard isRealDirectory(url.appendingPathComponent(relative)) else { return false }
+        }
+        for relative in ["v1/build-project.sh", "v2/build-v2.py", "v2/toolchain.tar.gz",
+                         "shared/theos/makefiles/common.mk"] {
+            guard isRegularFile(url.appendingPathComponent(relative)) else { return false }
+        }
+        let toolchainURL = url.appendingPathComponent("v2/toolchain.tar.gz")
+        let toolchainSize = (try? fm.attributesOfItem(atPath: toolchainURL.path)[.size] as? NSNumber)?.int64Value
+        guard toolchainSize == expectedToolchainBytes,
+              (try? sha256(of: toolchainURL, progress: { _ in })) == marker.toolchainSHA256 else { return false }
+        guard (try? fm.destinationOfSymbolicLink(atPath: url.appendingPathComponent("theos").path)) == "shared/theos",
+              (try? fm.destinationOfSymbolicLink(atPath: url.appendingPathComponent("build-project.sh").path)) == "v1/build-project.sh" else { return false }
+        return true
+    }
+
+    static func install(from sourceURL: URL,
+                        replacingManaged: Bool,
+                        handle: DeviceShellProcessHandle,
+                        progress: @escaping (String) -> Void) throws {
+        operationLock.lock(); defer { operationLock.unlock() }
+        try RootfsManager.shared.withLifecycleLock {
+            try installWhileHoldingLifecycleLock(from: sourceURL,
+                                                 replacingManaged: replacingManaged,
+                                                 handle: handle,
+                                                 progress: progress)
+        }
+    }
+
+    private static func installWhileHoldingLifecycleLock(from sourceURL: URL,
+                                                          replacingManaged: Bool,
+                                                          handle: DeviceShellProcessHandle,
+                                                          progress: @escaping (String) -> Void) throws {
+        guard !ISHKernel.shared.isBooted, !RootfsManager.shared.didResetWhileBooted else {
+            throw InstallError.kernelAlreadyBooted
+        }
+        guard RootfsManager.shared.hasSafeBackingStore(), isRealDirectory(rootHostURL) else {
+            throw InstallError.invalidPayload("RootFS backing store is missing or contains a symlinked directory")
+        }
+        recoverInterruptedOperations()
+        guard RootfsManager.shared.isInstalled else { throw InstallError.rootfsMissing }
+        guard DeviceEnvironmentInfo.shared.supportsDeviceShell, DeviceShellExecutor.hasShell else {
+            throw InstallError.noDeviceShell
+        }
+        guard DeviceEnvironmentInfo.shared.kinds.contains(.roothide) else { throw InstallError.requiresRootHide }
+        let current = state()
+        switch current {
+        case .installed(let digest):
+            guard replacingManaged else { throw InstallError.targetConflict }
+            // Same-version redeploy is useful to repair a manually removed
+            // stage file/SDK. It still uses the rollback swap; never overwrite
+            // files in-place.
+            _ = digest // same digest is allowed only via explicit Replace confirmation
+        case .absent: break
+        case .unmanagedConflict: throw InstallError.targetConflict
+        case .invalidManaged(let reason):
+            guard replacingManaged else { throw InstallError.invalidPayload(reason) }
+        }
+
+        let fm = FileManager.default
+        let attrs = try fm.attributesOfItem(atPath: sourceURL.path)
+        let size = (attrs[.size] as? NSNumber)?.int64Value ?? -1
+        guard size == archiveByteCount else { throw InstallError.wrongSize(size) }
+        let free = ((try? fm.attributesOfFileSystem(forPath: RootfsManager.shared.dataPath.path)[.systemFreeSize]) as? NSNumber)?.int64Value ?? 0
+        let targetAlreadyExists = fm.fileExists(atPath: targetHostURL.path)
+        // The selected/downloaded 423 MB archive sits in tmp; the nested 352 MB
+        // MinisDev.tar is staged beside the destination so its manifest hash
+        // can be checked before extraction; the expanded tree is ~333 MB and an
+        // update temporarily keeps the prior environment too.
+        // The source archive has already been copied/downloaded into app tmp
+        // before `install` is entered, so it already consumes part of the
+        // volume's free space. Count only the remaining inner-tar + expanded
+        // stage + optional old version + safety margin here.
+        let required = innerTarByteCount + expandedTreeBytes
+            + (targetAlreadyExists ? expandedTreeBytes : 0) + 128 * 1024 * 1024
+        guard free >= required else { throw InstallError.noSpace(required: required, available: free) }
+
+        progress("Verifying SHA-256…")
+        guard try sha256(of: sourceURL, progress: { _ in }, isCancelled: { handle.isCancelled }) == archiveSHA256 else {
+            throw InstallError.checksumMismatch
+        }
+        guard !DeviceEnvironmentInfo.shared.isSandboxed else { throw InstallError.noDeviceShell }
+
+        progress("Checking the active RootHide Downloads destination…")
+        let downloadsSetup = "set -eu; "
+            + "P=$(readlink -f /var/mobile/Documents); "
+            + "case \"$P\" in "
+            + "/rootfs/private/var/mobile/Containers/Shared/AppGroup/.jbroot-*/var/mobile/Documents) D=${P#/rootfs/private};; "
+            + "/var/mobile/Containers/Shared/AppGroup/.jbroot-*/var/mobile/Documents) D=$P;; "
+            + "*) echo 'Refusing: Documents does not resolve into RootHide jbroot' >&2; exit 2;; esac; "
+            + "if [ -L \"$D/Downloads\" ]; then echo 'Refusing: hidden Downloads is a symlink' >&2; exit 2; "
+            + "elif [ -e \"$D/Downloads\" ]; then [ -d \"$D/Downloads\" ] || { echo 'Refusing: Downloads is not a directory' >&2; exit 2; }; "
+            + "else mkdir \"$D/Downloads\"; fi; "
+            + "[ -w \"$D/Downloads\" ] || { echo 'Hidden Downloads is not writable by the mobile user' >&2; exit 2; }"
+        let downloadsResult = runDeviceShell(downloadsSetup, handle: handle, timeout: 15)
+        guard downloadsResult.exitCode == 0 else {
+            throw InstallError.shellFailed(downloadsResult.output.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+
+        progress("Checking device-side build tools (no packages will be installed)…")
+        // Shared native tools run on iOS through minis-device. The v2 build
+        // brings its own Alpine clang/make/perl/xz runtime, whereas v1 invokes
+        // the shared Theos Makefiles directly from the device shell and may
+        // need these additional host commands.
+        let nativeToolNames = ["ld64", "ldid", "lipo", "strip", "tar", "cp", "cat", "chown", "ln", "rm", "readlink", "sha256sum"]
+        let v1HostToolNames = ["clang", "clang++", "make", "otool", "perl", "bash", "lzma", "gzip",
+                               "grep", "sed", "cut", "tr", "du", "rsync", "find", "mktemp", "id",
+                               "mkdir", "touch", "dirname", "mv"]
+        let rootModeToolNames = ["sudo"]
+        var hostToolProbe = "set -eu; for tool in \(nativeToolNames.joined(separator: " ")); do "
+            + "if ! command -v \"$tool\" >/dev/null 2>&1; then printf 'MISSING:%s\\n' \"$tool\"; fi; done; "
+            + "for tool in \(v1HostToolNames.joined(separator: " ")); do "
+            + "if ! command -v \"$tool\" >/dev/null 2>&1; then printf 'MISSING:v1/%s\\n' \"$tool\"; fi; done; "
+            + "if ! command -v md5 >/dev/null 2>&1 && ! command -v md5sum >/dev/null 2>&1; then printf 'MISSING:v1/md5-or-md5sum\\n'; fi; "
+            + "for tool in libtool sysctl codesign_allocate swiftc; do if ! command -v \"$tool\" >/dev/null 2>&1; then printf 'MISSING:v1-optional/%s\\n' \"$tool\"; fi; done; "
+            + "for tool in head od; do if ! command -v \"$tool\" >/dev/null 2>&1; then printf 'MISSING:v1-finalpackage/%s\\n' \"$tool\"; fi; done; "
+            + "for tool in \(rootModeToolNames.joined(separator: " ")); do "
+            + "if ! command -v \"$tool\" >/dev/null 2>&1; then printf 'MISSING:root-mode/%s\\n' \"$tool\"; fi; done; "
+            + "if ! command -v fauxsu >/dev/null 2>&1 && ! command -v fakeroot-ng >/dev/null 2>&1 "
+            + "&& ! command -v fakeroot >/dev/null 2>&1; then printf 'MISSING:v1/fakeroot-wrapper\\n'; fi"
+        let probeResult = runDeviceShell(hostToolProbe, handle: handle, timeout: 30)
+        guard probeResult.exitCode == 0, !probeResult.timedOut else {
+            throw InstallError.shellFailed(probeResult.output.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        let missingHostTools = probeResult.output
+            .split(whereSeparator: \.isNewline)
+            .compactMap { line -> String? in
+                guard line.hasPrefix("MISSING:") else { return nil }
+                return String(line.dropFirst("MISSING:".count))
+            }
+
+        guard Self.isRealDirectory(RootfsManager.shared.rootfsPath),
+              Self.isRealDirectory(RootfsManager.shared.dataPath),
+              Self.isRegularFile(RootfsManager.shared.rootfsPath.appendingPathComponent("meta.db")) else {
+            throw InstallError.invalidPayload("RootFS data/meta.db must be real directories/files, not symlinks")
+        }
+        if pathExistsIncludingSymlink(rootHostURL) {
+            guard isRealDirectory(rootHostURL) else {
+                throw InstallError.invalidPayload("RootFS /root is not a real directory")
+            }
+        } else {
+            try fm.createDirectory(at: rootHostURL, withIntermediateDirectories: false)
+        }
+        let transaction = UUID().uuidString
+        let stage = rootHostURL.appendingPathComponent(".MinisDev.stage-\(transaction)", isDirectory: true)
+        let backup = rootHostURL.appendingPathComponent(".MinisDev.rollback-\(transaction)", isDirectory: true)
+        // Persist update intent from the start, even while the old managed
+        // target is still in place and the backup path does not yet exist.
+        // Otherwise an invalid-but-owned target could be mistaken for an
+        // incomplete first install if the process dies during extraction.
+        let intendedBackupName = replacingManaged && hasManagedMarker(at: targetHostURL)
+            ? backup.lastPathComponent : nil
+        // Persist the generated stage name before creating the directory. If
+        // the process dies between mkdir and the first journal write, recovery
+        // otherwise cannot distinguish this empty stage from user data.
+        try Self.writeJournal(TransactionJournal(phase: .prepared, stageName: stage.lastPathComponent,
+                                                 backupName: intendedBackupName, trashName: nil,
+                                                 transactionId: transaction))
+        try Self.reserveOwnedStage(at: stage, transactionId: transaction)
+        var stageExists = true
+        var oldMoved = false
+        var committed = false
+        defer {
+            if oldMoved && !committed && !pathExistsIncludingSymlink(targetHostURL) {
+                do {
+                    // Never move the old tree back unless recovery intent is
+                    // durable. If writing fails, leave the backup in place so
+                    // the existing .oldMoved/.targetMoved journal can recover it.
+                    try Self.writeJournal(TransactionJournal(phase: .rollbackTargetNeedsRegistration,
+                                                              stageName: stageExists ? stage.lastPathComponent : nil,
+                                                              backupName: backup.lastPathComponent,
+                                                              trashName: nil, transactionId: transaction))
+                    try fm.moveItem(at: backup, to: targetHostURL)
+                    try RootfsManager.shared.registerManagedSubtreeInMetaDB(hostRoot: targetHostURL)
+                    if stageExists {
+                        try Self.removeOwnedStage(named: stage.lastPathComponent, transactionId: transaction)
+                        stageExists = false
+                    }
+                    try Self.writeJournal(nil)
+                } catch {
+                    log.error("[MinisDev] deferred rollback remains journaled for recovery: \(error.localizedDescription)")
+                }
+            }
+            if stageExists {
+                do {
+                    try Self.removeOwnedStage(named: stage.lastPathComponent, transactionId: transaction)
+                    stageExists = false
+                } catch {
+                    log.error("[MinisDev] uncommitted stage cleanup remains journaled: \(error.localizedDescription)")
+                }
+            }
+            if committed { try? fm.removeItem(at: backup) }
+        }
+
+        progress("Extracting the verified MinisDev tar stream…")
+        let archivePath = DeviceShellExecutor.shellQuote(sourceURL.path)
+        let stagePath = DeviceShellExecutor.shellQuote(stage.path)
+        let innerTarURL = stage.appendingPathComponent(".MinisDev.payload.tar")
+        let innerTarPath = DeviceShellExecutor.shellQuote(innerTarURL.path)
+        let extractPayload = "set -eu; command -v tar >/dev/null 2>&1 || { echo 'Missing device-side tar' >&2; exit 127; }; "
+            + "tar -xOzf \(archivePath) MinisDevOfflineKit/MinisDev.tar > \(innerTarPath)"
+        let extractResult = runDeviceShell(extractPayload, handle: handle, timeout: 2400)
+        guard extractResult.exitCode == 0, !extractResult.timedOut else {
+            let output = extractResult.output.trimmingCharacters(in: .whitespacesAndNewlines)
+            if output.contains("Missing device-side tar") { throw InstallError.missingHostTool("tar") }
+            throw InstallError.shellFailed(output)
+        }
+        let innerAttrs = try fm.attributesOfItem(atPath: innerTarURL.path)
+        let innerSize = (innerAttrs[.size] as? NSNumber)?.int64Value ?? -1
+        guard innerSize == innerTarByteCount,
+              try sha256(of: innerTarURL, progress: { _ in }, isCancelled: { handle.isCancelled }) == innerTarSHA256 else {
+            throw InstallError.invalidPayload("inner MinisDev.tar checksum/size mismatch")
+        }
+        progress("Inner MinisDev.tar SHA-256 verified; extracting files…")
+        let expandPayload = "set -eu; tar -xf \(innerTarPath) -C \(stagePath) --strip-components=1; rm -f -- \(innerTarPath); "
+            + "test -x \(stagePath)/v1/build-project.sh; "
+            + "test -f \(stagePath)/v2/build-v2.py; "
+            + "test -L \(stagePath)/theos; test \"$(readlink \(stagePath)/theos)\" = shared/theos"
+        let expandResult = runDeviceShell(expandPayload, handle: handle, timeout: 2400)
+        guard expandResult.exitCode == 0, !expandResult.timedOut else {
+            throw InstallError.shellFailed(expandResult.output.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        stageExists = true
+
+        progress("Verifying build toolchain and entry points…")
+        let requiredFiles = ["v1/build-project.sh", "v2/build-v2.py", "v2/toolchain.tar.gz",
+                             "shared/theos/makefiles/common.mk", "shared/theos/sdks/iPhoneOS16.4.sdk"]
+        for relative in requiredFiles where !fm.fileExists(atPath: stage.appendingPathComponent(relative).path) {
+            throw InstallError.invalidPayload("missing \(relative)")
+        }
+        let toolchain = stage.appendingPathComponent("v2/toolchain.tar.gz")
+        let toolchainSize = (try fm.attributesOfItem(atPath: toolchain.path)[.size] as? NSNumber)?.int64Value ?? -1
+        guard toolchainSize == expectedToolchainBytes,
+              try sha256(of: toolchain, progress: { _ in }, isCancelled: { handle.isCancelled }) == toolchainSHA256 else {
+            throw InstallError.invalidPayload("v2 toolchain checksum mismatch")
+        }
+        guard (try? fm.destinationOfSymbolicLink(atPath: stage.appendingPathComponent("theos").path)) == "shared/theos",
+              (try? fm.destinationOfSymbolicLink(atPath: stage.appendingPathComponent("build-project.sh").path)) == "v1/build-project.sh" else {
+            throw InstallError.invalidPayload("compatibility symlinks do not match")
+        }
+
+        progress("Adapting v2 to use the RootFS-local Theos and dynamic RootHide output…")
+        try adaptV2EntryPoint(at: stage.appendingPathComponent("v2/build-v2.py"))
+        try writeRootfsIntegrationGuide(at: stage)
+
+        let marker = InstallMarker(schema: 1, markerId: Self.markerId, archiveSHA256: archiveSHA256,
+                                   toolchainSHA256: toolchainSHA256,
+                                   missingHostTools: missingHostTools, installedAt: Date())
+        try JSONEncoder().encode(marker).write(to: stage.appendingPathComponent(markerName), options: .atomic)
+
+        progress("Registering executable and symlink metadata in RootFS…")
+        if pathExistsIncludingSymlink(targetHostURL) {
+            guard replacingManaged, hasManagedMarker(at: targetHostURL) else { throw InstallError.targetConflict }
+            try Self.writeJournal(TransactionJournal(phase: .prepared, stageName: stage.lastPathComponent,
+                                                     backupName: backup.lastPathComponent, trashName: nil,
+                                                     transactionId: transaction))
+            // Make target deletion and its fakefs index removal one ordered
+            // operation: if sqlite cleanup fails, the original tree stays put.
+            guard RootfsManager.shared.removeFakefsPath(guestPath) else {
+                throw InstallError.metadata("Could not clear current target metadata before replacement")
+            }
+            try fm.moveItem(at: targetHostURL, to: backup)
+            oldMoved = true
+            try Self.writeJournal(TransactionJournal(phase: .oldMoved, stageName: stage.lastPathComponent,
+                                                     backupName: backup.lastPathComponent, trashName: nil,
+                                                     transactionId: transaction))
+        } else {
+            try Self.writeJournal(TransactionJournal(phase: .prepared, stageName: stage.lastPathComponent,
+                                                     backupName: nil, trashName: nil,
+                                                     transactionId: transaction))
+        }
+        try fm.moveItem(at: stage, to: targetHostURL)
+        stageExists = false
+        try Self.removeOwnedStageMarkerIfPresent(in: targetHostURL, transactionId: transaction)
+        try Self.writeJournal(TransactionJournal(phase: .targetMoved, stageName: nil,
+                                                 backupName: oldMoved ? backup.lastPathComponent : nil,
+                                                 trashName: nil, transactionId: transaction))
+        do {
+            try RootfsManager.shared.registerManagedSubtreeInMetaDB(hostRoot: targetHostURL)
+        } catch {
+            do {
+                // Do not physically remove the new target until its fakefs
+                // rows were deleted transactionally. If this fails, retain
+                // both physical trees and the .targetMoved journal for recovery.
+                guard RootfsManager.shared.removeFakefsPath(guestPath) else {
+                    throw InstallError.metadata("Could not clear failed target fakefs metadata")
+                }
+                try fm.removeItem(at: targetHostURL)
+                if oldMoved {
+                    // Persist rollback intent before consuming the backup path.
+                    try Self.writeJournal(TransactionJournal(phase: .rollbackTargetNeedsRegistration,
+                                                              stageName: nil, backupName: backup.lastPathComponent,
+                                                              trashName: nil, transactionId: transaction))
+                    try fm.moveItem(at: backup, to: targetHostURL)
+                    try RootfsManager.shared.registerManagedSubtreeInMetaDB(hostRoot: targetHostURL)
+                }
+                try Self.writeJournal(nil)
+            } catch let rollbackError {
+                log.error("[MinisDev] metadata failure rollback remains journaled: \(rollbackError.localizedDescription)")
+            }
+            throw InstallError.metadata(error.localizedDescription)
+        }
+        try Self.writeJournal(TransactionJournal(phase: .registered, stageName: nil,
+                                                 backupName: oldMoved ? backup.lastPathComponent : nil,
+                                                 trashName: nil, transactionId: transaction))
+        committed = true
+        try Self.writeJournal(nil)
+        log.info("[MinisDev] deployed verified kit \(archiveSHA256.prefix(12)) to \(guestPath); missingHostTools=\(missingHostTools)")
+    }
+
+    static func remove() throws {
+        operationLock.lock(); defer { operationLock.unlock() }
+        try RootfsManager.shared.withLifecycleLock {
+            try removeWhileHoldingLifecycleLock()
+        }
+    }
+
+    private static func removeWhileHoldingLifecycleLock() throws {
+        guard !ISHKernel.shared.isBooted, !RootfsManager.shared.didResetWhileBooted else {
+            throw InstallError.kernelAlreadyBooted
+        }
+        guard RootfsManager.shared.hasSafeBackingStore(), isRealDirectory(rootHostURL) else {
+            throw InstallError.invalidPayload("RootFS backing store is missing or contains a symlinked directory")
+        }
+        recoverInterruptedOperations()
+        switch state() {
+        case .installed, .invalidManaged: break
+        default: throw InstallError.notManaged
+        }
+        let fm = FileManager.default
+        let trash = rootHostURL.appendingPathComponent(".MinisDev.remove-\(UUID().uuidString)", isDirectory: true)
+        let transaction = UUID().uuidString
+        try Self.writeJournal(TransactionJournal(phase: .removePending, stageName: nil,
+                                                 backupName: nil, trashName: trash.lastPathComponent,
+                                                 transactionId: transaction))
+        guard RootfsManager.shared.removeFakefsPath(guestPath) else {
+            try? Self.writeJournal(nil)
+            throw InstallError.metadata("Could not clear fakefs metadata before removing the managed tree")
+        }
+        try fm.moveItem(at: targetHostURL, to: trash)
+        do {
+            try fm.removeItem(at: trash)
+            try Self.writeJournal(nil)
+            log.info("[MinisDev] removed managed environment")
+        } catch {
+            do {
+                try fm.moveItem(at: trash, to: targetHostURL)
+                try RootfsManager.shared.registerManagedSubtreeInMetaDB(hostRoot: targetHostURL)
+                try? Self.writeJournal(nil)
+            } catch {
+                // Tell startup recovery that the user-requested removal did not
+                // complete but the managed target was restored. Re-register it
+                // on next launch; do NOT leave removePending or recovery would
+                // finish deleting the restored environment.
+                try? Self.writeJournal(TransactionJournal(phase: .removeRollbackPending, stageName: nil,
+                                                         backupName: nil, trashName: trash.lastPathComponent,
+                                                         transactionId: UUID().uuidString))
+            }
+            throw error
+        }
+    }
+
+    static func sha256(of url: URL,
+                       progress: (Int64) -> Void,
+                       isCancelled: () -> Bool = { false }) throws -> String {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        var total: Int64 = 0
+        while let data = try handle.read(upToCount: 1024 * 1024), !data.isEmpty {
+            guard !isCancelled() else { throw InstallError.cancelled }
+            hasher.update(data: data)
+            total += Int64(data.count)
+            progress(total)
+        }
+        return Data(hasher.finalize()).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func isSymlink(_ url: URL) -> Bool {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else { return false }
+        return (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFLNK)
+    }
+
+    private static func pathExistsIncludingSymlink(_ url: URL) -> Bool {
+        var info = stat()
+        return lstat(url.path, &info) == 0
+    }
+
+    private static func isRealDirectory(_ url: URL) -> Bool {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else { return false }
+        return (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR)
+    }
+
+    private static func isRegularFile(_ url: URL) -> Bool {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else { return false }
+        return (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG)
+    }
+
+    private static func isSHA256(_ value: String) -> Bool {
+        value.count == 64 && value.unicodeScalars.allSatisfy {
+            (48...57).contains($0.value) || (97...102).contains($0.value)
+        }
+    }
+
+    private static func runDeviceShell(_ command: String,
+                                       handle: DeviceShellProcessHandle,
+                                       timeout: TimeInterval) -> DeviceShellExecutor.Result {
+        DeviceShellExecutor.run(command, timeout: timeout, handle: handle,
+                                onLine: { _ in }, onPartial: { _ in },
+                                useRootPersona: false)
+    }
+
+    /// Adapt the exact, checksum-pinned kit's v2 entry point. The source kit
+    /// currently fetches `shared/theos` from a second copy in RootHide
+    /// Documents. Here that Theos already lives in this RootFS at
+    /// `/root/MinisDev/shared/theos`; only final `.deb` delivery remains on the
+    /// active RootHide `Downloads` path. Exact single-occurrence replacements
+    /// make archive/version drift fail closed instead of silently deploying a
+    /// partially adapted environment.
+    private static func adaptV2EntryPoint(at url: URL) throws {
+        var source = try String(contentsOf: url, encoding: .utf8)
+        guard source.components(separatedBy: "import re\n").count == 2 else {
+            throw InstallError.invalidPayload("unexpected v2 script imports")
+        }
+        source = source.replacingOccurrences(of: "import re\n", with: "import re\nimport shutil\n")
+
+        let obsoleteDeviceRootOption = """
+        p.add_argument('--device-root', default='/var/mobile/Documents/MinisDev',
+                       help='compatibility path; environment name is resolved under the active RootHide jbroot')
+        """
+        guard source.components(separatedBy: obsoleteDeviceRootOption).count == 2 else {
+            throw InstallError.invalidPayload("v2 legacy device-root option was not recognized")
+        }
+        source = source.replacingOccurrences(of: obsoleteDeviceRootOption, with: "")
+
+        let begin = "requested = Path(a.device_root)\n"
+        let end = "def transfer_path(path):\n"
+        guard let startRange = source.range(of: begin),
+              let endRange = source.range(of: end, range: startRange.lowerBound..<source.endIndex) else {
+            throw InstallError.invalidPayload("v2 path-discovery block was not recognized")
+        }
+        let replacement = #"""
+        rootfs_environment = Path(__file__).resolve().parent.parent
+        local_theos = (rootfs_environment / 'shared' / 'theos').resolve(strict=True)
+        if not (local_theos / 'makefiles/common.mk').is_file():
+            p.error('RootFS-local Theos/SDK is missing; redeploy MinisDev from Rootfs Management.')
+        ordinary_docs = Path('/var/mobile/Documents').resolve()
+        system_docs = Path('/rootfs/private/var/mobile/Documents')
+        for label, path in (('project', project), ('scratch parent', output_parent)):
+            if path is None:
+                continue
+            if path == ordinary_docs or ordinary_docs in path.parents or path == system_docs or system_docs in path.parents:
+                p.error(f'{label} must not be inside ordinary system Documents: {path}')
+        device_linux_root = subprocess.run(
+            ['minis-device', 'set -eu; printf "%s\\n" "$LINUX_ROOT"'],
+            check=True, capture_output=True, text=True).stdout.strip()
+        if not re.fullmatch(r'(/private)?/var/mobile/Containers/Data/Application/[^/]+/Documents/alpine-rootfs/data', device_linux_root):
+            p.error('Could not resolve the active Minis RootFS backing path on the device.')
+        phone_root = device_linux_root + '/root/MinisDev'
+        phone_theos = phone_root + '/shared/theos'
+        resolver = ('P=$(readlink -f /var/mobile/Documents); '
+                    'case "$P" in '
+                    '/rootfs/private/var/mobile/Containers/Shared/AppGroup/.jbroot-*/var/mobile/Documents) D=${P#/rootfs/private};; '
+                    '/var/mobile/Containers/Shared/AppGroup/.jbroot-*/var/mobile/Documents) D=$P;; '
+                    '*) echo "Refusing: Documents does not resolve into RootHide jbroot" >&2; exit 1;; '
+                    'esac; printf "%s\\n" "$D"')
+        hidden_docs = subprocess.run(['minis-device', 'set -eu; ' + resolver], check=True,
+                                     capture_output=True, text=True).stdout.strip()
+        if not re.fullmatch(r'/var/mobile/Containers/Shared/AppGroup/\.jbroot-[A-Za-z0-9_-]+/var/mobile/Documents', hidden_docs):
+            p.error('Resolved package destination is not an active RootHide jbroot Documents path')
+        phone_downloads = str(Path(hidden_docs) / 'Downloads')
+        subprocess.run(['minis-device', 'set -eu; test -d ' + shlex.quote(phone_downloads) + '; test ! -L ' + shlex.quote(phone_downloads) + '; test -w ' + shlex.quote(phone_downloads)], check=True)
+
+        """#
+        source = source[:startRange.lowerBound] + replacement + source[endRange.lowerBound:]
+
+        old_copy = #"""
+                snapshot = stage / 'input.tar'
+                snapshot.touch()
+                ios_dst = '"$LINUX_ROOT"' + shlex.quote(str(snapshot))
+                subprocess.run(['minis-device', 'set -eu; cd ' + root + '; tar -cf ' + ios_dst + ' theos'], check=True)
+                with tarfile.open(snapshot) as archive:
+                    def safe_member(member, dest):
+                        # NIC template aliases are only for scaffolding on iOS. Keeping a
+                        # back-link to this scratch Theos tree makes build scans recurse.
+                        if (member.issym() and member.name.startswith('theos/vendor/templates/ios/')
+                                and member.name.endswith('/theos')):
+                            return None
+                        return tarfile.data_filter(member, dest)
+                    archive.extractall(stage, filter=safe_member)
+                snapshot.unlink()
+        """#
+        new_copy = #"""
+                def ignore_template_backlinks(directory, names):
+                    if '/vendor/templates/ios/' in directory and 'theos' in names:
+                        return {'theos'}
+                    return set()
+                shutil.copytree(local_theos, stage / 'theos', symlinks=True,
+                                ignore=ignore_template_backlinks)
+        """#
+        guard source.components(separatedBy: old_copy).count == 2 else {
+            throw InstallError.invalidPayload("v2 Theos transfer block was not recognized")
+        }
+        source = source.replacingOccurrences(of: old_copy, with: new_copy)
+
+        let envNeedle = "MINIS_PHONE_THEOS=phone_theos,"
+        guard source.components(separatedBy: envNeedle).count == 2 else {
+            throw InstallError.invalidPayload("v2 environment export block was not recognized")
+        }
+        source = source.replacingOccurrences(of: envNeedle,
+                                             with: "MINIS_PHONE_THEOS=phone_theos,\n                   MINIS_PHONE_ROOT=phone_root,")
+
+        let uidNeedle = "        env = dict(os.environ, THEOS_V2_HOME=str(stage / 'theos'),\n"
+        guard source.components(separatedBy: uidNeedle).count == 2 else {
+            throw InstallError.invalidPayload("v2 environment setup block was not recognized")
+        }
+        let uidPatch = #"""
+                device_uid = subprocess.run(['minis-device', 'set -eu; id -u'],
+                                            check=True, capture_output=True, text=True).stdout.strip()
+                if not re.fullmatch(r'[0-9]+', device_uid):
+                    p.error('minis-device returned an invalid uid; refusing to run native toolchain.')
+                env = dict(os.environ, THEOS_V2_HOME=str(stage / 'theos'),
+        """#
+        source = source.replacingOccurrences(of: uidNeedle, with: uidPatch)
+        let uidEnvNeedle = "                   MINIS_PHONE_ROOT=phone_root,\n"
+        guard source.components(separatedBy: uidEnvNeedle).count == 2 else {
+            throw InstallError.invalidPayload("v2 device environment export was not recognized")
+        }
+        source = source.replacingOccurrences(of: uidEnvNeedle,
+                                             with: uidEnvNeedle + "                   MINIS_DEVICE_UID=device_uid,\n")
+
+        let toolNeedle = """
+                with tarfile.open(bundle) as archive:
+                    archive.extractall(stage, filter='data')
+        """
+        guard source.components(separatedBy: toolNeedle).count == 2 else {
+            throw InstallError.invalidPayload("v2 toolchain setup block was not recognized")
+        }
+        let toolPatch = #"""
+                with tarfile.open(bundle) as archive:
+                    archive.extractall(stage, filter='data')
+                # [Minis RootFS adaptation] The device helper must map local
+                # guest Theos/project paths to the current RootFS backing path,
+                # not a duplicate MinisDev under hidden Documents.
+                ios_tool = stage / 'toolchain/bin/ios-tool.py'
+                ios_source = ios_tool.read_text()
+                replacements = [
+                    ("phone_theos = os.environ.get('MINIS_PHONE_THEOS', '/var/mobile/Documents/MinisDev/theos')",
+                     "phone_theos = os.environ['MINIS_PHONE_THEOS']\nphone_root = os.environ['MINIS_PHONE_ROOT']"),
+                    ("mount = '/var/minis/mounts/MinisDev/'", "mount = '/root/MinisDev/'"),
+                    ("return s.replace(mount, '/var/mobile/Documents/MinisDev/').replace(cwd, marker + cwd)",
+                     "return s.replace(mount, phone_root + '/').replace(cwd, marker + cwd)"),
+                    ("prefix = 'cd ' + quote(cwd) + ' && LC_ALL=C /var/jb/usr/bin/sudo -n -u mobile /var/jb/usr/bin/' + tool",
+                     "device_user = ('sudo -n -u mobile ' if os.environ.get('MINIS_DEVICE_UID') == '0' else '')\nprefix = 'cd ' + quote(cwd) + ' && LC_ALL=C ' + device_user + shlex.quote(tool)"),
+                ]
+                for old, new in replacements:
+                    if ios_source.count(old) != 1:
+                        p.error('Unexpected RootHide v2 helper layout; refusing partial RootFS adaptation.')
+                    ios_source = ios_source.replace(old, new, 1)
+                ios_tool.write_text(ios_source)
+        """#
+        source = source.replacingOccurrences(of: toolNeedle, with: toolPatch)
+
+        let outputNeedle = "        commands = ['set -eu', 'D=' + shlex.quote(phone_downloads), 'test -d \"$D\"']\n"
+        guard source.components(separatedBy: outputNeedle).count == 2 else {
+            throw InstallError.invalidPayload("v2 final package transfer block was not recognized")
+        }
+        let outputPatch = #"""
+                commands = [
+                    'set -eu',
+                    'D=' + shlex.quote(phone_downloads),
+                    'P=$(readlink -f /var/mobile/Documents)',
+                    'case "$P" in '
+                    '/rootfs/private/var/mobile/Containers/Shared/AppGroup/.jbroot-*/var/mobile/Documents) P=${P#/rootfs/private};; '
+                    '/var/mobile/Containers/Shared/AppGroup/.jbroot-*/var/mobile/Documents) :;; '
+                    '*) echo "Refusing: active Documents no longer resolves into RootHide jbroot" >&2; exit 4;; esac',
+                    'test "$P/Downloads" = "$D"',
+                    'test -d "$D" && test ! -L "$D" && test -w "$D"',
+                ]
+        """#
+        source = source.replacingOccurrences(of: outputNeedle, with: outputPatch)
+        try source.write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    private static func writeRootfsIntegrationGuide(at stage: URL) throws {
+        let guide = """
+        # MinisDev deployed in the Minis RootFS
+
+        The environment is installed at Linux `/root/MinisDev`.
+        Its original offline-kit checksum is pinned by Minis. v1 and v2 build
+        scripts only create `.deb` files; they do not install them.
+
+        ## v2 (build inside the Linux guest)
+
+        First set Minis Settings > Agent Tools > Runtime Environment to Hybrid
+        or Device; v2 uses the `minis-device` bridge to find the current RootFS
+        backing directory and deliver the resulting package.
+
+        `python3 /root/MinisDev/v2/build-v2.py /var/minis/workspace/PROJECT`
+
+        The final `.deb` is delivered to the active RootHide hidden
+        `var/mobile/Documents/Downloads`; ordinary system Documents is refused.
+
+        ## v1 (invoke from the Minis device shell)
+
+        Set Runtime Environment to Device or Hybrid. The device shell receives
+        `LINUX_ROOT`, the dynamic host backing path for this RootFS. Use a
+        project that is also visible to that shell:
+
+        `"$LINUX_ROOT/root/MinisDev/v1/build-project.sh" "$LINUX_ROOT/var/minis/workspace/PROJECT"`
+
+        ## Resetting RootFS
+
+        Rootfs Reset removes `/root/MinisDev` with the RootFS. Keep the verified
+        archive outside the RootFS and redeploy it from Settings > Rootfs
+        Management after reset. The existing in-app /root backup is staged in
+        temporary storage and its restore link is held in memory; it may not
+        survive a force-quit or app restart, so do not rely on it for this kit.
+
+        AOJIT is an independent runtime optimization and is not changed by this
+        environment's install/update/remove actions.
+        """
+        try guide.write(to: stage.appendingPathComponent("ROOTFS-INTEGRATION.md"),
+                        atomically: true, encoding: .utf8)
     }
 }
 

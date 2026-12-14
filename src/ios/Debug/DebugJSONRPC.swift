@@ -934,13 +934,19 @@ final class DebugJSONRPC: @unchecked Sendable {
 
     /// debug.rootfs.reset — delete the rootfs so the next COLD launch reinstalls
     /// a clean copy. Used by test harnesses to recover an iSH mount wedged by
-    /// heavy apk churn (processCreationFailed). Reset while the kernel is booted
-    /// poisons the current session; the RPC returns `relaunchRequired: true` and
-    /// the caller must kill + relaunch the app to get a working shell again.
+    /// heavy apk churn (processCreationFailed). Reset is refused while the kernel
+    /// is mounted; callers must cold-launch and invoke it before opening a
+    /// chat/terminal so fakefs backing files are never deleted while iSH uses them.
     private func handleRootfsReset(params: [String: Any]) async throws -> Any {
         let keepUserData = params["keepUserData"] as? Bool ?? true
         do {
-            let backup = try await MainActor.run { try RootfsManager.shared.reset(keepUserData: keepUserData) }
+            // Reset may wait on the shared RootFS lifecycle gate while a large
+            // environment is being verified/deployed. It touches no UI state;
+            // keep that synchronous wait off the main actor to avoid turning a
+            // maintenance request into a visible app hang.
+            let backup = try await Task.detached(priority: .utility) {
+                try RootfsManager.shared.reset(keepUserData: keepUserData)
+            }.value
             return [
                 "reset": true,
                 "keepUserData": keepUserData,

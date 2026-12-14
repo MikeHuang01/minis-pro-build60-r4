@@ -266,6 +266,25 @@ struct SettingsSheet: View {
                     SettingsRowIcon(symbol: "wrench.and.screwdriver.fill", size: 10.5, color: Color(UIColor.systemIndigo))
                 }
             }
+            // [T-background-settings-reachable] The screen already existed as
+            // `SettingsDestination.background` and as the destination of the
+            // interruption banner, but had no ordinary route in this list.
+            // After iOS reclaims a backgrounded process the in-memory banner
+            // flag is gone, leaving the user without a visible way to enable the
+            // keep-alive. Put the control next to Agent Tools so a long task's
+            // background behavior is discoverable and can be enabled before
+            // leaving Minis.
+            NavigationLink {
+                LazyDestination {
+                    EnhancedBackgroundSettingsView()
+                }
+            } label: {
+                Label {
+                    Text(AppLocalized("Enhanced Background Execution"))
+                } icon: {
+                    SettingsRowIcon(symbol: "moon.fill", size: 10.5, color: .indigo)
+                }
+            }
             // [T-sub-agents-v1] Directly under Agent Tools: the two pages
             // are the tool surface (which tools exist) and the delegation
             // surface (who runs a delegated task), so they read as a pair.
@@ -284,6 +303,23 @@ struct SettingsSheet: View {
                     // wider person.2.wave.2 reached the edge of the 21pt
                     // circle at this section's icon size.
                     SettingsRowIcon(symbol: HelperAccent.glyph, size: 10.5, color: HelperAccent.color)
+                }
+            }
+            // [T-background-settings-reachable] Make the background survival
+            // controls reachable from the normal Settings list. Previously
+            // EnhancedBackgroundSettingsView had a destination and a deep link,
+            // but no ordinary NavigationLink; the only in-app route was the
+            // interruption banner, which is not guaranteed to appear if iOS
+            // kills the process before its finite background task expires.
+            NavigationLink {
+                LazyDestination {
+                    EnhancedBackgroundSettingsView()
+                }
+            } label: {
+                Label {
+                    Text(AppLocalized("Enhanced Background Execution"))
+                } icon: {
+                    SettingsRowIcon(symbol: "moon.fill", size: 10.5, color: .indigo)
                 }
             }
             NavigationLink {

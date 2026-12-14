@@ -706,7 +706,8 @@ final class CrashReporter: NSObject, MXMetricManagerSubscriber {
                 crashType = "Background CPU limit kill (likely) — \(String(format: "%.1f", window)) of 48 CPU-s used in the last 60 s at the last heartbeat\(cpu)"
             } else if let cpu = heartbeatCPU, cpu >= 80 {
                 crashType = "Background CPU limit kill (possible) — CPU \(cpu)% at the last heartbeat"
-            } else if let lost = BackgroundKillClassifier.keepAliveLost(heartbeat?["keepAlive"] as? [String: Any]) {
+            } else if let lost = BackgroundKillClassifier.keepAliveLost(heartbeat?["keepAlive"] as? [String: Any]),
+                      (activeSessionCount ?? 0) > 0 {
                 // [T-crash-keepalive-heartbeat] Background time was running out
                 // at the last heartbeat and nothing was holding the app.
                 crashType = lost
@@ -716,6 +717,18 @@ final class CrashReporter: NSObject, MXMetricManagerSubscriber {
                 crashType = "Background Jetsam (high memory: \(mem)MB)"
             } else if let free = memoryFreeMB, free < 500 {
                 crashType = "Background Jetsam (system memory pressure)"
+            } else if (activeSessionCount ?? 0) > 0,
+                      BackgroundKillClassifier.activeWorkWithoutAudioOrContinuedKeepAlive(heartbeat?["keepAlive"] as? [String: Any]) {
+                // [T-crash-background-work-no-keepalive] A background-mode
+                // capability can make UIKit report `backgroundTimeRemaining`
+                // as unlimited even when it is NOT holding this app alive for
+                // agent work (e.g. location mode is active, but the audio leg
+                // is off and there is no continued-processing task). In that
+                // state iOS may suspend/reclaim a process after the user leaves;
+                // a force-quit from the app switcher has the same phase and no
+                // stack. State the captured facts and keep the ultimate cause
+                // explicitly unknown instead of the less useful generic line.
+                crashType = "Background Termination with active sessions (no silent-audio or continued-processing leg in the last heartbeat; iOS suspension/reclaim or manual force-quit possible, exact cause undetermined)"
             } else if runningShell || (activeSessionCount ?? 0) > 0 {
                 // [T-ios-bgkeepalive-diag] Report the observable facts only —
                 // memory was not tight, work was tracked as in flight, and these
@@ -1459,6 +1472,17 @@ enum BackgroundKillClassifier {
     /// Background time at or under this at the last heartbeat (written every
     /// 10 s) means the app was inside its final ~30 s grant.
     static let lowBackgroundTime = 20
+
+    /// True when work was active but neither the background-audio leg nor a
+    /// continued-processing task was active/configured in the last heartbeat.
+    /// Location-based background activity is a separate signal and may still be
+    /// active. This is diagnostic wording only: it cannot distinguish an iOS
+    /// suspension/reclaim from a user force-quit.
+    static func activeWorkWithoutAudioOrContinuedKeepAlive(_ keepAlive: [String: Any]?) -> Bool {
+        guard let k = keepAlive else { return false }
+        return k["audioPlaying"] as? Bool != true
+            && k["continued"] as? Bool != true
+    }
 
     /// The crash type when the app ran out of background time with nothing
     /// holding it, or nil when the heartbeat does not show that.

@@ -38,42 +38,46 @@ extension AIChatViewModel {
         kernelStatus = .booting
 
         KernelBootThread.perform(work: {
-            let bootStart = CFAbsoluteTimeGetCurrent()
-            do {
-                if !ISHKernel.shared.isBooted {
-                    let installStart = CFAbsoluteTimeGetCurrent()
-                    try RootfsManager.shared.installIfNeeded()
-                    let installElapsed = (CFAbsoluteTimeGetCurrent() - installStart) * 1000
-                    logger.info("[KernelBoot] installIfNeeded: \(String(format: "%.1f", installElapsed))ms")
+            return RootfsManager.shared.withLifecycleLock {
+                let bootStart = CFAbsoluteTimeGetCurrent()
+                do {
+                    // Another terminal may have booted the singleton while
+                    // this request waited for the lifecycle gate.
+                    if !ISHKernel.shared.isBooted {
+                        let installStart = CFAbsoluteTimeGetCurrent()
+                        try RootfsManager.shared.installIfNeeded()
+                        let installElapsed = (CFAbsoluteTimeGetCurrent() - installStart) * 1000
+                        logger.info("[KernelBoot] installIfNeeded: \(String(format: "%.1f", installElapsed))ms")
 
-                    let kernelStart = CFAbsoluteTimeGetCurrent()
-                    let rootPath = RootfsManager.shared.rootfsPath.path
-                    let err = ISHKernel.shared.boot(withRootPath: rootPath)
-                    let kernelElapsed = (CFAbsoluteTimeGetCurrent() - kernelStart) * 1000
-                    logger.info("[KernelBoot] kernel boot call: \(String(format: "%.1f", kernelElapsed))ms")
-                    if err < 0 {
-                        return .failed("Kernel boot failed: \(err)")
+                        let kernelStart = CFAbsoluteTimeGetCurrent()
+                        let rootPath = RootfsManager.shared.rootfsPath.path
+                        let err = ISHKernel.shared.boot(withRootPath: rootPath)
+                        let kernelElapsed = (CFAbsoluteTimeGetCurrent() - kernelStart) * 1000
+                        logger.info("[KernelBoot] kernel boot call: \(String(format: "%.1f", kernelElapsed))ms")
+                        if err < 0 {
+                            return .failed("Kernel boot failed: \(err)")
+                        }
+                        // Wire fakefs change events into the iCloud Sync v2
+                        // SessionFile dirty pipeline. Must be done after boot
+                        // (the C-side dispatch source is created by this call)
+                        // and before any bind mount, so the first realfs op
+                        // already has a consumer registered.
+                        installSessionFileChangeTracker(kernel: ISHKernel.shared)
+
+                        // Install per-session path-translate hook. Must run
+                        // before any session task is spawned so the first
+                        // /var/minis/* access already routes correctly.
+                        MinisFsRouter.shared.installHook()
                     }
-                    // Wire fakefs change events into the iCloud Sync v2
-                    // SessionFile dirty pipeline. Must be done after boot
-                    // (the C-side dispatch source is created by this call)
-                    // and before any bind mount, so the first realfs op
-                    // already has a consumer registered.
-                    installSessionFileChangeTracker(kernel: ISHKernel.shared)
-
-                    // Install per-session path-translate hook. Must run
-                    // before any session task is spawned so the first
-                    // /var/minis/* access already routes correctly.
-                    MinisFsRouter.shared.installHook()
+                    RootfsManager.shared.applyDefaultMountOverlay()
+                    let totalElapsed = (CFAbsoluteTimeGetCurrent() - bootStart) * 1000
+                    logger.info("[KernelBoot] TOTAL: \(String(format: "%.1f", totalElapsed))ms")
+                    return .booted
+                } catch {
+                    let message = error.localizedDescription
+                    logger.error("[KernelBoot] error: \(message)")
+                    return .failed(message)
                 }
-                RootfsManager.shared.applyDefaultMountOverlay()
-                let totalElapsed = (CFAbsoluteTimeGetCurrent() - bootStart) * 1000
-                logger.info("[KernelBoot] TOTAL: \(String(format: "%.1f", totalElapsed))ms")
-                return .booted
-            } catch {
-                let message = error.localizedDescription
-                logger.error("[KernelBoot] error: \(message)")
-                return .failed(message)
             }
         }, completion: { [weak self] outcome in
             switch outcome {

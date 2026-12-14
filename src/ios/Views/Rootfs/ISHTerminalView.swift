@@ -321,22 +321,27 @@ class ISHTerminalViewModel: ObservableObject {
             // only needs it is cleaner without capturing `self` at all.
             let bootLog = logger
             KernelBootThread.perform(work: {
-                let installStart = CFAbsoluteTimeGetCurrent()
-                do {
-                    try RootfsManager.shared.installIfNeeded()
-                    bootLog.info("[StartShell] installIfNeeded: \(String(format: "%.1f", (CFAbsoluteTimeGetCurrent() - installStart) * 1000))ms")
-                } catch {
-                    return .failed("Failed to install rootfs: \(error.localizedDescription)")
-                }
+                return RootfsManager.shared.withLifecycleLock {
+                    // Recheck under the shared gate: another terminal/chat may
+                    // have won the boot race after the UI's earlier check.
+                    if ISHKernel.shared.isBooted { return .booted }
+                    let installStart = CFAbsoluteTimeGetCurrent()
+                    do {
+                        try RootfsManager.shared.installIfNeeded()
+                        bootLog.info("[StartShell] installIfNeeded: \(String(format: "%.1f", (CFAbsoluteTimeGetCurrent() - installStart) * 1000))ms")
+                    } catch {
+                        return .failed("Failed to install rootfs: \(error.localizedDescription)")
+                    }
 
-                let bootStart = CFAbsoluteTimeGetCurrent()
-                let rootPath = RootfsManager.shared.rootfsPath.path
-                let err = ISHKernel.shared.boot(withRootPath: rootPath)
-                bootLog.info("[StartShell] boot: \(String(format: "%.1f", (CFAbsoluteTimeGetCurrent() - bootStart) * 1000))ms")
-                if err < 0 {
-                    return .failed("Failed to boot kernel: \(err)")
+                    let bootStart = CFAbsoluteTimeGetCurrent()
+                    let rootPath = RootfsManager.shared.rootfsPath.path
+                    let err = ISHKernel.shared.boot(withRootPath: rootPath)
+                    bootLog.info("[StartShell] boot: \(String(format: "%.1f", (CFAbsoluteTimeGetCurrent() - bootStart) * 1000))ms")
+                    if err < 0 {
+                        return .failed("Failed to boot kernel: \(err)")
+                    }
+                    return .booted
                 }
-                return .booted
             }, completion: { [weak self] outcome in
                 guard let self else { return }
                 if case .failed(let message) = outcome {

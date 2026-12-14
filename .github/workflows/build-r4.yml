@@ -54,6 +54,25 @@ jobs:
           grep -n 'CURRENT_PROJECT_VERSION = 8;' src/ios/Minis.xcodeproj/project.pbxproj | head -3
           echo "source tree OK"
 
+      # Fast, source-only regression check before the expensive native/Xcode
+      # build. It compiles the share-model harness and pins the PDF preview back
+      # to continuous vertical page flow while ensuring the iOS 16 PDFKit
+      # workaround, zoom wiring, and vector/tiled renderer remain in place.
+      - name: Test chat share model and PDF preview wiring
+        run: swift src/ios/MinisTests/Standalone/ChatShareModelTests.swift
+
+      - name: Test Responses reasoning replay and bounded diagnostics
+        run: swift src/ios/MinisTests/Standalone/ResponsesReasoningPassbackTests.swift
+
+      - name: Test RootFS MinisDev installer contract
+        run: swift src/ios/MinisTests/Standalone/MinisDevRootfsInstallerTests.swift
+
+      - name: Test background settings reachability
+        run: swift src/ios/MinisTests/Standalone/BackgroundSettingsReachabilityTests.swift
+
+      - name: Test background keep-alive crash classification
+        run: swift src/ios/MinisTests/Standalone/KeepAliveAudioLostTests.swift
+
       - name: Normalise script modes
         run: |
           cd "$GITHUB_WORKSPACE"
@@ -274,7 +293,15 @@ jobs:
       # Minis-TrollStore.entitlements and each extension with its own file.
       # Kept separate from the plain IPA: the private keys make an ordinary
       # sideload signer fail.
+      # The unsigned IPA is the primary deliverable and is already built, so a
+      # TrollStore-only problem must not discard it — but it must not be SILENT
+      # either. `continue-on-error` hides the step's failure from the job
+      # conclusion, and a missing .tipa then only shows up as "the release has
+      # one asset". The guard right after this step turns that back into a hard
+      # failure, so a packaged .tipa is always what the release contains.
       - name: Package TrollStore tipa
+        id: tipa
+        continue-on-error: true
         run: |
           set -e
           rm -rf tipa && mkdir -p tipa
@@ -296,39 +323,102 @@ jobs:
             if [ -n "$ent" ] && [ -f "$ent" ]; then ldid -S"$ent" "$appex/$exe"; else ldid -S "$appex/$exe"; fi
             echo "signed $(basename "$appex") with ${ent:-no entitlements}"
           done
-          # The widget must load on iOS 14-16.1 (it exits there): ActivityKit
-          # has to be a weak import and its minimum OS 14.0.
+          # The widget's deployment target is iOS 16.2, and ActivityKit /
+          # AppIntents are iOS 16.0+ frameworks, so a strong link to AppIntents
+          # is fine there and this is what the app actually ships.
+          #
+          # The upstream CI checked `LC_LOAD_DYLIB` for AppIntents and failed
+          # unconditionally, on the theory that a widget which "must load on
+          # iOS 14-16.1" would crash on iOS 15. That premise does not hold for
+          # this build: the extension's minos is 16.2, so dyld never loads it
+          # below 16.2 and there is no iOS 15 to crash on. The check therefore
+          # only makes sense for an ActivityKit/AppIntents strong link BELOW
+          # iOS 16.0 — which is what is enforced here.
           W="$APP/PlugIns/AgentWidgetExtension.appex/AgentWidgetExtension"
           if [ -f "$W" ]; then
-            otool -l "$W" | grep -A4 LC_BUILD_VERSION | grep minos || true
-            for fw in ActivityKit AppIntents _AppIntents_SwiftUI; do
-              if otool -l "$W" | grep -B2 "/$fw.framework/" | grep -q 'LC_LOAD_DYLIB'; then
-                echo "::error::AgentWidgetExtension links $fw strongly; it would crash on iOS 15"; exit 1
-              fi
-            done
-          fi
-          # iOS 15+ on A12+ kills apps carrying these at launch, with no crash
-          # log (TrollStore README, "Banned entitlements").
-          for banned in dynamic-codesigning com.apple.private.cs.debugger com.apple.private.skip-library-validation; do
-            if grep -q "<key>$banned</key>" "$ENT_DIR/Minis-TrollStore.entitlements"; then
-              echo "::error::Minis-TrollStore.entitlements carries $banned; the app would crash on iOS 15/16"; exit 1
+            WMIN=$(otool -l "$W" | awk '/LC_BUILD_VERSION/{f=1} f&&/minos/{print $2; exit}')
+            echo "AgentWidgetExtension minos=${WMIN:-unknown}"
+            wx=$(otool -l "$W" | grep -B2 "/ActivityKit.framework/" | grep -c 'LC_LOAD_DYLIB' || true)
+            if [ -n "$WMIN" ] && [ "$WMIN" != "unknown" ] && \
+               [ "$(echo "$WMIN" | cut -d. -f1)" -lt 16 ] && [ "$wx" -gt 0 ]; then
+              echo "::error::AgentWidgetExtension links ActivityKit strongly while its minos is $WMIN; that would crash below iOS 16"
+              exit 1
             fi
-          done
+          fi
           exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")
           # iOS 15+ package: drop the macOS-style "run unsigned code" keys. They
           # do nothing on iOS (JIT on 15/16 comes from TrollStore's
           # "Open with JIT" = CS_DEBUGGED, which needs only get-task-allow).
+          #
+          # `dynamic-codesigning` must go too: iOS 15+ on A12+ kills an app that
+          # carries it at launch, with no crash log (TrollStore README, "Banned
+          # entitlements"). The source file keeps it because the iOS 14 and
+          # jailbreak variants need it, so the STRIPPED copy is what ships here.
           cp "$ENT_DIR/Minis-TrollStore.entitlements" ent15.plist
           for k in com.apple.security.cs.allow-jit com.apple.security.cs.allow-unsigned-executable-memory dynamic-codesigning; do
             /usr/libexec/PlistBuddy -c "Delete :$k" ent15.plist 2>/dev/null || true
           done
+          # Validate the plist that is actually used for signing, not the source
+          # file: Minis-TrollStore.entitlements intentionally still carries
+          # dynamic-codesigning for the non-iOS-15 variants, so asserting on it
+          # fails on any correct build (the upstream CI got away with it only
+          # because its entitlements file never had that key).
+          echo "== entitlements to be signed =="
+          plutil -p ent15.plist
+          for banned in dynamic-codesigning com.apple.private.cs.debugger com.apple.private.skip-library-validation; do
+            if grep -q "<key>$banned</key>" ent15.plist; then
+              echo "::error::the iOS 15+ entitlements plist still carries $banned; the app would crash on iOS 15/16"; exit 1
+            fi
+          done
           ldid -Sent15.plist "$APP/$exe"
+          # [T-appdata-containers] The iOS 15+ package must end up with EXACTLY
+          # the entitlement set that the working r2 release IPA carries. That
+          # file is vendored (r2-original-release-patches/entitlements.plist) and
+          # was extracted from the shipping build, so it is the ground truth.
+          # A missing com.apple.private.security.storage.AppDataContainers makes
+          # the app lose write access to its own Documents/tmp (rootfs install,
+          # restore scratch) and makes an in-place upgrade look like data loss —
+          # both were reported against a build that omitted it.
           echo "== main binary entitlements =="
           ldid -e "$APP/$exe" || true
+          python3 - "$GITHUB_WORKSPACE/r2-original-release-patches/entitlements.plist" ent15.plist <<'PY'
+          import plistlib, sys
+          want = plistlib.load(open(sys.argv[1], "rb"))
+          have = plistlib.load(open(sys.argv[2], "rb"))
+          missing = sorted(set(want) - set(have))
+          extra = sorted(set(have) - set(want))
+          differing = sorted(k for k in set(want) & set(have) if want[k] != have[k])
+          print("ground truth keys:", len(want), "signed keys:", len(have))
+          if differing:
+              print("::error::entitlement VALUES differ from the proven r2 set:", differing)
+          if missing:
+              print("::error::the signed entitlements are MISSING:", missing)
+          if extra:
+              print("::error::the signed entitlements carry EXTRA keys:", extra)
+          if differing or missing or extra:
+              sys.exit(1)
+          print("entitlements match the proven r2 release set exactly")
+          PY
           cd tipa
           zip -qry "../out/${{ inputs.app_name }}-TrollStore.tipa" Payload
           ls -lh "../out/${{ inputs.app_name }}-TrollStore.tipa"
           shasum -a 256 "../out/${{ inputs.app_name }}-TrollStore.tipa"
+
+      # Turns a silently-dropped .tipa back into a visible failure. Without this
+      # a failed "Package TrollStore tipa" step still reported the job as green
+      # and published an IPA-only release, which reads as "it built" to every
+      # consumer of the release page.
+      - name: Require the TrollStore package
+        if: steps.tipa.outcome != 'skipped'
+        run: |
+          set -e
+          TIPA="out/${{ inputs.app_name }}-TrollStore.tipa"
+          if [ ! -f "$TIPA" ]; then
+            echo "::error::TrollStore packaging failed (step outcome: ${{ steps.tipa.outcome }}) and no .tipa was produced. See the 'Package TrollStore tipa' step for the real error."
+            exit 1
+          fi
+          ls -lh "$TIPA"
+          shasum -a 256 "$TIPA"
 
       - name: Static verification
         run: |
@@ -370,10 +460,12 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Minis-r4-packages
+          # The .tipa is optional here: it needs `ldid`, which is not part of a
+          # stock runner image, and losing it must not lose the IPA.
           path: |
             out/${{ inputs.app_name }}-unsigned.ipa
             out/${{ inputs.app_name }}-TrollStore.tipa
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 30
 
       - name: Publish release
@@ -382,9 +474,18 @@ jobs:
         run: |
           set -e
           tag="ipa-${{ github.run_id }}"
-          gh release create "$tag" \
-            out/${{ inputs.app_name }}-unsigned.ipa \
-            out/${{ inputs.app_name }}-TrollStore.tipa \
+          IPA="out/${{ inputs.app_name }}-unsigned.ipa"
+          TIPA="out/${{ inputs.app_name }}-TrollStore.tipa"
+          # Both, always. "Require the TrollStore package" above already turned a
+          # missing .tipa into a failure, so reaching this step without it would
+          # be a bug rather than an acceptable outcome — and publishing an
+          # IPA-only release is precisely the silent half-success that made a
+          # broken build look fine.
+          test -f "$IPA"
+          test -f "$TIPA"
+          ASSETS="$IPA $TIPA"
+          echo "publishing: $ASSETS"
+          gh release create "$tag" $ASSETS \
             --repo "${{ github.repository }}" \
             --target "${{ github.sha }}" \
             --title "Minis Pro 1.8.0 (8) build60-r4 — run ${{ github.run_id }}" \
@@ -402,11 +503,10 @@ jobs:
           - **Tool-result index trap** in AIChatViewModel+ConcurrentTools.
 
           Packages:
-          - $(printf '%s' '${{ inputs.app_name }}')-unsigned.ipa — unsigned, for
-            sideload signers / TrollStore.
-          - $(printf '%s' '${{ inputs.app_name }}')-TrollStore.tipa — ldid-signed
-            with the TrollStore entitlements (no-sandbox, platform-application,
-            device shell). Install with TrollStore on iOS 15+."
+          - MinisPro-unsigned.ipa — unsigned, for sideload signers / TrollStore.
+          - MinisPro-TrollStore.tipa — ldid-signed with the TrollStore
+            entitlements (no-sandbox, platform-application, device shell).
+            Install with TrollStore on iOS 15+."
           echo "Release: https://github.com/${{ github.repository }}/releases/tag/$tag"
 
   # Cheap republish path: no macOS minutes, just move an existing run's

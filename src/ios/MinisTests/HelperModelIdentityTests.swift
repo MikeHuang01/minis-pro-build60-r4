@@ -243,4 +243,69 @@ final class HelperModelIdentityTests: XCTestCase {
         id.merge(served(entry: "inst-53/claude-haiku-4-5", model: "claude-haiku-4-5", name: "Haiku", response: "claude-haiku-4-5"))
         XCTAssertEqual(id.thumbnailLine(), "claude-haiku-4-5")
     }
+
+    // MARK: [T-agent-callback-body-escape] Body round-trip
+
+    /// The body of a callback is a tool's raw output, so it routinely contains
+    /// `<`, `>` and `&`. `xml` used to append it unescaped while `parse` read
+    /// the element with a `.backwards` search for its closing tag — so a body
+    /// containing `</output>` (or any text that looked like the close) made the
+    /// parse land on the wrong tag, and `ChatMessage.agentCallback` returned
+    /// nil. The envelope then rendered as ordinary left-aligned text: the raw
+    /// XML users reported seeing after resuming a stopped turn.
+    ///
+    /// These cases are the ones that actually broke: shell output with a
+    /// literal closing tag, a bare `<`, an `&`, and text whose last line is the
+    /// closing tag itself.
+    func testBodyContainingXMLMetacharactersRoundTrips() throws {
+        let bodies = [
+            "before\n</output>\nafter",
+            "<output>nested</output>",
+            "if a < b && c > d then",
+            "AT&T's <plan>",
+            "ends with the close tag </result>",
+            "plain text, nothing special"
+        ]
+        for body in bodies {
+            let cb = AgentCallback(kind: .finished, jobId: "j", childSessionId: nil, title: "t",
+                                   status: "done", tier: nil, elapsed: nil, tool: nil, activity: nil,
+                                   turn: nil, summary: nil, body: body)
+            let parsed = try XCTUnwrap(AgentCallback.parse(cb.xml), "failed to parse body: \(body)")
+            XCTAssertEqual(parsed.body, body, "body did not round-trip: \(body)")
+        }
+    }
+
+    /// Every kind uses a different body element, so lock the escape for all of
+    /// them rather than only the `.finished` / `result` one the test above uses.
+    func testBodyEscapeCoversEveryKind() throws {
+        let cases: [(AgentCallback.Kind, String)] = [
+            (.finished, "a </result> b"),
+            (.progress, "a </last_message> b"),
+            (.scheduled, "a </prompt> b"),
+            (.background, "a </output> b")
+        ]
+        for (kind, body) in cases {
+            let cb = AgentCallback(kind: kind, jobId: "j", childSessionId: nil, title: "t",
+                                   status: "running", tier: nil, elapsed: nil, tool: nil, activity: nil,
+                                   turn: nil, summary: nil, body: body)
+            let parsed = try XCTUnwrap(AgentCallback.parse(cb.xml), "failed to parse \(kind) body")
+            XCTAssertEqual(parsed.body, body, "\(kind) body did not round-trip")
+        }
+    }
+
+    /// An envelope written BEFORE the fix (unescaped body) must still parse, or
+    /// every callback already sitting in a conversation would turn into raw XML
+    /// after upgrading.
+    func testLegacyUnescapedBodyStillParses() throws {
+        let legacy = """
+        <agent_callback kind="finished" job="j" title="t" status="done">
+        <result>
+        old style body with a <tag> inside
+        </result>
+        </agent_callback>
+        """
+        let parsed = try XCTUnwrap(AgentCallback.parse(legacy), "legacy envelope must still parse")
+        XCTAssertTrue(parsed.body.contains("old style body"))
+        XCTAssertTrue(parsed.body.contains("<tag>"), "a legacy body keeps its literal angle brackets")
+    }
 }

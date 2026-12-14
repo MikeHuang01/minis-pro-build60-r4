@@ -16,6 +16,10 @@
 	                                      for the executable-memory routes below
 	    com.apple.private.security.no-sandbox - read paths outside the container
 	                                      (system file reading, plan §2.4)
+	    com.apple.private.security.storage.AppDataContainers - [T-appdata-containers]
+	                                      resolve and write the app's OWN data
+	                                      container (Documents / tmp / Library).
+	                                      MANDATORY — see the box below.
 	    dynamic-codesigning             - honour mmap/mprotect PROT_EXEC without a
 	                                      debugger (TrollStore path)
 	    com.apple.security.cs.allow-jit - same, via the public spelling
@@ -26,14 +30,38 @@
 	                                      the JIT region is real dirty memory
 	    com.apple.private.persona-mgmt  - spawn device-shell children as root
 	                                      (persona uid 0, TrollStore root route)
-	    (no container-required key: TrollStore documents no-sandbox alone
-	     as the unsandboxing route that still keeps the app's data
-	     container; container-required = true forced the sandboxed
-	     container profile back on and undid no-sandbox.)
+
+	  ┌───────────────────────────────────────────────────────────────────┐
+	  │ [T-appdata-containers] DO NOT REMOVE                                │
+	  │ AppDataContainers.                                          │
+	  │                                                                   │
+	  │ An earlier revision of this file argued that no-sandbox alone was  │
+	  │ enough to keep the app's data container, and left this key out.    │
+	  │ That is true for READ access, and false for everything the app      │
+	  │ actually does with its own container:                              │
+	  │                                                                   │
+	  │   • Documents/alpine-rootfs  (RootfsManager.installIfNeeded) →      │
+	  │     "moveItem failed: you don't have permission to access          │
+	  │     Documents"                                                     │
+	  │   • Library/Caches, tmp scratch (restore/export staging) →         │
+	  │     "you don't have permission to access tmp"                      │
+	  │   • the data container itself is no longer the one the previous    │
+	  │     install wrote to, so an in-place upgrade looks like every       │
+	  │     session and setting vanished.                                  │
+	  │                                                                   │
+	  │ The r2 release IPA that this build replaces — the one that works —  │
+	  │ is signed with exactly these keys plus AppDataContainers (see       │
+	  │ r2-original-release-patches/entitlements.plist). The iOS 15+ tipa   │
+	  │ therefore ends up byte-for-byte equivalent to that proven set, once │
+	  │ dynamic-codesigning / allow-jit / allow-unsigned-executable-memory  │
+	  │ are stripped below. `build-r4.yml` asserts the match.              │
+	  └───────────────────────────────────────────────────────────────────┘
 	-->
 	<key>platform-application</key>
 	<true/>
 	<key>com.apple.private.security.no-sandbox</key>
+	<true/>
+	<key>com.apple.private.security.storage.AppDataContainers</key>
 	<true/>
 	<key>dynamic-codesigning</key>
 	<true/>

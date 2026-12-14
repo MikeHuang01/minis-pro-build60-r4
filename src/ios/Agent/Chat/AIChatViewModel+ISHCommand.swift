@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 private let logger = AppLogger(category: "AIChatVM")
 
@@ -1143,11 +1144,16 @@ enum DeviceShellExecutor {
     /// A deliberately small, explicit environment: jailbroken tools need PATH
     /// and HOME, and inheriting the app's own environment would leak sandbox
     /// paths (container UUIDs) into every command output.
-    static func deviceEnvironment() -> [String] {
+    static func deviceEnvironment(rootPersonaApplied: Bool = false) -> [String] {
         var env = [
             "PATH=\(pathValue)",
             "HOME=/var/mobile",
             "TMPDIR=/tmp",
+            // [T-minisdev-device-user] v2's tool proxy needs to know whether
+            // minis-device starts as root so it can drop to mobile only when
+            // necessary. With the user's root-command switch off, invoking
+            // `sudo -u mobile` is both unnecessary and may fail.
+            "MINIS_DEVICE_UID=\(rootPersonaApplied ? 0 : geteuid())",
             "LANG=en_US.UTF-8",
             "LC_ALL=en_US.UTF-8",
             "TERM=dumb",
@@ -1173,7 +1179,8 @@ enum DeviceShellExecutor {
                     handle: DeviceShellProcessHandle,
                     onLine: (String) -> Void,
                     onPartial: (String) -> Void,
-                    onSpawn: (pid_t) -> Void = { _ in }) -> Result {
+                    onSpawn: (pid_t) -> Void = { _ in },
+                    useRootPersona: Bool? = nil) -> Result {
         let shell = shellPath
         var pipeFDs: [Int32] = [0, 0]
         guard pipe(&pipeFDs) == 0 else {
@@ -1198,9 +1205,8 @@ enum DeviceShellExecutor {
         posix_spawnattr_setpgroup(&attr, 0)
         // [T-trollstore-root] uid 0 when the probe confirmed it and the user
         // left "Run Device Commands as Root" on.
-        if DeviceRootExecution.shouldSpawnAsRoot {
-            DeviceRootExecution.applyRootPersona(&attr)
-        }
+        let wantsRootPersona = useRootPersona ?? DeviceRootExecution.shouldSpawnAsRoot
+        let rootPersonaApplied = wantsRootPersona && DeviceRootExecution.applyRootPersona(&attr)
 
         defer {
             posix_spawn_file_actions_destroy(&fileActions)
@@ -1220,7 +1226,7 @@ enum DeviceShellExecutor {
         let argvStrings: [String] = [shell, "-c", script]
         var argv: [UnsafeMutablePointer<CChar>?] = argvStrings.map { strdup($0) }
         argv.append(nil)
-        let envStrings: [String] = deviceEnvironment()
+        let envStrings: [String] = deviceEnvironment(rootPersonaApplied: rootPersonaApplied)
         var envp: [UnsafeMutablePointer<CChar>?] = envStrings.map { strdup($0) }
         envp.append(nil)
 

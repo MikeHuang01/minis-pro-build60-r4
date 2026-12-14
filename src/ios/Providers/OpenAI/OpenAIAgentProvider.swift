@@ -1982,6 +1982,7 @@ final class OpenAIAgentProvider: AgentProvider {
     // tool-result image contract directly. See [T-openai-tool-result-image].
     func convertMessagesResponsesAPI(_ messages: [AgentMessage]) -> [[String: Any]] {
         var result: [[String: Any]] = []
+        var synthesizedReasoningHeadCount = 0
 
         // [T-openai-tool-result-image] Tool-result images are carried by a
         // synthetic role:"user" input_image item, because function_call_output
@@ -2109,7 +2110,7 @@ final class OpenAIAgentProvider: AgentProvider {
                     "type": "reasoning",
                     "summary": [] as [[String: Any]],
                 ])
-                logger.info("emitted id-less reasoning head for tool turn (no echo available)")
+                synthesizedReasoningHeadCount += 1
             }
             for part in msg.parts {
                 switch part {
@@ -2211,6 +2212,13 @@ final class OpenAIAgentProvider: AgentProvider {
         // its carriers are flushed by the loop above; this covers any future
         // early-exit path that skips it.
         flushImageCarriers()
+        if synthesizedReasoningHeadCount > 0 {
+            // History is re-serialized on each Responses request. Log one
+            // aggregate at debug level instead of one info line per historical
+            // tool turn; a long transcript used to flood the last-log buffer
+            // with identical entries at every request.
+            logger.debug("synthesized id-less reasoning heads for \(synthesizedReasoningHeadCount) tool turn(s) without echoes")
+        }
         return Self.sanitizeResponsesToolPairing(result, logger: logger)
     }
 

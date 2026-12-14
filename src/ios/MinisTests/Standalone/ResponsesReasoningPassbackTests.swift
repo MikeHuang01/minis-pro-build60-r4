@@ -564,6 +564,17 @@ do {
           agent.contains("guard let id = item[\"id\"] as? String else { return nil }"))
 }
 
+print("\n══ [9] synthetic reasoning diagnostics are bounded per request ══")
+do {
+    let agent = source("Providers/OpenAI/OpenAIAgentProvider.swift")
+    check("count is aggregated and emitted once at debug level",
+          agent.contains("var synthesizedReasoningHeadCount = 0")
+          && agent.contains("synthesizedReasoningHeadCount += 1")
+          && agent.contains("logger.debug(\"synthesized id-less reasoning heads for "))
+    check("the old per-history-item info log is gone",
+          !agent.contains("logger.info(\"emitted id-less reasoning head for tool turn"))
+}
+
 print("")
 if failures == 0 {
     print("✅ ALL PASSED")

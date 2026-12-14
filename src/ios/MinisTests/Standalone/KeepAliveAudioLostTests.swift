@@ -94,6 +94,11 @@ CHECK("an interruption that ended is not blamed",
       == "Background time ran out (likely) — keep-alive audio was not playing; 3 s of background time left at the last heartbeat")
 CHECK("heartbeat line", C.heartbeatLine(last) == "audio=not playing, continued task=no, background time=2 s, last audio interruption began 42 s ago")
 CHECK("heartbeat line, healthy", C.heartbeatLine(["configured": true, "audioPlaying": true, "continued": false, "bgRemaining": -1]) == "audio=playing, continued task=no, background time=unlimited")
+CHECK("active work without an enhanced keep-alive is flagged for careful wording, not called a confirmed crash cause",
+      C.activeWorkWithoutAudioOrContinuedKeepAlive(["configured": false, "audioPlaying": false, "continued": false])
+      && C.activeWorkWithoutAudioOrContinuedKeepAlive(["configured": true, "audioPlaying": false, "continued": false])
+      && !C.activeWorkWithoutAudioOrContinuedKeepAlive(["configured": true, "audioPlaying": true, "continued": false])
+      && !C.activeWorkWithoutAudioOrContinuedKeepAlive(nil))
 
 print("[4] 2026-10-09 18:00, replayed")
 // (second, markedActive, engineRunning) as the log shows them; the 5 s timer
@@ -159,6 +164,10 @@ check("the heartbeat records the keep-alive state and the report uses it",
 let cpuAt = reporter.range(of: "Background CPU limit kill (possible)")?.lowerBound ?? reporter.endIndex
 let lostAt = reporter.range(of: "BackgroundKillClassifier.keepAliveLost(heartbeat")?.lowerBound ?? reporter.startIndex
 check("CPU-limit classification still comes first", cpuAt < lostAt)
+check("background active-session report names missing keep-alive without claiming certainty",
+      reporter.contains("BackgroundKillClassifier.activeWorkWithoutAudioOrContinuedKeepAlive(heartbeat?[\"keepAlive\"] as? [String: Any])")
+      && reporter.contains("no silent-audio or continued-processing leg in the last heartbeat")
+      && reporter.contains("iOS suspension/reclaim or manual force-quit possible, exact cause undetermined"))
 
 print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")
 exit(failures == 0 ? 0 : 1)
