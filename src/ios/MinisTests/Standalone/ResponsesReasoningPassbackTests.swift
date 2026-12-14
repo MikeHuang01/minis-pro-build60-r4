@@ -28,20 +28,6 @@
 // stale copy.
 import Foundation
 
-/// The chat page's sources, read as one text: AIChatView.swift (state and
-/// `body`) first, then every other file under Views/Chat/AIChatView/ - the
-/// old single AIChatView.swift was split into them.
-func chatViewSource() -> String {
-    let ios = URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    let dir = ios.appendingPathComponent("Views/Chat/AIChatView")
-    let main = dir.appendingPathComponent("AIChatView.swift")
-    let rest = (FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? [])
-        .filter { $0.pathExtension == "swift" && $0.lastPathComponent != "AIChatView.swift" }
-        .sorted { $0.path < $1.path }
-    return ([main] + rest).compactMap { try? String(contentsOf: $0, encoding: .utf8) }.joined(separator: "\n")
-}
-
 /// The sources that used to be the single file Agent/Chat/ChatStore.swift -
 /// the actor plus the files it was split into - read as one text.
 func chatStoreSource() -> String {
@@ -353,10 +339,18 @@ do {
     let agent = source("Providers/OpenAI/OpenAIAgentProvider.swift")
     let proto = source("Providers/AgentProvider.swift")
     let row = source("Views/Chat/ChatMessageViews.swift")
-    let banner = chatViewSource()
+    // Error banner moved into its own source file when AIChatView was split.
+    let banner = source("Views/Chat/AIChatView/AIChatView+Banners.swift")
     if agent.isEmpty || proto.isEmpty || row.isEmpty || banner.isEmpty {
         print("  ⏭  sources not readable from \(#filePath)")
     } else {
+        // Pin executable source, not comments describing the former clamp.
+        let rowCode = row.split(separator: "\n")
+            .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+            .joined(separator: "\n")
+        let bannerCode = banner.split(separator: "\n")
+            .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+            .joined(separator: "\n")
         check("the echo records the minting upstream",
               proto.contains("var upstreamIdentity: String? = nil"))
         check("the provider exposes an upstream identity",
@@ -413,11 +407,11 @@ do {
         // [T-error-detail-visible] Both error surfaces must be able to show the
         // appended upstream description, not just the trail lines.
         check("the bubble error is no longer clamped to 2 lines",
-              row.contains(".lineLimit(8)") && !row.contains(".lineLimit(2)"))
+              rowCode.contains(".lineLimit(8)") && !rowCode.contains(".lineLimit(2)"))
         check("the banner is no longer clamped to 2 lines",
-              banner.contains(".lineLimit(8)") && !banner.contains(".lineLimit(2)"))
+              bannerCode.contains(".lineLimit(8)") && !bannerCode.contains(".lineLimit(2)"))
         check("the banner top-aligns now that its text wraps",
-              banner.contains("HStack(alignment: .top, spacing: 6) {"))
+              bannerCode.contains("HStack(alignment: .top, spacing: 6) {"))
     }
 }
 
