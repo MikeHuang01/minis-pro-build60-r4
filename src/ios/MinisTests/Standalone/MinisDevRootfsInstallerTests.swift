@@ -136,7 +136,7 @@ check("missing host-side RootHide build tools are reported but not auto-installe
         && rootfs.contains("MISSING:v1-optional/%s")
         && rootfs.contains("MISSING:v1-finalpackage/%s")
        && rootfs.contains("MISSING:v1/fakeroot-wrapper")
-       && rootfs.contains("MISSING:root-mode/sudo")
+       && rootfs.contains("MISSING:root-mode/%s")
        && rootfs.contains("missingHostTools: missingHostTools")
        && view.contains("V1 may need the listed host tools; v2 bundles its Alpine compiler runtime")
        && view.contains("root-mode/sudo is only needed if Run Device Commands as Root is enabled")
