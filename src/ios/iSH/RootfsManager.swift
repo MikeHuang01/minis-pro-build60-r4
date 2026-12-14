@@ -1957,7 +1957,9 @@ enum MinisDevEnvironmentInstaller {
         subprocess.run(['minis-device', 'set -eu; test -d ' + shlex.quote(phone_downloads) + '; test ! -L ' + shlex.quote(phone_downloads) + '; test -w ' + shlex.quote(phone_downloads)], check=True)
 
         """#
-        source = source[:startRange.lowerBound] + replacement + source[endRange.lowerBound:]
+        source = String(source[..<startRange.lowerBound])
+            + replacement
+            + String(source[endRange.lowerBound...])
 
         old_copy = #"""
                 snapshot = stage / 'input.tar'
