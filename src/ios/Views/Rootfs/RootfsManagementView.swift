@@ -259,7 +259,14 @@ struct RootfsManagementView: View {
     }
 
     private var minisDevSection: some View {
-        Section(header: Text(AppLocalized("MinisDev Build Environment"))) {
+        Section(header: Text(LKey("MinisDev Build Environment")),
+                footer: VStack(alignment: .leading, spacing: 6) {
+                    Text(AppLocalized("Installs only to Linux /root/MinisDev inside this RootFS. It never installs the .deb output. The archive is SHA-256 verified. RootFS Reset deletes this environment; keep your verified archive outside the RootFS and redeploy after reset. Do not rely on the temporary in-app /root backup surviving a force-quit or restart. Open environment.zip in Files and select the inner MinisDevOfflineKit.tar.gz. The included SDK is for personal use; do not upload it publicly."))
+                    if let reason = viewModel.minisDevUnavailableReason {
+                        Text(reason).foregroundColor(.orange)
+                    }
+                },
+                content: {
             if !deviceEnvironment.info.kinds.contains(.roothide) {
                 Text(AppLocalized("This environment requires RootHide; deployment is disabled on this device."))
                     .font(.caption)
@@ -354,15 +361,7 @@ struct RootfsManagementView: View {
                     .font(.caption)
                     .foregroundColor(viewModel.minisDevOperationSucceeded ? .green : .red)
             }
-        } footer: {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(AppLocalized("Installs only to Linux /root/MinisDev inside this RootFS. It never installs the .deb output. The archive is SHA-256 verified. RootFS Reset deletes this environment; keep your verified archive outside the RootFS and redeploy after reset. Do not rely on the temporary in-app /root backup surviving a force-quit or restart. Open environment.zip in Files and select the inner MinisDevOfflineKit.tar.gz. The included SDK is for personal use; do not upload it publicly."))
-                if let reason = viewModel.minisDevUnavailableReason {
-                    Text(reason)
-                        .foregroundColor(.orange)
-                }
-            }
-        }
+        })
     }
 }
 
@@ -732,8 +731,10 @@ class RootfsManagementViewModel: ObservableObject {
             defer { if ownsArchive { try? FileManager.default.removeItem(at: archive) } }
             do {
                 try MinisDevEnvironmentInstaller.install(from: archive, replacingManaged: replace,
-                                                        handle: shellHandle) { phase in
-                    DispatchQueue.main.async { self.minisDevStatusMessage = AppLocalized(phase) }
+                     handle: shellHandle) { phase in
+                    DispatchQueue.main.async {
+                        self.minisDevStatusMessage = AppLocalized(Compat14LocalizationValue(phase))
+                    }
                 }
                 DispatchQueue.main.async {
                     self.finishMinisDevOperation(success: true,

@@ -1961,7 +1961,7 @@ enum MinisDevEnvironmentInstaller {
             + replacement
             + String(source[endRange.lowerBound...])
 
-        old_copy = #"""
+        let old_copy = #"""
                 snapshot = stage / 'input.tar'
                 snapshot.touch()
                 ios_dst = '"$LINUX_ROOT"' + shlex.quote(str(snapshot))
@@ -1977,7 +1977,7 @@ enum MinisDevEnvironmentInstaller {
                     archive.extractall(stage, filter=safe_member)
                 snapshot.unlink()
         """#
-        new_copy = #"""
+        let new_copy = #"""
                 def ignore_template_backlinks(directory, names):
                     if '/vendor/templates/ios/' in directory and 'theos' in names:
                         return {'theos'}

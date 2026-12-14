@@ -282,7 +282,7 @@ struct SettingsSheet: View {
                 Label {
                     Text(AppLocalized("Enhanced Background Execution"))
                 } icon: {
-                    SettingsRowIcon(symbol: "moon.fill", size: 10.5, color: .indigo)
+                     SettingsRowIcon(symbol: "moon.fill", size: 10.5, color: Color(UIColor.systemIndigo))
                 }
             }
             // [T-sub-agents-v1] Directly under Agent Tools: the two pages
@@ -319,7 +319,7 @@ struct SettingsSheet: View {
                 Label {
                     Text(AppLocalized("Enhanced Background Execution"))
                 } icon: {
-                    SettingsRowIcon(symbol: "moon.fill", size: 10.5, color: .indigo)
+                     SettingsRowIcon(symbol: "moon.fill", size: 10.5, color: Color(UIColor.systemIndigo))
                 }
             }
             NavigationLink {
