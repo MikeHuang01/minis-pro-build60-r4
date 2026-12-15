@@ -93,7 +93,8 @@ func run(root: URL, state value: String, spec: String, candidate: String = "", f
     let parts = spec.split(separator: "=", maxSplits: 1).map(String.init)
     env["AOJIT_TEST_PACKAGE"] = parts.first ?? "python3"
     env["AOJIT_TEST_PINNED"] = parts.count > 1 ? parts[1] : ""
-    env["AOJIT_TEST_VERSION"] = candidate.isEmpty ? "3.12.16-r0" : candidate
+    let defaultVersion = (parts.first == "nodejs") ? "22.23.5-r0" : "3.12.16-r0"
+    env["AOJIT_TEST_VERSION"] = candidate.isEmpty ? defaultVersion : candidate
     env["AOJIT_TEST_DEPENDENCY"] = "ca-certificates"
     env["AOJIT_TEST_DEP_VERSION"] = "20241121-r0"
     task.environment = env

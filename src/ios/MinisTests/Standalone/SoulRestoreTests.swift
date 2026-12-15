@@ -44,7 +44,7 @@ precondition(libraryRead < firstWrite, "validate package library before writing 
 precondition(memoryImport.contains("if try await incomingLibrary.restore()"))
 precondition(!memoryImport.contains("catch { report.unreadable += 1 }"), "memory write failures must escape for rollback")
 precondition(importerCore.contains("snapshot = try snapshotForRollback(category: category, staging: staging)"))
-precondition(importerCore.contains("if let snapshot, (try? rollback(snapshot)) != nil"))
+precondition(importerCore.contains("try rollback(snapshot)") && importerCore.contains("preserveRecoveryForNextLaunch"))
 precondition(journal.contains("static func atomicReplace(directory saved: URL, onto live: URL) throws"))
 precondition(journal.contains("_ = try fm.replaceItemAt(live, withItemAt: staged)"))
 

@@ -2,6 +2,7 @@
 // composer, check its actual bounds and give UIKit one layout pass. This policy
 // is independent of SwiftUI so the standalone tests run the shipping decisions.
 import Foundation
+import CoreGraphics
 
 struct ComposerRecovery {
     enum Action: Equatable {
