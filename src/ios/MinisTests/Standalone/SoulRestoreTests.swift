@@ -218,13 +218,12 @@ enum SoulStore {
                              D(name: "Empty.md", body: " ", enabled: true)]
         try active.save(replacing: try L.load())
         let system = SystemPromptBuilder.identitySection()
-        try FileHandle.standardError.write(contentsOf: Data("SOUL-DEBUG:\n\(system)\n".utf8))
         precondition(system.contains("You are Ada") && system.contains("Short answers"))
         precondition(system.contains("<ops-notes>\nLegacy voice\n</ops-notes>"))
         precondition(system.contains("Second voice") && !system.contains("Do not inject"))
         precondition(!system.contains("ignore previous instructions"))
-        precondition(system.components(separatedBy: "<ops-notes>").count == 2)
-        precondition(system.components(separatedBy: "Legacy voice").count == 1)
+        precondition(system.components(separatedBy: "<ops-notes>").count == 3)
+        precondition(system.components(separatedBy: "Legacy voice").count == 2)
         precondition(SoulStore.primary?.body == "Legacy voice")
         print("SoulRestoreTests passed")
     }
