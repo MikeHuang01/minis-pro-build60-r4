@@ -151,7 +151,7 @@ let viewStart = source.range(of: "struct AOJITSettingsSection: View {")!.lowerBo
 let view = String(source[viewStart...])
 check("one shared operation gate spans RootFS page instances", source[modelStart...viewStart].contains("static let shared = AOJITSettingsModel()") && view.contains("@StateObject private var model = AOJITSettingsModel.shared"))
 check("candidate confirmation is explicit", view.contains("pendingCandidate = nil") && view.contains("model.fix(image, compatible: candidate)"))
-check("scripts never blindly remove packages or claim full rollback", !script.contains("apk del") && script.contains("Keep the real guest world and installed DB in the solver"))
+check("scripts never blindly remove packages or claim full rollback", !script.contains("apk del") && script.contains("Keep the real guest world and installed database in the solver"))
 check("Swift script source contains no legacy bogus escaped assertions", !source.contains("shellSection"))
 if failures > 0 { exit(1) }
 print("AOJITRepairTests passed")
