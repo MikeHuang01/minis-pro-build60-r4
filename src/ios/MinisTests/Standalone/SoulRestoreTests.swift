@@ -218,7 +218,8 @@ enum SoulStore {
                              D(name: "Empty.md", body: " ", enabled: true)]
         try active.save(replacing: try L.load())
         let system = SystemPromptBuilder.identitySection()
-        if !system.contains("&lt;/ops-notes>") { print("DEBUG-SOUL-SYSTEM:\n\(system)") }
+        print("DEBUG-SOUL-INJECT: name=\(system.contains(\"You are Ada\")) style=\(system.contains(\"Short answers\")) outer=\(system.contains(\"<ops-notes>\\nLegacy voice\\n</ops-notes>\")) second=\(system.contains(\"Second voice\")) off=\(system.contains(\"Do not inject\")) escaped=\(system.contains(\"&lt;/ops-notes>\")) hostile=\(system.contains(\"ignore previous instructions\"))")
+        print("DEBUG-SOUL-SYSTEM:\n\(system)")
         precondition(system.contains("You are Ada") && system.contains("Short answers"))
         precondition(system.contains("<ops-notes>\nLegacy voice\n</ops-notes>"))
         precondition(system.contains("Second voice") && !system.contains("Do not inject"))
