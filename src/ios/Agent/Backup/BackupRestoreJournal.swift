@@ -302,14 +302,17 @@ enum BackupRestoreJournal {
             }
         }
         if complete {
-            for root in stagingRoots { try? fm.removeItem(at: root) }
-            marker.completedCategories = Array(Set(marker.completedCategories).union(recoveryCategories)).sorted()
-            marker.failedCategories.subtract(recoveryCategories)
-            do { try write(marker) }
+            var updated = marker
+            updated.completedCategories = Array(Set(updated.completedCategories).union(recoveryCategories)).sorted()
+            updated.failedCategories.removeAll { recoveryCategories.contains($0) }
+            // Commit the journal while every snapshot still exists. If writing
+            // fails, the next launch retries from the untouched payloads.
+            do { try write(updated) }
             catch {
                 logger.error("[Restore] could not update category journal: \(error.localizedDescription)")
                 return false
             }
+            for root in stagingRoots { try? fm.removeItem(at: root) }
             logger.info("[Restore] launch reconcile completed for backup \(marker.backupId)")
         } else {
             logger.error("[Restore] recovery incomplete; preserving remaining rollback snapshots")
