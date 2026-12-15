@@ -1202,7 +1202,7 @@ enum SystemPromptBuilder {
                 .replacingOccurrences(of: #"(?i)<(?=\s*/?\s*ops-notes\b)"#, with: "&lt;", options: .regularExpression)
                 // Keep the app-owned wrapper from being closed by user text;
                 // Foundation's optional-slash lookahead differs across OSes.
-                .replacingOccurrences(of: #"(?i)</ops-notes>"#, with: "&lt;/ops-notes>", options: .regularExpression)
+                .replacingOccurrences(of: "</ops-notes>", with: "&lt;/ops-notes>")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             let tokens = SoulStore.tokenCount(clean.body)
             guard !clean.body.isEmpty, seen.insert(clean.body).inserted,
