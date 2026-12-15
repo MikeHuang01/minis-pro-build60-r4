@@ -73,6 +73,19 @@ jobs:
       - name: Test background keep-alive crash classification
         run: swift src/ios/MinisTests/Standalone/KeepAliveAudioLostTests.swift
 
+      - name: Test RootFS, personalities, per-block copy and streaming regressions
+        run: |
+          failed=0
+          for test in MinisDevLocalization SoulRestore AOJITRepair SummaryCopy MarkdownPerf SessionDiffPerf StreamPacing ComposerRecovery BackgroundOwnership; do
+            echo "::group::${test}Tests"
+            if ! swift "src/ios/MinisTests/Standalone/${test}Tests.swift"; then
+              echo "::error::${test}Tests failed"
+              failed=1
+            fi
+            echo "::endgroup::"
+          done
+          exit "$failed"
+
       - name: Normalise script modes
         run: |
           cd "$GITHUB_WORKSPACE"
@@ -491,16 +504,15 @@ jobs:
             --title "Minis Pro 1.8.0 (8) build60-r4 — run ${{ github.run_id }}" \
             --notes "Minis Pro 1.8.0 build 8 (build60-r4).
 
-          Fixes in this build:
-          - **Sharing any file into Minis no longer freezes the app.** The iSH
-            kernel boot is no longer run on the main thread when a chat mounts,
-            and the share extension plus the openURL ingest path no longer copy
-            files on the main thread.
-          - **Share sheet AirDrop icon crash** (iOS 16.0.x): AirDrop is excluded
-            from the system share sheet via a central policy.
-          - **PDF preview crash**: PDF files are rendered with Core Graphics one
-            page at a time instead of PDFKit/QuickLook.
-          - **Tool-result index trap** in AIChatViewModel+ConcurrentTools.
+          Source: ${{ github.sha }}
+
+          - MinisDev: Chinese deployment UI, progress and diagnostics.
+          - Soul: manage, import and enable multiple personality prompts.
+          - AOJIT: check package availability and constraints before installation.
+          - Chat: copy individual response blocks; reduce streaming and layout work.
+          - Bounded composer recovery and separate background grant ownership.
+
+          Device behavior, including performance and package availability, depends on the local environment.
 
           Packages:
           - MinisPro-unsigned.ipa — unsigned, for sideload signers / TrollStore.

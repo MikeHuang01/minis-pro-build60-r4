@@ -113,6 +113,16 @@ extension SelectableMarkdownTextView {
     }
 
     func updateAttachmentViews() {
+        let entries = attachmentEntries
+        // A plain paragraph has no overlay glyphs to repair. Do not invalidate
+        // or force layout of its entire storage, even on first display.
+        guard !entries.isEmpty else {
+            if !attachmentViews.isEmpty || !attachmentViewMap.isEmpty || !codeBlockViewCache.isEmpty {
+                clearAllAttachmentViews()
+                setNeedsDisplay()
+            }
+            return
+        }
         // [AttachHotPath] Dedupe: when nothing relevant changed since the last
         // successful call AND the existing view map already covers every
         // attachment in storage, there is nothing to do — every branch in the
@@ -141,13 +151,12 @@ extension SelectableMarkdownTextView {
             // about — the "table is mostly empty space" report.
             var allMapped = true
             var currentTableGenSum: UInt64 = 0
-            storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length), options: []) { v, _, stop in
-                guard let att = v as? NSTextAttachment else { return }
-                if attachmentViewMap[ObjectIdentifier(att)] == nil {
+            for (att, _) in entries {
+                if attachmentViewMap[ObjectIdentifier(att)]?.superview !== self {
                     allMapped = false
-                    stop.pointee = true
+                    break
                 }
-                if let table = v as? TableAttachment {
+                if let table = att as? TableAttachment {
                     currentTableGenSum &+= table.contentGeneration
                 }
             }
@@ -155,19 +164,6 @@ extension SelectableMarkdownTextView {
                 AppLogger(category: "AttachHotPath").info("[UAV][SKIP-DEDUPE] storageLen=\(storage.length) tcW=\(String(format: "%.0f", self.textContainer.size.width)) views=\(self.attachmentViewMap.count) tableGen=\(currentTableGenSum) — fingerprint match, nothing to do")
                 return
             }
-        }
-        // [AttachHotPath] One log per call. If imageAttachmentCount > 0, this
-        // is in the hot path during streaming.
-        let imageAttachmentCount: Int = {
-            guard let storage = self.textStorage as? NSTextStorage else { return 0 }
-            var n = 0
-            storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length), options: []) { v, _, _ in
-                if v is ImageAttachment { n += 1 }
-            }
-            return n
-        }()
-        if imageAttachmentCount > 0 {
-            AppLogger(category: "AttachHotPath").info("[UAV] enter imgAttach=\(imageAttachmentCount) prevViews=\(self.attachmentViews.count) tcW=\(String(format: "%.0f", self.textContainer.size.width))")
         }
         let previousViewMap = attachmentViewMap
         var newViews: [UIView] = []
@@ -210,8 +206,7 @@ extension SelectableMarkdownTextView {
         layoutManager.ensureLayout(forCharacterRange: fullRange)
         // NOTE: we restore savedContainerHeight AFTER enumeration, not here
 
-        textStorage.enumerateAttribute(.attachment, in: fullRange, options: []) { value, range, _ in
-            guard let attachment = value as? NSTextAttachment else { return }
+        for (attachment, range) in entries {
             let glyphRange = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
             var boundingRect = layoutManager.boundingRect(forGlyphRange: glyphRange, in: self.textContainer)
             let existingView = previousViewMap[ObjectIdentifier(attachment)]
@@ -457,7 +452,7 @@ extension SelectableMarkdownTextView {
                 mathAttach.beginRenderingIfNeeded()
                 view = mathAttach.makeView(width: boundingRect.width)
             } else {
-                return
+                continue
             }
 
             // [T-attachment-zero-origin 2026-05-23] Per-attachment retry: even
@@ -521,7 +516,7 @@ extension SelectableMarkdownTextView {
             // contentGeneration so the next dedupe check can detect a
             // streaming `update()` that didn't change storage.length.
             var sum: UInt64 = 0
-            storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length), options: []) { v, _, _ in
+            for (v, _) in entries {
                 if let table = v as? TableAttachment { sum &+= table.contentGeneration }
             }
             lastUAVTableGenSum = sum

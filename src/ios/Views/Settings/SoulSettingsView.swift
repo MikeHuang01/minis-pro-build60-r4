@@ -1,5 +1,6 @@
 import SwiftUI
 import PhotosUI
+import UniformTypeIdentifiers
 
 /// Settings page for SOUL.md — Minis's persistent personality file.
 /// Lives between Skills and Memory in the Agent Runtime section.
@@ -25,7 +26,21 @@ struct SoulSettingsView: View {
     @State private var didJustSave: Bool = false
     @State private var showRestoreConfirm: Bool = false
     @State private var showForceSyncDone: Bool = false
-    @StateObject private var loadedRef = LoadedFileRef()
+    @Environment(\.presentationMode) private var presentationMode
+    @State private var loadedFile = SoulFile(metadata: .default, body: "")
+    @State private var didLoad = false
+    @State private var library = SoulPersonalityLibrary()
+    @State private var selected: String?
+    @State private var pendingSelection: String?
+    @State private var confirmDiscard = false
+    @State private var showCreate = false
+    @State private var newName = ""
+    @State private var showImport = false
+    @State private var importing = false
+    @State private var deleting: String?
+    @State private var showDelete = false
+    @State private var activeNames: [String] = []
+    @State private var pendingDraftWork: DispatchWorkItem?
     /// Mirrors `SyncV2Bootstrap.isEnabled` so the Force iCloud Sync row
     /// shows / hides reactively when the user toggles iCloud sync in
     /// Settings. Same pattern as SkillDetailView (#440 / 3a4fe546).
@@ -39,7 +54,66 @@ struct SoulSettingsView: View {
         ]
     }
 
+    private func localized(_ zh: String, _ en: String) -> String {
+        let fallback = ConfigReadableRenderer.currentLanguage.hasPrefix("zh") ? zh : en
+        return AppBundle.current.localizedString(forKey: en, value: fallback, table: nil)
+    }
+
     var body: some View {
+        settingsForm
+            .navigationBarBackButtonHidden(isDirty)
+            .compat14InteractiveDismissDisabled(isDirty)
+            .toolbar {
+                ToolbarItem(placement: .compatTopBarLeading) {
+                    Button(AppLocalized("Cancel")) {
+                        pendingSelection = nil
+                        if isDirty { confirmDiscard = true }
+                        else { presentationMode.wrappedValue.dismiss() }
+                    }
+                    .disabled(!didLoad || importing)
+                }
+                ToolbarItem(placement: .compatTopBarTrailing) {
+                    Button(AppLocalized("Save")) { save() }
+                        .disabled(!didLoad || !isDirty || isBodyOverLimit || importing)
+                }
+            }
+            .compatAlert(localized("未保存的修改", "Unsaved changes"),
+                         isPresented: $confirmDiscard,
+                         message: pendingSelection == nil
+                     ? localized("退出前会将提示词保存为仅本机的恢复草稿，不注入也不包含在备份中。", "The prompt will be saved as a device-only recovery draft; drafts are not injected or backed up.")
+                            : localized("丢弃当前编辑并切换人格文件？", "Discard edits and switch personality file?")) {
+                CompatAlertAction(pendingSelection == nil
+                                 ? localized("保存草稿并退出", "Save Draft & Exit")
+                                 : localized("丢弃修改", "Discard"),
+                                 role: pendingSelection == nil ? .default : .destructive) {
+                    if let target = pendingSelection {
+                        guard discardSelectedDraft() else { return }
+                        reload(discardingChanges: true)
+                        select(target)
+                    } else {
+                        if currentFile.metadata != loadedFile.metadata {
+                            save()
+                            guard !isDirty else { return }
+                            presentationMode.wrappedValue.dismiss()
+                            return
+                        }
+                        guard saveDraft() else { return }
+                        presentationMode.wrappedValue.dismiss()
+                    }
+                }
+                CompatAlertAction(AppLocalized("Cancel"), role: .cancel) {}
+            }
+            .onAppear { if !didLoad { reload() } }
+            .onChange(of: bodyText) { _ in scheduleDraftSave() }
+            .fileImporter(isPresented: $showImport, allowedContentTypes: [.plainText, .text, UTType(filenameExtension: "md") ?? .text]) { result in
+                switch result {
+                case .success(let url): importPersonality(from: url)
+                case .failure(let error): saveError = error.localizedDescription
+                }
+            }
+    }
+
+    private var settingsForm: some View {
         Form {
             Section {
                 previewCard
@@ -66,10 +140,12 @@ struct SoulSettingsView: View {
             Section {
                 personalityEditor
             } header: {
-                Text(AppLocalized("Personality Prompt"))
+                Text(AppLocalized("Personality Prompt") + (selected.map { " · " + $0 } ?? ""))
             } footer: {
                 bodyLengthFooter
             }
+
+            personalitySection
 
             Section {
                 CompatRoleButton(.destructive) {
@@ -98,7 +174,7 @@ struct SoulSettingsView: View {
                         }
                     }
                 }
-            }
+            }.disabled(isDirty || !didLoad || importing)
 
             if let saveError {
                 Section {
@@ -110,13 +186,7 @@ struct SoulSettingsView: View {
         }
         .navigationTitle(LKey("Soul"))
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .compatTopBarTrailing) {
-                Button(AppLocalized("Save")) { save() }
-                    .disabled(!isDirty || isBodyOverLimit)
-            }
-        }
-        .onAppear(perform: reload)
+        .disabled(!didLoad || importing)
         // Using .alert (not .confirmationDialog) so the dialog stays
         // centered on iPad / Mac. confirmationDialog without a source
         // rect renders as a popover anchored to the screen's top edge
@@ -250,6 +320,7 @@ struct SoulSettingsView: View {
     private var personalityEditor: some View {
         ZStack(alignment: .topLeading) {
             TextEditor(text: $bodyText)
+                .disabled(selected == nil)
                 .frame(minHeight: 220)
                 .font(.system(.body, design: .monospaced))
                 .compat14ScrollContentBackground(.hidden)
@@ -258,12 +329,102 @@ struct SoulSettingsView: View {
             // typed into. allowsHitTesting(false) so taps fall through
             // to the editor below.
             if bodyText.isEmpty {
-                Text(AppLocalized("Describe the personality and voice you want for your agent"))
+                Text(selected == nil
+                     ? localized("点下方的人格文件，即可在这里编辑它的提示词。", "Tap a personality file below to edit its prompt here.")
+                     : AppLocalized("Describe the personality and voice you want for your agent"))
                     .font(.system(.body, design: .monospaced))
                     .foregroundColor(Color(UIColor.tertiaryLabel))
                     .padding(.top, 8)
                     .padding(.leading, 5)
                     .allowsHitTesting(false)
+            }
+        }
+    }
+
+    private var documents: [SoulPersonalityLibrary.Document] {
+        library.documents(primaryBody: loadedFile.body)
+    }
+
+    private var personalitySection: some View {
+        Section(header: Text(localized("人格文件", "Personality Files")), footer: personalityFooter, content: {
+            ForEach(documents) { document in
+                personalityRow(document)
+            }
+            Button {
+                newName = ""
+                showCreate = true
+            } label: {
+                Label(localized("新建人格", "New Personality"), systemImage: CompatSymbol.resolve("plus"))
+            }
+            .disabled(isDirty)
+            .compatAlert(localized("新建人格", "New Personality"), isPresented: $showCreate) {
+                CompatAlertInput(localized("文件名", "File name"), text: $newName)
+                CompatAlertAction(AppLocalized("Save")) { addDocument(named: newName, body: "") }
+                CompatAlertAction(AppLocalized("Cancel"), role: .cancel) {}
+            }
+            Button { showImport = true } label: {
+                Label(localized("导入人格文件", "Import Personality File"), systemImage: CompatSymbol.resolve("square.and.arrow.down"))
+            }
+            .disabled(isDirty)
+            if importing { ProgressView() }
+        })
+        .compatAlert(localized("删除人格文件？", "Delete personality file?"), isPresented: $showDelete,
+                     message: deleting == SoulPersonalityLibrary.primary
+                     ? localized("只清除 SOUL.md 的人格正文，保留身份和图标。", "Clear only the SOUL.md prompt. Keep identity and icon.")
+                     : deleting) {
+            CompatAlertAction(AppLocalized("Delete"), role: .destructive) { deleteDocument() }
+            CompatAlertAction(AppLocalized("Cancel"), role: .cancel) {}
+        }
+    }
+
+    private var personalityFooter: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(localized("当前注入：", "Currently included: ") + (activeNames.isEmpty
+                 ? localized("无", "None") : activeNames.joined(separator: localized("、", ", "))))
+            Text(localized("所有打开开关的人格都会注入系统提示，每个用 <ops-notes> 包裹。点按文件可在上方编辑，左滑删除。原来的人格提示词已转为这里的 SOUL.md。",
+                           "Enabled personalities are included in the system prompt, each wrapped in <ops-notes>. Tap a file to edit above or swipe left to delete. Your original prompt is SOUL.md."))
+            Text(localized("导入后默认关闭，请核对内容再开启。空白、重复或超限的提示词不会注入。额外人格和开关仅保存在本机。",
+                           "Review imports before enabling them. Empty, duplicate or oversized prompts are skipped. Additional files and switches are local to this device."))
+        }
+    }
+
+    private func personalityRow(_ document: SoulPersonalityLibrary.Document) -> some View {
+        HStack {
+            Button {
+                guard selected != document.name else { return }
+                if isDirty {
+                    pendingSelection = document.name
+                    confirmDiscard = true
+                } else { select(document.name) }
+            } label: {
+                HStack {
+                    Image(systemName: CompatSymbol.resolve(selected == document.name ? "checkmark.circle.fill" : "doc.text"))
+                        .foregroundColor(selected == document.name ? .accentColor : .secondary)
+                    Text(document.name).lineLimit(2)
+                    Spacer()
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            Toggle(document.name, isOn: Binding(get: { document.enabled }, set: { value in
+                guard !isDirty else {
+                    saveError = localized("请先保存、取消或完成草稿退出。", "Save, cancel, or leave the editor before changing switches.")
+                    return
+                }
+                var next = library
+                if document.name == SoulPersonalityLibrary.primary { next.primaryEnabled = value }
+                else if let i = next.additional.firstIndex(where: { $0.id == document.id }) {
+                    next.additional[i].enabled = value
+                }
+                persist(next)
+            })).labelsHidden().disabled(isDirty)
+        }
+        .compatSwipeActions(edge: .trailing, allowsFullSwipe: false) {
+            CompatSwipeAction(AppLocalized("Delete"), systemImage: CompatSymbol.resolve("trash"), role: .destructive) {
+                guard !isDirty else {
+                    saveError = localized("请先保存或放弃修改。", "Save or discard your changes first.")
+                    return
+                }
+                deleting = document.name
+                showDelete = true
             }
         }
     }
@@ -280,8 +441,12 @@ struct SoulSettingsView: View {
             }
             switch check {
             case .ok:
-                Text(soulBodyCountText(bodyText))
-                    .foregroundColor(.secondary)
+                if isBodyOverLimit {
+                    Text(localized("人格文件不能超过 64 KiB。", "Personality files must not exceed 64 KiB."))
+                        .foregroundColor(.red)
+                } else {
+                    Text(soulBodyCountText(bodyText)).foregroundColor(.secondary)
+                }
             case .overLimit(let count, let cap):
                 Text(AppLocalized("Over limit: \(count) / \(cap) tokens. Each CJK character and each Latin word counts as one."))
                     .foregroundColor(.red)
@@ -297,7 +462,7 @@ struct SoulSettingsView: View {
     }
 
     private var isBodyOverLimit: Bool {
-        SoulStore.isOverLimit(bodyText).isOverLimit
+        SoulStore.isOverLimit(bodyText).isOverLimit || (selected != SoulPersonalityLibrary.primary && bodyText.utf8.count > SoulPersonalityLibrary.maxBytes)
     }
 
     // MARK: - Persistence
@@ -315,38 +480,206 @@ struct SoulSettingsView: View {
                 lang: lang,
                 icon: icon
             ),
-            body: bodyText
+            body: selected == SoulPersonalityLibrary.primary ? bodyText : loadedFile.body
         )
     }
 
     private var isDirty: Bool {
-        currentFile != loadedRef.value
+        didLoad && (currentFile != loadedFile || bodyChanged || selected.flatMap { library.drafts[$0] } != nil)
     }
 
-    private func reload() {
-        let file = SoulStore.load() ?? SoulFile(metadata: .default, body: "")
-        name = file.metadata.name
-        rawEmoji = file.metadata.emoji
-        icon = file.metadata.icon
-        style = file.metadata.style
-        lang = file.metadata.lang
-        bodyText = file.body
-        loadedRef.value = file
+    private var bodyChanged: Bool {
+        guard let selected else { return false }
+        let restoredDraft = library.documents(primaryBody: loadedFile.body, applyingDrafts: true)
+            .first { $0.name == selected }?.body ?? ""
+        return bodyText != restoredDraft
+    }
+
+    @discardableResult
+    private func saveDraft() -> Bool {
+        guard let selected else { return true }
+        guard bodyChanged else { return true }
+        pendingDraftWork?.cancel()
+        pendingDraftWork = nil
+        var next = library
+        next.drafts[selected] = .init(baseBody: documents.first { $0.name == selected }?.body ?? "", body: bodyText)
+        return persist(next)
+    }
+
+    private func scheduleDraftSave() {
+        pendingDraftWork?.cancel()
+        guard let selected, selected != SoulPersonalityLibrary.primary, bodyChanged else { return }
+        let work = DispatchWorkItem { saveDraft() }
+        pendingDraftWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+    }
+
+    @discardableResult
+    private func discardSelectedDraft() -> Bool {
+        guard let selected, library.drafts[selected] != nil else { return true }
+        pendingDraftWork?.cancel()
+        pendingDraftWork = nil
+        var next = library
+        next.drafts.removeValue(forKey: selected)
+        return persist(next)
+    }
+
+    private func select(_ target: String?) {
+        let doc = documents.first { $0.name == target }
+        selected = doc?.name
+        bodyText = library.documents(primaryBody: loadedFile.body, applyingDrafts: true).first { $0.name == target }?.body ?? ""
+    }
+
+    private func refreshActiveNames() {
+        activeNames = SystemPromptBuilder.activePersonalities(documents).map(\.name)
+    }
+
+    private func readPrimary() throws -> SoulFile {
+        if let file = SoulStore.load() { return file }
+        guard !FileManager.default.fileExists(atPath: SoulStore.fileURL.path) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return SoulFile(metadata: .default, body: "")
+    }
+
+    private func reload(discardingChanges: Bool = false) {
+        guard discardingChanges || !isDirty else { return }
+        do {
+            let file = try readPrimary()
+            library = try SoulPersonalityLibrary.load()
+            name = file.metadata.name
+            rawEmoji = file.metadata.emoji
+            icon = file.metadata.icon
+            style = file.metadata.style
+            lang = file.metadata.lang
+            loadedFile = file
+            select(selected)
+            refreshActiveNames()
+            didLoad = true
+            saveError = nil
+        } catch {
+            didLoad = false
+            saveError = error.localizedDescription
+        }
+    }
+
+    @discardableResult
+    private func persist(_ next: SoulPersonalityLibrary) -> Bool {
+        do {
+            try next.save(replacing: library)
+            library = next
+            refreshActiveNames()
+            saveError = nil
+            return true
+        } catch { saveError = error.localizedDescription; return false }
+    }
+
+    private func addDocument(named raw: String, body: String) {
+        guard !bodyChanged else { return }
+        var filename = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if ![".md", ".txt", ".markdown"].contains(where: { filename.lowercased().hasSuffix($0) }) { filename += ".md" }
+        guard library.canAdd(filename) else {
+            saveError = localized("文件名无效、已存在或为保留名称 SOUL.md，请换一个名称。", "Use a valid, unique file name other than SOUL.md.")
+            return
+        }
+        guard body.utf8.count <= SoulPersonalityLibrary.maxBytes, !SoulStore.isOverLimit(body).isOverLimit else {
+            saveError = localized("人格文件超过 2000 Token 或 64 KiB，未导入。", "Personality exceeds 2,000 tokens or 64 KiB. Not imported.")
+            return
+        }
+        var next = library
+        next.additional.append(.init(name: filename, body: body, enabled: false))
+        if persist(next) { select(filename) }
+    }
+
+    private func importPersonality(from url: URL) {
+        importing = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            var error: NSError?
+            var imported: String?
+            NSFileCoordinator(filePresenter: nil).coordinate(readingItemAt: url, options: [], error: &error) { source in
+                guard ["txt", "md", "markdown"].contains(url.pathExtension.lowercased()),
+                      let info = try? source.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+                      info.isRegularFile == true, let size = info.fileSize, size <= SoulPersonalityLibrary.maxBytes,
+                      let data = try? Data(contentsOf: source), data.count <= SoulPersonalityLibrary.maxBytes,
+                      let text = String(data: data, encoding: .utf8), !text.contains("\0") else { return }
+                imported = text
+            }
+            let content = imported
+            let failure = error?.localizedDescription
+            DispatchQueue.main.async {
+                importing = false
+                guard let content, failure == nil else {
+                    saveError = failure ?? localized("请选择不超过 64 KiB 的 UTF-8 Markdown 或 TXT 文件。", "Choose a UTF-8 Markdown or TXT file up to 64 KiB.")
+                    return
+                }
+                addDocument(named: url.lastPathComponent, body: content)
+            }
+        }
+    }
+
+    private func deleteDocument() {
+        guard !isDirty, let deleting else { return }
+        if deleting == SoulPersonalityLibrary.primary {
+            var file = loadedFile
+            file.body = ""
+            do {
+                try savePrimary(file)
+            }
+            catch { saveError = error.localizedDescription; return }
+            if library.drafts[SoulPersonalityLibrary.primary] != nil {
+                var next = library
+                next.drafts.removeValue(forKey: SoulPersonalityLibrary.primary)
+                guard persist(next) else { return }
+            }
+        } else {
+            var next = library
+            next.additional.removeAll { $0.name == deleting }
+            next.drafts.removeValue(forKey: deleting)
+            guard persist(next) else { return }
+        }
+        if selected == deleting { select(nil) }
+        refreshActiveNames()
         saveError = nil
     }
 
+    private func savePrimary(_ file: SoulFile) throws {
+        guard try readPrimary() == loadedFile else { throw CocoaError(.fileWriteFileExists) }
+        try SoulStore.save(file)
+        // Serialization normalizes the trailing newline and empty name.
+        loadedFile = try readPrimary()
+        name = loadedFile.metadata.name
+        rawEmoji = loadedFile.metadata.emoji
+    }
+
     private func save() {
+        guard didLoad, !isBodyOverLimit else { return }
         do {
-            let f = currentFile
-            try SoulStore.save(f)
-            loadedRef.value = f
+            if currentFile != loadedFile { try savePrimary(currentFile) }
+            if let selected, selected != SoulPersonalityLibrary.primary,
+               bodyChanged || library.drafts[selected] != nil {
+                var next = library
+                guard let i = next.additional.firstIndex(where: { $0.name == selected }) else { return }
+                next.additional[i].body = bodyText
+                next.drafts.removeValue(forKey: selected)
+                guard persist(next) else { return }
+            }
+            if selected == SoulPersonalityLibrary.primary, library.drafts[SoulPersonalityLibrary.primary] != nil {
+                var next = library
+                next.drafts.removeValue(forKey: SoulPersonalityLibrary.primary)
+                if next != library, !persist(next) { return }
+            }
+            guard saveError == nil else { return }
+            select(selected)
+            refreshActiveNames()
             saveError = nil
             withAnimation { didJustSave = true }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                 withAnimation { didJustSave = false }
             }
         } catch {
-            saveError = "Save failed: \(error.localizedDescription)"
+            saveError = error.localizedDescription
         }
     }
 
@@ -373,17 +706,17 @@ struct SoulSettingsView: View {
     }
 
     private func restoreDefault() {
-        let parsed = SoulMDParser.parse(SoulStore.defaultContent)
-        name = parsed.metadata.name
-        rawEmoji = parsed.metadata.emoji
-        style = parsed.metadata.style
-        lang = parsed.metadata.lang
-        bodyText = parsed.body
-        save()
-    }
-
-    private final class LoadedFileRef: ObservableObject {
-        var value: SoulFile = SoulFile(metadata: .default, body: "")
+        guard !isDirty else { return }
+        var parsed = SoulMDParser.parse(SoulStore.defaultContent)
+        parsed.metadata.icon = icon
+        do {
+            try savePrimary(parsed)
+            style = parsed.metadata.style
+            lang = parsed.metadata.lang
+            select(nil)
+            refreshActiveNames()
+            saveError = nil
+        } catch { saveError = error.localizedDescription }
     }
 }
 

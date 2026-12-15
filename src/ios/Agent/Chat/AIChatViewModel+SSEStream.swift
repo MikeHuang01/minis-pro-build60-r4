@@ -355,21 +355,22 @@ extension AIChatViewModel {
                 try? await Task.compat14Sleep(milliseconds: SmoothTextDrip.tickMillis)
                 let (target, finished, cancelled) = drip.read()
                 if cancelled { return }
-                let backlog = target.count - shown
+                let targetCount = target.count
+                let backlog = targetCount - shown
                 if backlog <= 0 {
                     if finished { return }
                     continue
                 }
                 var step = max(1, Int((Double(backlog) * SmoothTextDrip.catchUp).rounded(.up)))
                 if finished { step = max(step, (backlog + 7) / 8) }
-                shown = min(target.count, shown + step)
+                shown = min(targetCount, shown + step)
                 let snapshot = String(target.prefix(shown))
                 guard let self else { return }
                 let parsed = MarkdownContent(prepareMarkdownForRender(snapshot))
                 await MainActor.run {
                     guard !drip.read().cancelled,
                           msgIdx < self.messages.count, blockIdx < self.messages[msgIdx].blocks.count,
-                          self.messages[msgIdx].blocks[blockIdx].content.count < snapshot.count else { return }
+                          self.messages[msgIdx].blocks[blockIdx].content.utf8.count < snapshot.utf8.count else { return }
                     self.setStreamingTextBlockContent(
                         msgIdx: msgIdx,
                         blockIdx: blockIdx,
@@ -397,8 +398,9 @@ extension AIChatViewModel {
         await MainActor.run { VoiceLog.log("stream start: speakEnabled snapshot=\(self.speakEnabled)") }
 
         // Throttle timestamps (local to this stream processing call)
-        var lastTextDeltaFlush: Date = .distantPast
-        var lastTextDeltaFlushedLength: Int = 0
+        var pacing = StreamPacing()
+        var lastSpeechScanLength = 0
+        var thinkingUTF16Length = 0
         // [T-smooth-streaming] Character-paced reveal of the current text block.
         var textDrip: SmoothTextDrip? = nil
         var textDripTask: Task<Void, Never>? = nil
@@ -626,7 +628,6 @@ extension AIChatViewModel {
                     // streamingUIUpdatesSuspended to prevent "swallowed text" when
                     // the user is scrolling during streaming.
                     if let textIdx, !assistantText.isEmpty {
-                        lastTextDeltaFlushedLength = assistantText.count
                         let prepared = prepareMarkdownForRender(assistantText)
                         let parsed = MarkdownContent(prepared)
                         await MainActor.run {
@@ -686,6 +687,7 @@ extension AIChatViewModel {
             case .textDelta(let text):
                 if let blockIdx = currentTextBlockIdx {
                     result.assistantText += text
+                    pacing.append(text)
 
                     // Streaming TTS: speak completed sentences as they arrive. Don't
                     // gate on the start-time `speakEnabled` snapshot — read it live
@@ -717,56 +719,28 @@ extension AIChatViewModel {
                                 self.stopSpeechForThisSession()
                             }
                         }
-                        let (sentences, newOffset) = extractNewSentences(from: result.assistantText, spokenOffset: result.spokenTextOffset)
-                        if !sentences.isEmpty {
-                            result.spokenTextOffset = newOffset
-                            // Append to the pending buffer, keeping a newline between
-                            // sentence units so the dynamic window can cut on a whole-
-                            // sentence/paragraph boundary (no mid-sentence splits →
-                            // consistent timbre across one synthesized batch).
-                            if !result.pendingSpeakBuffer.isEmpty { result.pendingSpeakBuffer += "\n" }
-                            result.pendingSpeakBuffer += sentences.joined(separator: "\n")
-                            let buffered = result.pendingSpeakBuffer
-                            result.pendingSpeakBuffer = await MainActor.run { self.feedDynamicTTS(buffered, force: false) }
+                        if pacing.shouldScanSpeech(delta: text, lastScannedLength: &lastSpeechScanLength) {
+                            let (sentences, newOffset) = extractNewSentences(from: result.assistantText, spokenOffset: result.spokenTextOffset)
+                            if !sentences.isEmpty {
+                                result.spokenTextOffset = newOffset
+                                // Append to the pending buffer, keeping a newline between
+                                // sentence units so the dynamic window can cut on a whole-
+                                // sentence/paragraph boundary (no mid-sentence splits →
+                                // consistent timbre across one synthesized batch).
+                                if !result.pendingSpeakBuffer.isEmpty { result.pendingSpeakBuffer += "\n" }
+                                result.pendingSpeakBuffer += sentences.joined(separator: "\n")
+                                let buffered = result.pendingSpeakBuffer
+                                result.pendingSpeakBuffer = await MainActor.run { self.feedDynamicTTS(buffered, force: false) }
+                            }
                         }
                     }
-
-                    let now = Date()
-                    let elapsed = now.timeIntervalSince(lastTextDeltaFlush)
-                    let len = result.assistantText.count
-                    let unflushed = len - lastTextDeltaFlushedLength
-                    // Tiered flush throttle (085e0cd6): protects the main thread
-                    // from the O(N²) full-markdown re-parse storm on dense /
-                    // box-drawing streams that tripped the 0x8BADF00D watchdog.
-                    // The word-fade gets its smooth, steady reveal from the
-                    // animation layer's fixed stagger window (see TextFadeAnimator),
-                    // NOT from flushing more often — a faster flush here just
-                    // re-introduced the SwiftUI ForEach-diff main-thread hang.
-                    // First tier matches the streaming-grow layout animation
-                    // duration (0.2s) so each flushed batch glides over exactly
-                    // one animation window. [T-ios-stream-grow-anim]
-                    let throttle: TimeInterval = len < 500 ? 0.20
-                                                : len < 2000 ? 0.30
-                                                : len < 32_000 ? 0.50
-                                                : len < 64_000 ? 1.00
-                                                : len < 128_000 ? 1.50
-                                                : 2.00
-
-                    // Newline fast-path:
-                    //   - Below 5000 chars: flush on newline + ≥50 unflushed (≈ one box-drawing
-                    //     line). This still gives a line-by-line feel for short replies.
-                    //   - At/above 5000 chars: disable the fast-path. ASCII-art / table runs
-                    //     emit a newline every ~2 chars; without this gate the time throttle
-                    //     is pinned at the per-chunk delay (~30ms) and the main thread melts.
-                    //     Pure time throttle (300-500ms) is the only safe pacing here.
-                    let newlineFlush = len < 5000 && text.contains("\n") && unflushed >= 50
 
                     // [T-smooth-streaming] Appearance → Streaming Output →
                     // Smooth: short replies are revealed a few characters at a
                     // time by a paced task instead of in throttled batches.
                     // Past maxLength the batch throttle takes over again (each
                     // reveal step re-parses the whole markdown).
-                    if SmoothTextDrip.isOn, len <= SmoothTextDrip.maxLength {
+                    if pacing.length <= SmoothTextDrip.maxLength, SmoothTextDrip.isOn {
                         if textDrip == nil || textDripBlockIdx != blockIdx {
                             textDrip?.cancel()
                             let drip = SmoothTextDrip()
@@ -780,12 +754,10 @@ extension AIChatViewModel {
                         textDrip = nil
                         textDripTask = nil
                         textDripBlockIdx = nil
-                        lastTextDeltaFlush = .distantPast
+                        pacing.resumeBatches()
                     }
 
-                    if textDrip == nil, elapsed >= throttle || newlineFlush {
-                        lastTextDeltaFlush = now
-                        lastTextDeltaFlushedLength = len
+                    if textDrip == nil, pacing.takeBatch(now: ProcessInfo.processInfo.systemUptime) {
                         let snapshot = result.assistantText
                         // Parse markdown off main thread — cmark + math extraction + regex transforms
                         let prepared = prepareMarkdownForRender(snapshot)
@@ -1074,10 +1046,12 @@ extension AIChatViewModel {
                 textDrip?.cancel()
                 textDrip = nil
                 textDripTask = nil
-                textDripBlockIdx = nil
-                currentTextBlockIdx = nil
-                result.assistantText = ""
+                    textDripBlockIdx = nil
+                    currentTextBlockIdx = nil
+                    result.assistantText = ""
                 result.spokenTextOffset = 0
+                pacing = StreamPacing()
+                lastSpeechScanLength = 0
 
             case .thinkingDelta(let text):
                 // [T-thinking-off-flash] With thinking off, several providers
@@ -1111,8 +1085,11 @@ extension AIChatViewModel {
                     currentThinkingBlockIdx = idx
                     // Reset accumulator — each thinking block has its own text.
                     result.thinkingText = ""
+                    thinkingUTF16Length = 0
+                    lastThinkingDeltaFlush = .distantPast
                 }
                 result.thinkingText += text
+                thinkingUTF16Length += text.utf16.count
                 // Append to the block's non-published buffer (O(1) for SwiftUI).
                 await MainActor.run {
                     guard msgIdx < self.messages.count,
@@ -1128,7 +1105,7 @@ extension AIChatViewModel {
                 // trigger proportionally fewer body re-evals + scrollTos in
                 // the expanded view. `.done` still force-flushes the tail.
                 let thinkNow = Date()
-                let flushInterval = AssistantBlock.thinkingFlushInterval(forLength: result.thinkingText.count)
+                let flushInterval = AssistantBlock.thinkingFlushInterval(forLength: thinkingUTF16Length)
                 if thinkNow.timeIntervalSince(lastThinkingDeltaFlush) >= flushInterval {
                     lastThinkingDeltaFlush = thinkNow
                     await MainActor.run {
@@ -1204,13 +1181,15 @@ extension AIChatViewModel {
             // Flush any throttled text to the block before propagating cancellation,
             // so handleUserCancelledCleanup sees the full streamed content.
             if let blockIdx = currentTextBlockIdx, !result.assistantText.isEmpty {
+                let snapshot = result.assistantText
+                let parsed = MarkdownContent(prepareMarkdownForRender(snapshot))
                 await MainActor.run {
                     guard msgIdx < messages.count, blockIdx < messages[msgIdx].blocks.count else { return }
                     self.setStreamingTextBlockContent(
                         msgIdx: msgIdx,
                         blockIdx: blockIdx,
-                        text: result.assistantText,
-                        parsedMarkdown: MarkdownContent(prepareMarkdownForRender(result.assistantText)),
+                        text: snapshot,
+                        parsedMarkdown: parsed,
                         cacheAttributedString: true,
                         requestScroll: false
                     )
@@ -1592,6 +1571,71 @@ extension AIChatViewModel {
 }
 
 // MARK: - Smooth streaming [T-smooth-streaming]
+
+// BEGIN StreamPacing
+/// Per stream, reset at tool boundaries. These are scheduling units only, never
+/// indices into String. UTF-16 lengths add exactly even across a split grapheme.
+struct StreamPacing {
+    private(set) var length = 0
+    private var flushed = 0
+    private var last: TimeInterval?
+    private var pendingLine = false
+    private var speechFenceRun = 0
+    private var speechInsideFence = false
+
+    mutating func append(_ delta: String) {
+        length += delta.utf16.count
+        if length < 5_000, length - flushed >= 50, delta.utf8.contains(10) { pendingLine = true }
+    }
+
+    mutating func resumeBatches() { last = nil }
+
+    mutating func shouldScanSpeech(delta: String, lastScannedLength: inout Int) -> Bool {
+        var fenceTransition = false
+        var strongBoundary = false
+        var softBoundary = false
+        for character in delta {
+            if character == "`" {
+                speechFenceRun += 1
+                if speechFenceRun == 3 {
+                    speechFenceRun = 0
+                    speechInsideFence.toggle()
+                    fenceTransition = true
+                }
+            } else {
+                speechFenceRun = 0
+                if Self.strongSpeechBoundaries.contains(character) { strongBoundary = true }
+                else if Self.softSpeechBoundaries.contains(character) { softBoundary = true }
+            }
+        }
+        // Sentence detection only needs another full-tail pass at completed
+        // punctuation/paragraph/fence transitions. Ordinary mid-token deltas
+        // must not rescan everything the provider has sent so far. Clausal
+        // commas may occur every token, so scan them only after a bounded tail.
+        let boundedClause = softBoundary && length - lastScannedLength >= 256
+        guard fenceTransition || (!speechInsideFence && (strongBoundary || boundedClause)) else { return false }
+        lastScannedLength = length
+        return true
+    }
+
+    private static let strongSpeechBoundaries: Set<Character> = ["。", "！", "？", ".", "!", "?", "\n", "；", ";"]
+    private static let softSpeechBoundaries: Set<Character> = ["，", ",", "、", "：", ":"]
+
+    mutating func takeBatch(now: TimeInterval) -> Bool {
+        guard length > flushed else { return false }
+        let interval: TimeInterval = length < 500 ? 0.20 : length < 2_000 ? 0.30
+            : length < 32_000 ? 0.50 : length < 64_000 ? 1 : length < 128_000 ? 1.5 : 2
+        // Dense newlines used to bypass *all* pacing. Allow a short reply to
+        // show completed lines sooner, but never queue unbounded parse bursts.
+        let delay = length < 5_000 && pendingLine ? 0.10 : interval
+        if let last, now - last < delay { return false }
+        last = now
+        flushed = length
+        pendingLine = false
+        return true
+    }
+}
+// END StreamPacing
 
 /// Shared state between the stream loop (which sets the text received so far)
 /// and the paced reveal task (`startTextDrip`). Settings → Appearance →

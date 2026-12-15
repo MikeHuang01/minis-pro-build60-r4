@@ -3,6 +3,58 @@ import UIKit
 
 private let logger = AppLogger(category: "AIChatVM")
 
+// BEGIN AgentBackgroundTaskSlot
+/// A VM owns one run at a time. UIKit and the notification task can outlive
+/// that run; each captures the *grant object*, never the VM's next identifier.
+@MainActor
+final class AgentBackgroundTaskSlot {
+    @MainActor
+    final class Grant {
+        fileprivate(set) var id: UIBackgroundTaskIdentifier = .invalid
+        private var ended = false
+
+        /// May be called by expiry, VM teardown and notification completion.
+        /// Consume ownership before calling UIKit, including on re-entry.
+        @discardableResult
+        func end() -> Bool {
+            guard !ended, id != .invalid else { return false }
+            ended = true
+            AIChatViewModel.noteBackgroundTaskEnded()
+            UIApplication.shared.endBackgroundTask(id)
+            return true
+        }
+    }
+
+    private(set) var current: Grant?
+
+    func begin(onExpiry: @escaping @MainActor (Grant) -> Void) -> Grant? {
+        guard current == nil else { return nil }
+        let grant = Grant()
+        grant.id = UIApplication.shared.beginBackgroundTask(withName: "AgentLoop") { [weak self] in
+            // Always release THIS grant synchronously, even if its VM is gone
+            // or the completion task is still awaiting Live Activity / SQLite.
+            guard grant.end(), self?.current === grant else { return }
+            onExpiry(grant)
+        }
+        guard grant.id != .invalid else { return nil }
+        current = grant
+        AIChatViewModel.noteBackgroundTaskBegan()
+        return grant
+    }
+
+    /// A continued-task fallback may wake after another run replaced this one.
+    func releaseIfCurrent(_ grant: Grant) -> Bool {
+        guard current === grant else { return false }
+        current = nil
+        return true
+    }
+
+    deinit {
+        if let grant = current { Task { @MainActor in grant.end() } }
+    }
+}
+// END AgentBackgroundTaskSlot
+
 // MARK: - Background Task + Background Status Timer
 
 extension AIChatViewModel {
@@ -47,17 +99,17 @@ extension AIChatViewModel {
     // MARK: - Background Task
 
     func beginBackgroundProcessing() {
-        guard backgroundTaskID == .invalid else { return }
+        guard backgroundTaskSlot.current == nil else { return }
         let remaining = UIApplication.shared.backgroundTimeRemaining
         let remainingStr = remaining > 99999 ? "unlimited" : String(format: "%.1fs", remaining)
         let sessions = SessionActivityTracker.shared.activeSessions.count
         logger.info("[BKA][BGTask] Beginning 'AgentLoop' remaining=\(remainingStr) sessions=\(sessions)")
         backgroundSuspended = false
-        backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "AgentLoop") { [weak self] in
+        let started = backgroundTaskSlot.begin { [weak self] grant in
             guard let self else { return }
             let expRemaining = UIApplication.shared.backgroundTimeRemaining
             let expRemainingStr = expRemaining > 99999 ? "unlimited" : String(format: "%.1fs", expRemaining)
-            logger.warning("[BKA][BGTask] Expiry handler fired — id=\(self.backgroundTaskID.rawValue) remaining=\(expRemainingStr) sessions=\(SessionActivityTracker.shared.activeSessions.count) silentAudio=\(BackgroundKeepAliveManager.shared.silentAudioIsPlaying) keepAliveEffective=\(BackgroundKeepAliveManager.shared.enhancedBackgroundEffective)")
+            logger.warning("[BKA][BGTask] Expiry handler fired — id=\(grant.id.rawValue) remaining=\(expRemainingStr) sessions=\(SessionActivityTracker.shared.activeSessions.count) silentAudio=\(BackgroundKeepAliveManager.shared.silentAudioIsPlaying) keepAliveEffective=\(BackgroundKeepAliveManager.shared.enhancedBackgroundEffective)")
             // The FINITE UIApplication background task is expiring. This is a
             // separate mechanism from the silent-audio (`audio` background mode)
             // keep-alive: when keep-alive is active the process stays alive
@@ -87,12 +139,8 @@ extension AIChatViewModel {
                 silentAudioPlaying: keepAlive.silentAudioIsPlaying)
             if expiryAction == .endOnly {
                 logger.info("[Background] Finite task expiring while a continued-processing task holds the app — ending it, loop keeps running")
-                let expiringId = self.backgroundTaskID
-                self.backgroundTaskID = .invalid
-                if expiringId != .invalid {
-                    UIApplication.shared.endBackgroundTask(expiringId)
-                    AIChatViewModel.noteBackgroundTaskEnded()
-                }
+                // Keep only the run token, not a live assertion, until the
+                // turn finishes or its continued-processing fallback fires.
                 // [T-bka-continued-fallback] If the continued task ends first
                 // (expired, or Stop on its card), take a fresh finite task so
                 // this handler runs again without the continued branch: it
@@ -101,7 +149,9 @@ extension AIChatViewModel {
                 // mid-request with no task held.
                 let sid = self.sessionId
                 BackgroundKeepAliveManager.shared.onContinuedTaskEndedMidRun { [weak self] in
-                    guard let self, let sid, SessionActivityTracker.shared.activeSessions.contains(sid) else { return }
+                    guard let self, let sid, self.sessionId == sid, self.isProcessing,
+                          SessionActivityTracker.shared.activeSessions.contains(sid),
+                          self.backgroundTaskSlot.releaseIfCurrent(grant) else { return }
                     logger.info("[Background] Continued task ended mid-run — taking a fresh finite task")
                     self.beginBackgroundProcessing()
                 }
@@ -109,15 +159,7 @@ extension AIChatViewModel {
             }
             if expiryAction == .rearm {
                 logger.info("[Background] Finite task expiring but silent-audio keep-alive is active — re-arming, NOT cancelling")
-                // End only the expiring task id (no completion notification),
-                // then immediately request a new one. Order matters: capture the
-                // old id, invalidate, re-begin.
-                let expiringId = self.backgroundTaskID
-                self.backgroundTaskID = .invalid
-                if expiringId != .invalid {
-                    UIApplication.shared.endBackgroundTask(expiringId)
-                    AIChatViewModel.noteBackgroundTaskEnded()
-                }
+                guard self.backgroundTaskSlot.releaseIfCurrent(grant) else { return }
                 self.beginBackgroundProcessing()
                 return
             }
@@ -174,12 +216,12 @@ extension AIChatViewModel {
         // us: beginBackgroundTask returns .invalid when the request is refused,
         // and treating that as live is exactly the false "healthy" signal this
         // counter exists to remove.
-        if backgroundTaskID != .invalid {
-            AIChatViewModel.noteBackgroundTaskBegan()
-        } else {
+        guard let started else {
             logger.warning("[BKA][BGTask] beginBackgroundTask REFUSED (.invalid) — no OS grant held")
+            stopBackgroundStatusTimer()
+            return
         }
-        logger.info("[BKA][BGTask] started id=\(self.backgroundTaskID.rawValue) sessions=\(sessions) liveGrants=\(AIChatViewModel.liveBackgroundTaskCount)")
+        logger.info("[BKA][BGTask] started id=\(started.id.rawValue) sessions=\(sessions) liveGrants=\(AIChatViewModel.liveBackgroundTaskCount)")
         startBackgroundStatusTimer()
     }
 
@@ -244,11 +286,12 @@ extension AIChatViewModel {
             }
         }
 
-        guard backgroundTaskID != .invalid else { return }
+        guard let grant = backgroundTaskSlot.current,
+              backgroundTaskSlot.releaseIfCurrent(grant) else { return }
         stopBackgroundStatusTimer()
         let remaining = UIApplication.shared.backgroundTimeRemaining
         let remainingStr = remaining > 99999 ? "unlimited" : String(format: "%.1fs", remaining)
-        logger.info("[BKA][BGTask] Ending id=\(self.backgroundTaskID.rawValue) remaining=\(remainingStr) sessions=\(SessionActivityTracker.shared.activeSessions.count) silentAudio=\(BackgroundKeepAliveManager.shared.silentAudioIsPlaying)")
+        logger.info("[BKA][BGTask] Ending id=\(grant.id.rawValue) remaining=\(remainingStr) sessions=\(SessionActivityTracker.shared.activeSessions.count) silentAudio=\(BackgroundKeepAliveManager.shared.silentAudioIsPlaying)")
 
         // Post local notification if task completed in background.
         // Await Live Activity "completed" state update BEFORE posting the
@@ -369,22 +412,6 @@ extension AIChatViewModel {
             }()
             logger.info("[BackgroundNotification] responseSummary ready length=\(responseSummary.count) first20=\(String(responseSummary.prefix(20)).debugDescription) wasBackground=\(wasBackground)")
             let fallbackTitle = messages.first(where: { $0.role == .user })?.content.prefix(60).description ?? "Agent task"
-            let bgTaskID = backgroundTaskID
-            backgroundTaskID = .invalid
-            // [T-ios-bgkeepalive-diag] Decrement HERE, synchronously with the
-            // `.invalid` reset — not inside the Task below. That Task first
-            // awaits the Live Activity finish and a ChatStore lookup; if the
-            // process is suspended or terminated before it lands, the decrement
-            // never runs, while the `backgroundTaskID != .invalid` guard above
-            // makes any retry a no-op. The count would then over-report live
-            // grants forever — the same false-healthy signal this field was
-            // added to eliminate. The OS-side endBackgroundTask stays in the
-            // Task (it must outlive the notification work); only our own
-            // bookkeeping moves up, so the two can disagree for a few hundred ms
-            // in exchange for never leaking.
-            if bgTaskID != .invalid {
-                AIChatViewModel.noteBackgroundTaskEnded()
-            }
             // [T-shortcut-duplicate-completion-notification] Read AND clear here,
             // synchronously, before the Task below: a Shortcuts intent already
             // posted its own completion notification for this run, so the generic
@@ -423,7 +450,10 @@ extension AIChatViewModel {
             let otherActive = SessionActivityTracker.shared.busySessions
                 .filter { $0 != sid }
             logger.info("[BKA][BGTask] otherActive=\(otherActive.count) ids=[\(otherActive.map { $0.prefix(8) }.joined(separator: ","))] keptBySchedule=\(keptBySchedule) before Task")
-            Task {
+            Task { @MainActor in
+                // A normal completion keeps its own grant for notification
+                // work. If expiry wins, this defer becomes a no-op.
+                defer { grant.end() }
                 if keptBySchedule {
                     BackgroundKeepAliveManager.shared.updateLiveActivityIfNeeded(source: "scheduledRunEnded")
                 } else if outcome == .interrupted {
@@ -457,10 +487,6 @@ extension AIChatViewModel {
                         sessionTitle: sessionTitle, responseSummary: responseSummary, sessionId: sid, outcome: outcome, wasBackground: wasBackground,
                         scheduledJobId: scheduledJobId
                     )
-                }
-                await MainActor.run {
-                    // Bookkeeping was already decremented synchronously above.
-                    UIApplication.shared.endBackgroundTask(bgTaskID)
                 }
             }
         }

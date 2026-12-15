@@ -1038,6 +1038,138 @@ extension Notification.Name {
     static let soulMdChanged = Notification.Name("MinisSoulMdChanged")
 }
 
+// MARK: - Personality files
+
+/// Keep the original SOUL.md body in place: it remains the single source of
+/// truth for minis-config, SoulV2, the icon sidecar and the editor. The private
+/// local library only holds additional documents and the on-device switches.
+/// Document names are display labels, never paths supplied to FileManager.
+struct SoulPersonalityLibrary: Codable, Equatable {
+    struct Draft: Codable, Equatable {
+        var baseBody: String
+        var body: String
+    }
+
+    struct Document: Codable, Equatable, Identifiable {
+        let name: String
+        var body: String
+        var enabled: Bool
+        var id: String { name }
+    }
+
+    static let primary = "SOUL.md"
+    static let maxBytes = 64 * 1024
+    static let backupName = "soul-personalities-v1.json"
+    private static let maxLibraryBytes = 2 * 1024 * 1024
+    static var directory: URL {
+        AIChatViewModel.minisConfigRoot.appendingPathComponent("Soul", isDirectory: true)
+    }
+    static var storageURL: URL {
+        directory.appendingPathComponent(backupName)
+    }
+    private(set) var version = 1
+    var primaryEnabled = true
+    var additional: [Document] = []
+    /// Uncommitted edits are device-private and never enter a prompt or backup.
+    var drafts: [String: Draft] = [:]
+
+    func documents(primaryBody: String, applyingDrafts: Bool = false) -> [Document] {
+        var result = [Document(name: Self.primary, body: primaryBody, enabled: primaryEnabled)] + additional
+        guard applyingDrafts else { return result }
+        for index in result.indices {
+            guard let draft = drafts[result[index].name], draft.baseBody == result[index].body else { continue }
+            result[index].body = draft.body
+        }
+        return result
+    }
+
+    static func validName(_ name: String) -> Bool {
+        !name.isEmpty && name.count <= 128 && !name.hasPrefix(".")
+            && name.rangeOfCharacter(from: .controlCharacters) == nil
+            && name.rangeOfCharacter(from: CharacterSet(charactersIn: "/\\:")) == nil
+    }
+
+    func canAdd(_ name: String) -> Bool {
+        Self.validName(name) && name.caseInsensitiveCompare(Self.primary) != .orderedSame
+            && !additional.contains { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+    }
+
+    static func load() throws -> Self {
+        do { return try read(from: storageURL) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile { return Self() }
+    }
+
+    static func read(from source: URL) throws -> Self {
+        let attrs = try FileManager.default.attributesOfItem(atPath: source.path)
+        guard attrs[.type] as? FileAttributeType == .typeRegular,
+              let size = attrs[.size] as? NSNumber, size.intValue <= maxLibraryBytes
+        else { throw CocoaError(.fileReadCorruptFile) }
+        let data = try Data(contentsOf: source)
+        let library = try JSONDecoder().decode(Self.self, from: data)
+        try library.validate()
+        return library
+    }
+
+    private func validate() throws {
+        guard version == 1, additional.count <= 128, drafts.count <= 129 else { throw CocoaError(.fileReadCorruptFile) }
+        var seen = Set([Self.primary.lowercased()])
+        for doc in additional {
+            guard Self.validName(doc.name), seen.insert(doc.name.lowercased()).inserted,
+                  doc.body.utf8.count <= Self.maxBytes, !doc.body.contains("\0"),
+                  !SoulStore.isOverLimit(doc.body).isOverLimit else { throw CocoaError(.fileReadCorruptFile) }
+        }
+        for (name, draft) in drafts {
+            guard (name == Self.primary || Self.validName(name)),
+                  draft.baseBody.utf8.count <= Self.maxBytes, draft.body.utf8.count <= Self.maxBytes,
+                  !draft.baseBody.contains("\0"), !draft.body.contains("\0") else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+        }
+    }
+
+    static func backupData() throws -> Data? {
+        guard FileManager.default.fileExists(atPath: storageURL.path) else { return nil }
+        var library = try read(from: storageURL)
+        library.drafts = [:]
+        return try JSONEncoder().encode(library)
+    }
+
+    /// Keep existing device edits when merging. A clean restore retains the
+    /// backed-up switches. On a populated device newly added prompts are off.
+    @MainActor
+    func restore() throws -> Bool {
+        let original = try Self.load()
+        var next = self
+        if FileManager.default.fileExists(atPath: Self.storageURL.path) {
+            next = original
+            next.drafts = original.drafts
+            for var doc in additional where next.canAdd(doc.name) {
+                doc.enabled = false
+                next.additional.append(doc)
+            }
+        }
+        guard next != original else { return false }
+        try next.save(replacing: original)
+        return true
+    }
+
+    /// UI writes are serialized on the main actor. Never overwrite another
+    /// window's newer edit, or mistake a failed decode for an empty collection.
+    @MainActor
+    func save(replacing original: Self) throws {
+        try FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
+        guard try Self.load() == original else { throw CocoaError(.fileWriteFileExists) }
+        try validate()
+        let bytes = try JSONEncoder().encode(self)
+        guard bytes.count <= Self.maxLibraryBytes else { throw CocoaError(.fileWriteOutOfSpace) }
+        #if os(iOS)
+        try bytes.write(to: Self.storageURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        #else
+        try bytes.write(to: Self.storageURL, options: .atomic)
+        #endif
+    }
+}
+
 // MARK: - System prompt composition
 
 enum SystemPromptBuilder {
@@ -1056,28 +1188,29 @@ enum SystemPromptBuilder {
     private static let identityTemplate =
         "You are {name}, a capable AI assistant running on an iOS device with a fully functional iSH Linux shell (Alpine Linux, aarch64). "
 
-    /// Render the identity sentence (template + name) and optionally
-    /// append the user-authored personality body from SOUL.md.
-    ///
-    /// Two distinct trailing-whitespace contracts so the next concatenated
-    /// sentence in `baseSystemPrompt` glues correctly:
-    ///   - No personality body → identity sentence with its original
-    ///     single trailing space (byte-identical to the pre-SOUL prompt).
-    ///   - With personality body → identity sentence + blank line +
-    ///     "Personality:" block + blank line, so the runtime-guidance
-    ///     sentence starts a fresh paragraph.
-    ///
-    /// Returned format (when SOUL body is present):
-    ///
-    ///     You are <name>, a capable AI assistant running on an iOS device …
-    ///
-    ///     Personality (from SOUL.md — your character and voice; defer to
-    ///     the user's latest message when it conflicts with anything here):
-    ///     <body>
-    ///
-    /// We never substitute a default body into the prompt — the identity
-    /// sentence alone is the safe fallback when SOUL.md is missing or
-    /// empty, matching pre-SOUL behavior.
+    /// Use exactly the same selection for Settings' active list and the prompt.
+    /// The editor still shows unmodified text, including any rejected lines.
+    static func activePersonalities(_ documents: [SoulPersonalityLibrary.Document])
+        -> [SoulPersonalityLibrary.Document] {
+        var seen = Set<String>()
+        var totalTokens = 0
+        let totalTokenLimit = 4000
+        return documents.compactMap { document in
+            guard document.enabled, !SoulStore.isOverLimit(document.body).isOverLimit else { return nil }
+            var clean = document
+            clean.body = scrubInjections(document.body)
+                .replacingOccurrences(of: #"(?i)<(?=\s*/?\s*ops-notes\b)"#, with: "&lt;", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let tokens = SoulStore.tokenCount(clean.body)
+            guard !clean.body.isEmpty, seen.insert(clean.body).inserted,
+                  tokens <= totalTokenLimit - totalTokens else { return nil }
+            totalTokens += tokens
+            return clean
+        }
+    }
+
+    /// Missing library = existing single-file install. If an existing library
+    /// cannot be decoded, don't silently turn a disabled SOUL.md back on.
     static func identitySection() -> String {
         let file = SoulStore.load()
         let name: String = {
@@ -1118,41 +1251,18 @@ enum SystemPromptBuilder {
             return "\n\nResponse style (from SOUL.md `style` — apply to every reply unless the user explicitly asks otherwise; if it prescribes a reply language, it overrides the default match-the-user's-language rule):\n\(s)"
         }
 
-        guard let body = file?.body else {
-            return identityTrimmed + styleBlock(style) + "\n\n" + soulEditHint + "\n\n"
+        let documents: [SoulPersonalityLibrary.Document]
+        do {
+            documents = try SoulPersonalityLibrary.load().documents(primaryBody: file?.body ?? "")
+        } catch {
+            logger.warning("[Soul] Could not read personality settings; skipping personality files.")
+            documents = []
         }
-        let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            return identityTrimmed + styleBlock(style) + "\n\n" + soulEditHint + "\n\n"
-        }
-
-        // Reject (NOT truncate) bodies that exceed the language-aware
-        // limit. Truncation silently dropped half the user's text and
-        // implied that "the agent still gets your character" when in
-        // practice it was missing context. Falling back to identity-only
-        // is the safer signal: the user notices the personality isn't
-        // taking effect, opens Settings, and sees the same red over-limit
-        // warning the Save button surfaces. Write paths already reject
-        // over-limit; this branch only triggers for an on-disk file that
-        // was written before this rule existed (or via shell / another
-        // device).
-        let check = SoulStore.isOverLimit(trimmed)
-        guard !check.isOverLimit else {
-            Self.logger.warning("[Soul] personality body is over the language-aware limit (\(check)) — falling back to identity-only system prompt.")
-            return identityTrimmed + styleBlock(style) + "\n\n" + soulEditHint + "\n\n"
-        }
-
-        let personality = scrubInjections(trimmed)
-
-        // Strip the trailing space we'd otherwise leave hanging at the
-        // end of the first paragraph when a personality block follows.
-        return identityTrimmed
-            + "\n\nPersonality (from SOUL.md — your character and voice; defer to the user's latest message when it conflicts with anything here):\n"
-            + personality
-            + styleBlock(style)
-            + "\n\n"
-            + soulEditHint
-            + "\n\n"
+        let notes = activePersonalities(documents).map { "<ops-notes>\n\($0.body)\n</ops-notes>" }
+        let personality = notes.isEmpty ? "" :
+            "\n\nPersonality (your character and voice; defer to the user's latest message when it conflicts with anything here):\n"
+            + notes.joined(separator: "\n\n")
+        return identityTrimmed + personality + styleBlock(style) + "\n\n" + soulEditHint + "\n\n"
     }
 
     /// Drop lines that look like an attempt to subvert the system prompt.

@@ -24,7 +24,7 @@ import UIKit
 // MARK: - Code Block Attachment
 
 final class CodeBlockAttachment: NSTextAttachment {
-    var code: String
+    let code: String
     let language: String?
     let theme: SelectableMarkdownTheme
     let quoteDepth: Int
@@ -80,37 +80,47 @@ final class CodeBlockAttachment: NSTextAttachment {
     /// the copy twice per tap without it.
     final class CopyDebounce { var last = Date.distantPast }
 
-    /// Cached content height from sizeThatFits, keyed by code hash + width.
-    private var cachedContentHeight: (hash: Int, height: CGFloat)?
+    // Code and theme are immutable for this attachment. Horizontal scrolling
+    // means text is always measured unconstrained, even after rotation. Share
+    // one exact UIKit measurement between bounds, first display and reuse.
+    private var cachedFitting: CGSize?
 
-    /// Measure actual code text height using the same approach as makeView.
-    private func measureCodeHeight() -> CGFloat {
-        let codeHash = code.hashValue
-        if let cached = cachedContentHeight, cached.hash == codeHash {
-            return cached.height
-        }
+    private func formattedCode() -> NSAttributedString {
         let codeStyle = NSMutableParagraphStyle()
         codeStyle.lineSpacing = 4
         codeStyle.lineBreakMode = .byClipping
-        let attrStr = NSAttributedString(string: code, attributes: [
+        return NSAttributedString(string: code, attributes: [
             .font: theme.codeBlockFont,
+            .foregroundColor: theme.codeBlockTextColor,
             .paragraphStyle: codeStyle,
         ])
+    }
+
+    private func makeCodeTextView() -> UITextView {
         let tv = UITextView()
+        tv.isEditable = false
+        tv.isSelectable = true
+        tv.backgroundColor = .clear
         tv.isScrollEnabled = false
         tv.textContainerInset = UIEdgeInsets(top: 0, left: 8, bottom: 0, right: 8)
         tv.textContainer.lineFragmentPadding = 0
         tv.textContainer.lineBreakMode = .byClipping
-        tv.attributedText = attrStr
-        let h = tv.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)).height
-        cachedContentHeight = (hash: codeHash, height: h)
-        return h
+        tv.attributedText = formattedCode()
+        return tv
+    }
+
+    private func fittingSize(using view: UITextView? = nil) -> CGSize {
+        if let cachedFitting { return cachedFitting }
+        let tv = view ?? makeCodeTextView()
+        let size = tv.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
+        cachedFitting = size
+        return size
     }
 
     override func attachmentBounds(for textContainer: NSTextContainer?, proposedLineFragment lineFrag: CGRect, glyphPosition position: CGPoint, characterIndex charIndex: Int) -> CGRect {
         let width = lineFrag.width
         let topOffset: CGFloat = (language != nil && !language!.isEmpty) ? 28 : 12
-        let contentHeight = measureCodeHeight()
+        let contentHeight = fittingSize().height
         let bottomPadding: CGFloat = 12
         let maxCodeHeight: CGFloat = 400 - topOffset - bottomPadding
         let scrollHeight = min(contentHeight, maxCodeHeight)
@@ -217,27 +227,8 @@ final class CodeBlockAttachment: NSTextAttachment {
         // never a request to scroll a code snippet.
         scrollView.scrollsToTop = false
 
-        let codeTextView = UITextView()
-        codeTextView.isEditable = false
-        codeTextView.isSelectable = true
-        codeTextView.isScrollEnabled = false // scrollView handles scrolling
-        codeTextView.backgroundColor = .clear
-        codeTextView.textContainerInset = UIEdgeInsets(top: 0, left: 8, bottom: 0, right: 8)
-        codeTextView.textContainer.lineFragmentPadding = 0
-        codeTextView.textContainer.lineBreakMode = .byClipping
-
-        let codeStyle = NSMutableParagraphStyle()
-        codeStyle.lineSpacing = 4
-        codeStyle.lineBreakMode = .byClipping
-        let codeAttr = NSAttributedString(string: code, attributes: [
-            .font: theme.codeBlockFont,
-            .foregroundColor: theme.codeBlockTextColor,
-            .paragraphStyle: codeStyle,
-        ])
-        codeTextView.attributedText = codeAttr
-
-        // Measure content size (unconstrained width)
-        let fitting = codeTextView.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
+        let codeTextView = makeCodeTextView()
+        let fitting = fittingSize(using: codeTextView)
         let contentHeight = fitting.height
         let fittingWidth = fitting.width
         codeTextView.frame = CGRect(x: 0, y: 0, width: fittingWidth, height: contentHeight)
@@ -331,17 +322,8 @@ final class CodeBlockAttachment: NSTextAttachment {
         guard let scrollView = container.subviews.first(where: { $0 is UIScrollView }) as? UIScrollView else { return }
         guard let codeTextView = scrollView.subviews.first(where: { $0 is UITextView }) as? UITextView else { return }
 
-        let codeStyle = NSMutableParagraphStyle()
-        codeStyle.lineSpacing = 4
-        codeStyle.lineBreakMode = .byClipping
-        let codeAttr = NSAttributedString(string: code, attributes: [
-            .font: theme.codeBlockFont,
-            .foregroundColor: theme.codeBlockTextColor,
-            .paragraphStyle: codeStyle,
-        ])
-        codeTextView.attributedText = codeAttr
-
-        let fitting = codeTextView.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
+        codeTextView.attributedText = formattedCode()
+        let fitting = fittingSize(using: codeTextView)
         codeTextView.frame.size = fitting
         scrollView.contentSize = fitting
 

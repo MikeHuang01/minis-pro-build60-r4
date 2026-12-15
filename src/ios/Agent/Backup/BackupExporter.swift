@@ -736,6 +736,11 @@ actor BackupExporter {
             count += 1
             bytes += (try? fm.attributesOfItem(atPath: from.path)[.size] as? Int64) ?? 0
         }
+        if let library = try SoulPersonalityLibrary.backupData() {
+            try library.write(to: dst.appendingPathComponent(SoulPersonalityLibrary.backupName), options: .atomic)
+            count += 1
+            bytes += Int64(library.count)
+        }
         return BackupManifest.CategoryStat(entries: count, bytes: bytes, encrypted: false)
     }
 

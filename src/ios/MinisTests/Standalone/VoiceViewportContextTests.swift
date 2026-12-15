@@ -155,7 +155,9 @@ let view = chatViewSource()
 let strategy = source("Providers/Voice/CorrectionStrategy.swift")
 let vmSrc = chatViewModelSource()
 check("the list installs the capture hook on the view model",
-      list.contains("vm.captureViewportSnapshot = { [weak self] in self?.captureViewportSnapshot() }")
+      list.contains("vm.captureViewportSnapshot = { [weak self, weak vm] in")
+      && list.contains("self.viewModelBindingGeneration == bindingGeneration else { return nil }")
+      && list.contains("return self.captureViewportSnapshot()")
       && vmSrc.contains("var captureViewportSnapshot: (() -> ViewportSnapshot?)?"))
 check("capture reads layout attributes over two screens around the centre",
       list.contains("let window = CGRect(x: 0, y: center - height, width: max(cv.bounds.width, 1), height: height * 2)")

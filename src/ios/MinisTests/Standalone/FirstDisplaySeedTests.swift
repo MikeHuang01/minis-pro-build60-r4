@@ -81,9 +81,10 @@ check("assistant text blocks only, above the size where it pays",
       && list.contains("private static let firstSeedMinChars = 200"))
 check("text column = collection width - 32, capped at maxWidth",
       list.contains("var textWidth = collectionWidth - 32\n            if maxWidth > 0 { textWidth = min(textWidth, maxWidth) }"))
-check("cell height = text height + 2 pt above and below",
-      list.contains("return height + 4"))
 let blockView = source("Views/Chat/AssistantBlockView.swift")
+check("cell height = text height + 2 pt above and below + the copy action",
+      list.contains("return AssistantTextCopy.cellHeight(markdownHeight: height, content: block.content)")
+      && blockView.contains("content.isEmpty ? 0 : markdownHeight + 4 + rowHeight"))
 check("AssistantBlockView still pads text blocks by 2 pt vertically",
       blockView.contains("textBlockView\n                    .padding(.vertical, 2)"))
 check("BridgedAssistantBlockV3 still pads 16 pt horizontally",

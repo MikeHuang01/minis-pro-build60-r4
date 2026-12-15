@@ -2599,7 +2599,17 @@ extension BackgroundKeepAliveManager {
         }
     }
 
+    @available(iOS 26.0, *)
     private func continuedTaskExpired(id: String) {
+        // The scheduler's callback hops to the main actor. An old run may
+        // already have finished and another request may be pending/running.
+        // Expiry can also win the hop against continuedTaskStarted: clear
+        // THAT pending request so its launch handler completes it on arrival.
+        let runningId = (continuedTask as? BGContinuedProcessingTask)?.identifier
+        guard id == (runningId ?? continuedPendingId) else {
+            logger.info("[BKA][Continued] ignoring stale expiration id=\(id)")
+            return
+        }
         // Also what the card's Stop button produces: the API does not tell the
         // two apart. No new request this run.
         logger.warning("[BKA][Continued] task EXPIRED id=\(id) (system expiry or Stop on the card)")

@@ -226,7 +226,11 @@ extension CollectionViewMessageListV3 {
         var contentLengthAtBackground: Int?
 
         // === Streaming ===
-        var lastMessageId: UUID?
+        /// The publisher belongs to one object, not to a session or row index.
+        weak var lastSubscribedMessage: ChatMessage?
+        /// Invalidates callbacks and work queued by an earlier VM binding,
+        /// including an A → B → A rebind to the same model instance.
+        var viewModelBindingGeneration = UUID()
         var lastMessageSub: AnyCancellable?
         var lastMessageBlockCountSub: AnyCancellable?
 

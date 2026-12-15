@@ -38,9 +38,8 @@ extension SelectableMarkdownTextView {
     /// view kept growing past the cell bounds and overlapped the neighbouring
     /// cell for the whole stream.
     private func currentTableGenerationSum() -> UInt64 {
-        guard let storage = textStorage as? NSTextStorage, storage.length > 0 else { return 0 }
         var sum: UInt64 = 0
-        storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length), options: []) { value, _, _ in
+        for (value, _) in attachmentEntries {
             if let table = value as? TableAttachment {
                 sum &+= table.contentGeneration
             } else if let code = value as? CodeBlockAttachment {
@@ -69,9 +68,8 @@ extension SelectableMarkdownTextView {
     /// placeholder, non-zero and stable once they have all resolved. Rounded to
     /// whole points so sub-pixel jitter cannot churn the key.
     func asyncAttachmentRenderSignal() -> Int {
-        guard let storage = textStorage as? NSTextStorage, storage.length > 0 else { return 0 }
         var total: CGFloat = 0
-        storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length), options: []) { value, _, _ in
+        for (value, _) in attachmentEntries {
             if let math = value as? MathAttachment {
                 total += math.renderedSize.height
             } else if let img = value as? ImageAttachment {
@@ -250,16 +248,9 @@ extension SelectableMarkdownTextView {
             // leaving the cell pinned short with content overlapping the
             // thumbnail. Video windows are longer (AVAssetImageGenerator),
             // so mid-scroll completion is MORE likely, not less.
-            let cellHasGrowableMediaAttachment: Bool = {
-                var found = false
-                textStorage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: textStorage.length), options: []) { value, _, stop in
-                    if value is ImageAttachment || value is VideoAttachment {
-                        found = true
-                        stop.pointee = true
-                    }
-                }
-                return found
-            }()
+            let cellHasGrowableMediaAttachment = attachmentEntries.contains {
+                $0.attachment is ImageAttachment || $0.attachment is VideoAttachment
+            }
             let isLargeGrowth = delta > 30
             // [T-stream-end-scroll-overlap] Where the host cell sits relative
             // to the viewport right now. Computed only on this deferred path
@@ -355,6 +346,7 @@ extension SelectableMarkdownTextView {
             // by sizeThatFits' near-width reuse, re-pinning the cell short.
             let widthKey = Int(measureWidth.rounded())
             coord.cachedSizes.removeAll(keepingCapacity: true)
+            coord.cachedSizeKey = committedRenderKey
             coord.cachedSizes[widthKey] = newHeight
             // [T-ios-lastcell-clip-defer-lost] Key the cache generation by the
             // RAW MARKDOWN length — sizeThatFits gates hits on

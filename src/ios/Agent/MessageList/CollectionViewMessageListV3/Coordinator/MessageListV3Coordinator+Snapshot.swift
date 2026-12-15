@@ -781,12 +781,10 @@ extension CollectionViewMessageListV3.Coordinator {
                                     if cacheable { attrStringHeightCache[key] = height }
                                     heightCacheMisses += 1
                                 }
-                                // height includes the text view's 8pt insets;
-                                // +4 = the SwiftUI wrapper's .padding(.vertical, 2)
-                                // that the historical "+8" never accounted for
-                                // (the constant +5 first-measure growth in the
-                                // debug.scrollMetrics traces = this 4pt + ceil).
-                                layout.setPrecalcHeight(height + 4, at: i)
+                                // Cache only the markdown measurement (including
+                                // its insets), not the padding or copy action.
+                                let cellHeight = AssistantTextCopy.cellHeight(markdownHeight: height, content: block.content)
+                                layout.setPrecalcHeight(cellHeight, at: i)
                                 #if DEBUG
                                 // [T-ios-scroll-metrics-ring] Record content
                                 // features at the seed site (the only place the
@@ -797,7 +795,7 @@ extension CollectionViewMessageListV3.Coordinator {
                                     let c = block.content
                                     let feats = "code=\(c.contains("```") ? 1 : 0)|tbl=\(c.contains("|") ? 1 : 0)|list=\(c.range(of: #"(?m)^\s*[-*+] "#, options: .regularExpression) != nil ? 1 : 0)|head=\(c.range(of: #"(?m)^#{1,6} "#, options: .regularExpression) != nil ? 1 : 0)|icode=\(c.contains("`") ? 1 : 0)|bold=\(c.contains("**") ? 1 : 0)|nl=\(c.filter { $0 == "\n" }.count)|n=\(c.count)"
                                     ScrollMetricsRecorder.shared.record(
-                                        kind: "seed", idx: i, a: height + 4,
+                                        kind: "seed", idx: i, a: cellHeight,
                                         key: contentKey, src: "tv", note: feats,
                                         tag: Self.stableCellTag(for: item, messages: messages, messageIndex: messageIndex))
                                 }

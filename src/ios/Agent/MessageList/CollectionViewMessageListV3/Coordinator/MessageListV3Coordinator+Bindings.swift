@@ -34,6 +34,7 @@ extension CollectionViewMessageListV3.Coordinator {
         /// initial defaults nobody would otherwise ever update.
         func rebindViewModelIfNeeded(_ newVM: AIChatViewModel) {
             if let current = vm, current === newVM { return }
+            viewModelBindingGeneration = UUID()
             let hadOld = vm != nil
             #if DEBUG
             ScrollMetricsRecorder.shared.record(
@@ -41,10 +42,15 @@ extension CollectionViewMessageListV3.Coordinator {
                 note: Self.nbDump(viewController?.collectionView))
             #endif
             AppLogger(category: "ScrollDiag").info("[ScrollDiag][rebind] coordinator vm \(hadOld ? "changed" : "was nil") → rebinding subscriptions + resyncing flags")
+            // Do not clear callbacks on the old VM: another coordinator may
+            // already own its slots. Our prior callbacks are inert by generation.
             subscriptions.removeAll()
             lastMessageSub?.cancel(); lastMessageSub = nil
             lastMessageBlockCountSub?.cancel(); lastMessageBlockCountSub = nil
-            lastMessageId = nil
+            lastSubscribedMessage = nil
+            pendingStreamingLayout?.cancel(); pendingStreamingLayout = nil
+            pendingScrollWork?.cancel(); pendingScrollWork = nil
+            lastStreamingLayoutTime = .distantPast
             vm = newVM
             bindViewModel(newVM)
             // Re-apply from the new VM's authoritative messages (identity may
@@ -57,6 +63,7 @@ extension CollectionViewMessageListV3.Coordinator {
         }
 
         func bindViewModel(_ vm: AIChatViewModel) {
+            let bindingGeneration = viewModelBindingGeneration
             // [T-in-chat-search] Search results scroll this list.
             bindChatSearch(vm)
 
@@ -64,10 +71,13 @@ extension CollectionViewMessageListV3.Coordinator {
             //    Skip while isLoadingSession — binding 3 handles the post-load apply.
             //    This prevents a redundant apply when $messages and $isLoadingSession
             //    dispatch to main queue in the same runloop cycle.
-            vm.$messages
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] msgs in
-                    guard let self else { return }
+            // A burst of array writes needs one diff against the latest array,
+            // not a queue retaining each transient copy. Never dedup by count,
+            // last id or content length: replacement and reordering must land.
+            MessageListRefresh.coalesced(vm.$messages)
+                .sink { [weak self, weak vm] _ in
+                    guard let self, let vm, self.vm === vm,
+                          self.viewModelBindingGeneration == bindingGeneration else { return }
                     // [T-message-list-empty-on-foreground] If a load is in flight,
                     // DON'T silently drop this update — applySnapshot would no-op
                     // (it early-returns while isLoadingSession). Record it as
@@ -82,8 +92,13 @@ extension CollectionViewMessageListV3.Coordinator {
                         self.hasPendingSnapshot = true
                         return
                     }
-                    self.flushPendingSnapshotIfNeeded(caller: "bind1-messages")
-                    self.applySnapshot(messages: msgs, caller: "bind1-messages")
+                    if self.hasPendingSnapshot {
+                        // A flush already applies vm.messages, including the
+                        // special remeasure when identifiers didn't change.
+                        self.flushPendingSnapshotIfNeeded(caller: "bind1-messages")
+                    } else {
+                        self.applySnapshot(messages: vm.messages, caller: "bind1-messages")
+                    }
                 }
                 .store(in: &subscriptions)
 
@@ -109,8 +124,9 @@ extension CollectionViewMessageListV3.Coordinator {
             lastSuspendedValue = vm.streamingUIUpdatesSuspended
             suspendResumeSub = vm.objectWillChange
                 .receive(on: DispatchQueue.main)
-                .sink { [weak self] _ in
-                    guard let self, let vm = self.vm else { return }
+                .sink { [weak self, weak vm] _ in
+                    guard let self, let vm, self.vm === vm,
+                          self.viewModelBindingGeneration == bindingGeneration else { return }
                     let now = vm.streamingUIUpdatesSuspended
                     let was = self.lastSuspendedValue
                     self.lastSuspendedValue = now
@@ -140,24 +156,27 @@ extension CollectionViewMessageListV3.Coordinator {
             //     hasPendingSnapshot=true; the stream then ends and cancels the
             //     per-message subs; the terminal rescue sees still-suspended and
             //     skips the flush; nothing else can fire it. This hook is the
-            //     missing trigger when suspend finally lifts. Only flush when the
-            //     loop is no longer processing (a mid-stream resume is handled by
-            //     the live subscriptions / settle path).
+            //     missing trigger when suspend finally lifts, even mid-stream.
             // [T-voice-viewport-context] Voice correction asks for the on-screen rows.
-            vm.captureViewportSnapshot = { [weak self] in self?.captureViewportSnapshot() }
+            vm.captureViewportSnapshot = { [weak self, weak vm] in
+                guard Thread.isMainThread, let self, let vm, self.vm === vm,
+                      self.viewModelBindingGeneration == bindingGeneration else { return nil }
+                return self.captureViewportSnapshot()
+            }
 
-            vm.onStreamingUIUpdatesResumed = { [weak self] in
-                guard let self else { return }
-                // Always main-thread: the chokepoint runs on the main actor, but
-                // hop defensively so flush never races a background caller.
-                let work = {
+            vm.onStreamingUIUpdatesResumed = { [weak self, weak vm] in
+                // Validate on main, at execution time: the coordinator can be
+                // rebound (including A → B → A) while the work is queued.
+                let work = { [weak self, weak vm] in
+                    guard let self, let vm, self.vm === vm,
+                          self.viewModelBindingGeneration == bindingGeneration,
+                          self.hasPendingSnapshot else { return }
                     // [T-ios-ui-frozen-on-tool-while-loop-runs] Flush regardless
                     // of isProcessing — see the objectWillChange sub above. A
                     // foreground-resume while the loop is still running must
                     // re-apply the deferred snapshot, or the UI freezes on the
                     // last-rendered tool until an unrelated sheetDismiss/settle.
-                    guard self.hasPendingSnapshot else { return }
-                    AppLogger(category: "PendingSnap").info("[PendingSnap] suspend-resume flush (hasPendingSnapshot=true, isProcessing=\(self.vm?.isProcessing == true))")
+                    AppLogger(category: "PendingSnap").info("[PendingSnap] suspend-resume flush (hasPendingSnapshot=true, isProcessing=\(vm.isProcessing))")
                     self.flushPendingSnapshotIfNeeded(caller: "suspend-resume")
                 }
                 if Thread.isMainThread { work() } else { DispatchQueue.main.async(execute: work) }
@@ -183,10 +202,9 @@ extension CollectionViewMessageListV3.Coordinator {
                 .store(in: &subscriptions)
 
             // 2. Scroll signals
-            vm.scrollToBottomSignal
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] in
-                    guard let self, self.scrollMode == .autoScrolling else { return }
+            MessageListRefresh.coalesced(vm.scrollToBottomSignal)
+                .sink { [weak self, weak vm] in
+                    guard let self, let vm, self.vm === vm, self.scrollMode == .autoScrolling else { return }
                     self.scrollToBottomNow()
                 }
                 .store(in: &subscriptions)
@@ -273,11 +291,10 @@ extension CollectionViewMessageListV3.Coordinator {
             // 4. Streaming: subscribe to last assistant message + block count changes.
             // Use the last assistant message (not msgs.last) because queued user
             // messages can be appended while an assistant is still streaming.
-            vm.$messages
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] msgs in
-                    let lastAssistant = msgs.last(where: { $0.role == .assistant })
-                    self?.subscribeToLastMessage(lastAssistant)
+            MessageListRefresh.coalesced(vm.$messages)
+                .sink { [weak self, weak vm] _ in
+                    guard let self, let vm, self.vm === vm else { return }
+                    self.subscribeToLastMessage(vm.messages.last(where: { $0.role == .assistant }))
                 }
                 .store(in: &subscriptions)
 
@@ -291,7 +308,7 @@ extension CollectionViewMessageListV3.Coordinator {
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] _ in
                     guard let self else { return }
-                    self.lastMessageId = nil  // force re-subscribe
+                    self.lastSubscribedMessage = nil  // force re-subscribe
                     let lastAssistant = self.vm?.messages.last(where: { $0.role == .assistant })
                     self.subscribeToLastMessage(lastAssistant)
                 }

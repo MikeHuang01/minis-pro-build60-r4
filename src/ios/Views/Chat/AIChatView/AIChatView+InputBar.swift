@@ -77,7 +77,9 @@ extension AIChatView {
     }
 
     var inputBar: some View {
-        VStack(spacing: 0) {
+        let token = inputBarRecovery.generation
+        let host = inputBarRecovery.hostRevision
+        return VStack(spacing: 0) {
             if vm.isSuspended {
                 HStack(spacing: 8) {
                     ProgressView()
@@ -180,6 +182,8 @@ extension AIChatView {
             .frame(maxWidth: maxContentWidth)
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
+            .background(ComposerAnchorView(anchor: composerAnchor)
+                .id(ObjectIdentifier(composerAnchor)).allowsHitTesting(false))
             // [T-ios-geometry-observer-crash] onGeometryChange replaces the
             // GeometryReader scaffold (async-renderer SIGTRAP — see the
             // floating-bar site). Fires with the initial value too, so the
@@ -188,9 +192,10 @@ extension AIChatView {
             .compatOnGeometryChange(for: CGRect.self) { proxy in
                 proxy.frame(in: .global)
             } action: { frame in
+                guard inputBarRecovery.accepts(token, host: host), !pageLeaveLatch.isLeaving else { return }
                 let newH = frame.size.height
                 // [voice-inputbar-padding-zero] Guard against transient 0.
-                guard newH > 0 else { return }
+                guard newH.isFinite, newH > 0 else { return }
 
                 // [T-voice-inputbar-cross-session-bleed] During session
                 // transition animations, SwiftUI fires onGeometryChange for
@@ -224,10 +229,7 @@ extension AIChatView {
                 // iPad / Mac now compares against its OWN left edge instead of
                 // global x≈0 — which is what made every frame look "offscreen".
                 let hostWindow = inputBarWindowBounds()
-                let paneW = frame.width > 1 ? frame.width : hostWindow.width
-                let tolerance = paneW * 0.25
-                let onscreen = frame.minX >= hostWindow.minX - tolerance
-                    && frame.maxX <= hostWindow.maxX + tolerance
+                let onscreen = ComposerRecovery.isVisible(frame, in: hostWindow)
 
                 // [T-voice-inputbar-stale-height] Leading-edge first write,
                 // trailing-edge thereafter. The FIRST non-zero height (session
@@ -246,13 +248,12 @@ extension AIChatView {
                     latestInputBarFrameH = newH
                     composerLiveHeight.report(newH)
                 }
-                // [T-voice-inputbar-collapse-selfheal] Liveness, recorded for
-                // EVERY callback — an off-screen sample is still proof the host
-                // is laying out, which is exactly what the health probe asks.
+                guard onscreen else { return }
+                // Only usable frames count. A slide-out, zero-size frame or
+                // old host must not silence the fallback for this entry.
                 inputBarGeometryTick &+= 1
-                inputBarLastGeometryAt = CFAbsoluteTimeGetCurrent()
 
-                if !didSeedInputBarHeight, onscreen {
+                if !didSeedInputBarHeight {
                     didSeedInputBarHeight = true
                     inputBarHeightDebounce?.cancel()
                     inputBarHeight = newH
@@ -270,7 +271,8 @@ extension AIChatView {
                     let voiceAtSeed = voiceInputActive
                     inputBarHeightDebounce = Task { @MainActor in
                         try? await Task.compat14Sleep(milliseconds: 380)
-                        guard !Task.isCancelled, voiceAtSeed == voiceInputActive else { return }
+                        guard !Task.isCancelled, inputBarRecovery.accepts(token, host: host),
+                              !pageLeaveLatch.isLeaving, voiceAtSeed == voiceInputActive else { return }
                         let settled = latestInputBarFrameH
                         if settled > 0, abs(settled - newH) > 0.5 {
                             inputBarHeight = settled
@@ -286,10 +288,6 @@ extension AIChatView {
                 // inputBarHeight gets stuck at the animation mid-frame value.
                 // Wait 300ms (> animation duration 200ms) to capture the settled
                 // post-animation value.
-                guard onscreen else {
-                    AppLogger(category: "InputBarLayout").info("inputBarHeight discarded=\(newH) offscreen x=\(Int(frame.minX))…\(Int(frame.maxX)) win=\(Int(hostWindow.minX))…\(Int(hostWindow.maxX))")
-                    return
-                }
                 inputBarHeightDebounce?.cancel()
                 let voiceAtCapture = voiceInputActive
                 inputBarHeightDebounce = Task { @MainActor in
@@ -301,7 +299,8 @@ extension AIChatView {
                     // while the panel was still moving and SwiftUI's final
                     // geometry callback had not landed yet.
                     try? await Task.compat14Sleep(milliseconds: 380)
-                    guard !Task.isCancelled else { return }
+                    guard !Task.isCancelled, inputBarRecovery.accepts(token, host: host),
+                          !pageLeaveLatch.isLeaving else { return }
                     // [T-voice-inputbar-branch-swap] During rapid streaming
                     // re-renders, voiceInputActive can glitch for one frame,
                     // swapping the AnyView branch from InlineVoiceInputView
@@ -328,7 +327,8 @@ extension AIChatView {
                     // measurement is taken: we only re-read what
                     // onGeometryChange already reported.
                     try? await Task.compat14Sleep(milliseconds: 320)
-                    guard !Task.isCancelled else { return }
+                    guard !Task.isCancelled, inputBarRecovery.accepts(token, host: host),
+                          !pageLeaveLatch.isLeaving else { return }
                     guard voiceAtCapture == voiceInputActive else { return }
                     let settled = latestInputBarFrameH
                     if settled > 0, abs(settled - committed) > 0.5 {
@@ -510,5 +510,6 @@ extension AIChatView {
                 endPoint: .bottom
             )
         )
+        .id(host)
     }
 }

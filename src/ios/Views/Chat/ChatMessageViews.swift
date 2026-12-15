@@ -578,6 +578,7 @@ struct ChatMessageRow: View {
                     block: block,
                     message: message,
                     isActiveMessage: isActiveMessage,
+                    showsTextCopy: true,
                     commandStartTime: commandStartTime,
                     onStop: onStop,
                     onTapBlank: message.usage != nil ? { windowPoint in
@@ -913,5 +914,4 @@ struct ChatMessageRow: View {
     // copy per view is what let the four call sites drift apart in the first
     // place.
 }
-
 

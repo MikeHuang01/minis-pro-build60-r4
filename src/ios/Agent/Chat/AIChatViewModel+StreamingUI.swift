@@ -206,28 +206,15 @@ extension AIChatViewModel {
         let message = messages[msgIdx]
         let block = message.blocks[blockIdx]
 
-        // Record the streaming flush into the hang-logger's ring buffer so
-        // any main-thread stall that occurs during streaming is logged
-        // together with the most recent on-screen content tail. Cheap: a
-        // substring + struct push on a background queue. No-op when no
-        // streaming session is currently active.
-        StreamingHangLogger.shared.recordStreamingFlush(
-            messageId: message.id,
-            blockId: block.id,
-            text: text,
-            finalFlush: shouldCacheAttributedString
-        )
-
         if streamingUIUpdatesSuspended {
             // [DIAG-SUSPEND] UI updates are suspended (e.g. tool detail sheet is presented).
             // If this is the FINAL flush (cacheAttributedString=true), the content will be
             // deferred until the sheet is dismissed. If the sheet never dismisses properly,
             // the cell stays empty.
-            logger.info("[StreamText] DEFERRED — uiSuspended=true text len=\(text.count) cacheAttr=\(shouldCacheAttributedString) blockId=\(block.id)")
-            let existing = deferredStreamingTextUpdates.first(where: {
+            let existingIdx = deferredStreamingTextUpdates.firstIndex(where: {
                 $0.messageId == message.id && $0.blockId == block.id
             })
-            let mergedCacheFlag = shouldCacheAttributedString || (existing?.cacheAttributedString == true)
+            let mergedCacheFlag = shouldCacheAttributedString || existingIdx.map { deferredStreamingTextUpdates[$0].cacheAttributedString } == true
             let pending = DeferredStreamingTextUpdate(
                 messageId: message.id,
                 blockId: block.id,
@@ -235,9 +222,7 @@ extension AIChatViewModel {
                 parsedMarkdown: parsedMarkdown,
                 cacheAttributedString: mergedCacheFlag
             )
-            if let existingIdx = deferredStreamingTextUpdates.firstIndex(where: {
-                $0.messageId == message.id && $0.blockId == block.id
-            }) {
+            if let existingIdx {
                 deferredStreamingTextUpdates[existingIdx] = pending
             } else {
                 deferredStreamingTextUpdates.append(pending)
@@ -247,6 +232,7 @@ extension AIChatViewModel {
 
         applyStreamingTextBlockContent(
             block,
+            messageId: message.id,
             text: text,
             parsedMarkdown: parsedMarkdown,
             cacheAttributedString: shouldCacheAttributedString
@@ -259,10 +245,14 @@ extension AIChatViewModel {
     @MainActor
     private func applyStreamingTextBlockContent(
         _ block: AssistantBlock,
+        messageId: UUID,
         text: String,
         parsedMarkdown: MarkdownContent?,
         cacheAttributedString shouldCacheAttributedString: Bool
     ) {
+        // Count applied UI updates, not deferred or superseded network deltas.
+        HangDetector.mark("stream apply")
+        StreamingHangLogger.shared.recordStreamingFlush(finalFlush: shouldCacheAttributedString)
         let wasEmpty = block.content.isEmpty
         block.content = text
         if let parsedMarkdown {
@@ -278,13 +268,8 @@ extension AIChatViewModel {
         // trigger preferredLayoutAttributesFitting when the SwiftUI body changes
         // from emitting nothing (EmptyView) to emitting content — the cell can
         // stay at ~0 height indefinitely without this explicit nudge.
-        if wasEmpty && !text.isEmpty,
-           let message = messages.first(where: { $0.blocks.contains(where: { $0.id == block.id }) }) {
-            let prefix = String(text.prefix(30))
-            let blockIdx = message.blocks.firstIndex(where: { $0.id == block.id }) ?? -1
-            let prevBlockKind: String = blockIdx > 0 ? "\(message.blocks[blockIdx - 1].kind)" : "none"
-            logger.info("[TextDrift] empty→filled blockIdx=\(blockIdx) prevBlockKind=\(prevBlockKind) len=\(text.count) text=\"\(prefix)\"")
-            blockContentFilledSignal.send((messageId: message.id, blockId: block.id))
+        if wasEmpty && !text.isEmpty {
+            blockContentFilledSignal.send((messageId: messageId, blockId: block.id))
         }
     }
 
@@ -298,6 +283,7 @@ extension AIChatViewModel {
                   let block = message.blocks.first(where: { $0.id == pending.blockId }) else { continue }
             applyStreamingTextBlockContent(
                 block,
+                messageId: message.id,
                 text: pending.text,
                 parsedMarkdown: pending.parsedMarkdown,
                 cacheAttributedString: pending.cacheAttributedString

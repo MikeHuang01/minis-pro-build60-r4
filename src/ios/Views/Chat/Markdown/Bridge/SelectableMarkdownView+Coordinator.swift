@@ -24,15 +24,9 @@ extension SelectableMarkdownView {
     // MARK: Coordinator
 
     final class Coordinator: NSObject, UITextViewDelegate {
-        var lastMarkdown: String = ""
-        var lastRenderedContentHash: Int? = nil
-        /// [T-ios-reuse-cachewipe] Identity of the content this coordinator's
-        /// text view is currently showing — `blockId` when the caller renders
-        /// per-block (V3 cell-per-block), else `messageId`. Used to tell a
-        /// genuine *identity change* (this view was recycled onto different
-        /// content) apart from *the same content being rewritten* (streaming
-        /// append, regenerate). See `updateUIView`'s wipe branch.
-        var lastContentId: UUID? = nil
+        // The committed key belongs to the live text view, not this coordinator:
+        // SwiftUI can recreate the former while retaining the latter.
+        var cachedSizeKey: MarkdownRenderKey?
         /// [FGReload] Markdown whose render was skipped because the app was
         /// not `.active` (see the `!= .active` guard in `updateUIView`). The
         /// skip exists to avoid the expensive `setAttributedText` +
@@ -55,6 +49,11 @@ extension SelectableMarkdownView {
         func deferRender(_ markdown: String, replay: @escaping () -> Void) {
             pendingMarkdown = markdown
             replayDeferredRender = replay
+        }
+
+        func discardDeferredRender() {
+            pendingMarkdown = nil
+            replayDeferredRender = nil
         }
 
         private var foregroundObserver: NSObjectProtocol?

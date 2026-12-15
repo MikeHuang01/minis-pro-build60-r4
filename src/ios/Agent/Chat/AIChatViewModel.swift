@@ -1667,7 +1667,7 @@ final class AIChatViewModel: ObservableObject, SpeechControlling {
         case debugRPC
     }
     var compactOrigin: CompactOrigin?
-    var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
+    let backgroundTaskSlot = AgentBackgroundTaskSlot()
 
     /// [T-ios-bgkeepalive-diag] Process-wide count of LIVE
     /// `beginBackgroundTask` grants, so crash diagnostics can report whether a

@@ -72,17 +72,23 @@ extension SelectableMarkdownView {
             || (renderWidthNow > 0 && abs(width - renderWidthNow) >= 0.5)
         if isNonRenderWidth { TableAttachment.nonRenderWidthMeasureDepth += 1 }
         defer { if isNonRenderWidth { TableAttachment.nonRenderWidthMeasureDepth -= 1 } }
-        // Key the size cache on the SwiftUI binding length, not
+        // Key the size cache on the actual SwiftUI binding, not its length or
         // uiView.textStorage.length. Within a single render pass SwiftUI calls
         // sizeThatFits BEFORE updateUIView, so textStorage still reflects the
         // previous commit. Streaming providers that push tokens in bursts with
         // pauses (DeepSeek V4 especially) would otherwise hit cached heights
         // keyed on the stale length, locking the cell at the old size and
         // clipping the newly arrived characters until the cell was recycled.
-        let bindingLen = (markdown as NSString).length
-        let storageLen = uiView.textStorage.length
-
         let coord = context.coordinator
+        let key = renderKey
+        let committed = uiView.committedRenderKey == key
+        if coord.cachedSizeKey != key {
+            coord.cachedSizes.removeAll(keepingCapacity: true)
+            coord.cachedSizeKey = key
+            coord.cachedSizeMarkdownCount = markdown.utf16.count
+        }
+        let bindingLen = coord.cachedSizeMarkdownCount >= 0
+            ? coord.cachedSizeMarkdownCount : markdown.utf16.count
         coord.sizeThatFitsCallCount &+= 1
         let callIdx = coord.sizeThatFitsCallCount
         let t0 = CFAbsoluteTimeGetCurrent()
@@ -107,17 +113,18 @@ extension SelectableMarkdownView {
         // exact-`widthKey` hit above misses each time and we fall through to the
         // off-screen measure path — which renders the markdown again (the [RND]
         // burst). For a message whose binding is fully laid into storage
-        // (`bindingLen == storageLen`, i.e. NOT mid-stream), a height measured
+        // (same committed source, identity, font and render phase), a height measured
         // 1–2pt away is correct to the pixel for our purposes; reuse it and skip
         // the re-render entirely. This was the table-message "rendered 6×/decel"
         // cost (measure renderer ×3 + display renderer ×3). Gated to non-streaming so token growth
-        // (bindingLen != storageLen) is unaffected, and to a tight ±2pt window so
+        // is unaffected, and to a tight ±2pt window so
         // a genuine width change (rotation / sidebar) still re-measures. No new
         // measurement happens — we return a height the SAME content already
         // produced — so this cannot reintroduce the historical
         // sizeThatFits→fillLayoutHole typesetter loop.
         if bindingLen == coord.cachedSizeMarkdownCount,
-           bindingLen == storageLen,
+           committed, cachedAttributedString != nil || cachedContent != nil,
+           uiView.attachmentEntries.isEmpty,
            !coord.cachedSizes.isEmpty {
             var nearestHeight: CGFloat?
             var nearestDelta = Int.max
@@ -156,7 +163,7 @@ extension SelectableMarkdownView {
         // estimate is bounded by an absolute cap, and the estimate is NOT
         // written back to cachedSizes so a later sizeThatFits at the same
         // length doesn't reuse it.
-        let useMeasureTextView = bindingLen != storageLen
+        let useMeasureTextView = !committed
         // [T-ios-streaming-est-attachment-clip] STREAM-EST disabled again.
         // It was restored in de4d3df6 to kill visible-streaming hangs, but the
         // linear pxPerChar extrapolation under-measures cells that contain
@@ -242,7 +249,8 @@ extension SelectableMarkdownView {
                 return found
             }()
             let pending: NSAttributedString
-            if let pre = cachedAttributedString, !preHasTable {
+            let fontChanged = coord.lastFontSize != key.fontSize
+            if let pre = cachedAttributedString, !preHasTable, !fontChanged {
                 pending = pre
             } else {
                 // REPRO-FIX(2026-05-16): split off any in-flight (`|`-row
@@ -261,8 +269,10 @@ extension SelectableMarkdownView {
                 let split = _isFinalisedSTF
                     ? (prefix: markdown, plainSuffix: "")
                     : splitStreamingTableTail(markdown)
-                let preparedPrefix = prepareMarkdownForRender(split.prefix)
-                let blocks = MarkdownContent(preparedPrefix).blocks
+                let blocks = (cachedContent ?? MarkdownContent(prepareMarkdownForRender(split.prefix))).blocks
+                if coord.renderer.theme.baseFontSize != key.fontSize {
+                    coord.renderer.updateFontSize(key.fontSize)
+                }
                 coord.renderer.messageId = messageId
                 coord.renderer.blockId = blockId
                 let rendered = autoreleasepool { coord.renderer.render(blocks: blocks) }
@@ -327,6 +337,9 @@ extension SelectableMarkdownView {
                     h = textHeight + inset
                 }
                 coord.cachedSizes[widthKey] = h
+                if coord.cachedSizes.count > 4, let firstKey = coord.cachedSizes.keys.first {
+                    coord.cachedSizes.removeValue(forKey: firstKey)
+                }
                 coord.cachedSizeMarkdownCount = bindingLen
                 if bindingLen > 0 {
                     coord.lastFullMeasureBindingLen = bindingLen
@@ -362,7 +375,7 @@ extension SelectableMarkdownView {
             measuringTextView = uiView
 
             // [T-ios-longreply-boundingRect-watchdog] Non-streaming fast path.
-            // For a fully-committed (bindingLen == storageLen) attachment-free
+            // For a fully-committed attachment-free
             // text block, measure with CTFramesetter instead of falling through
             // to `uiView.sizeThatFits` below — that call runs TextKit1's
             // near-O(n²) layout and is the source of the 8.7–10.8s SLOW MEASURE /
@@ -372,11 +385,7 @@ extension SelectableMarkdownView {
             // take the TextKit path so their custom attachmentBounds is honored.
             let liveStorage = uiView.textStorage
             if liveStorage.length > 0 {
-                var hasAnyAttachment = false
-                liveStorage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: liveStorage.length), options: []) { v, _, stop in
-                    if v != nil { hasAnyAttachment = true; stop.pointee = true }
-                }
-                if !hasAnyAttachment {
+                if uiView.attachmentEntries.isEmpty {
                     // [T-ios-decel-inv-estimate-calibration] Same real-engine
                     // routing as the pre-commit branch above: committed
                     // attachment-free content ≤8000 chars measures on the

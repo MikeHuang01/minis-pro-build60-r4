@@ -275,7 +275,9 @@ check("the 8000-char watchdog is unchanged", src.contains("attrStr.length <= 800
 check("the sizeThatFits path is still there", src.contains("measureTextView.sizeThatFits"))
 check("the bare-NSLayoutManager fallback is still there", src.contains("lm.ensureLayout(for: container)"))
 // The precalc pass itself must still seed heights.
-check("the precalc seed is still called", src.contains("layout.setPrecalcHeight(height + 4, at: i)"))
+check("the precalc seed adds the text wrapper and copy action outside the cache",
+      src.contains("let cellHeight = AssistantTextCopy.cellHeight(markdownHeight: height, content: block.content)")
+      && src.contains("layout.setPrecalcHeight(cellHeight, at: i)"))
 
 // The cache must be content-keyed now, and NOT identity-keyed.
 check("the cache is the content-keyed LRU", src.contains("HeightLRU(capacity: 300)"))

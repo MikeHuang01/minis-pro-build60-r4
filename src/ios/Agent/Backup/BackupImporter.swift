@@ -224,11 +224,17 @@ actor BackupImporter {
         let runId = UUID().uuidString.prefix(8).lowercased()
         let staging = BackupRestoreJournal.stagingRoot(runId: String(runId))
         try fm.createDirectory(at: staging, withIntermediateDirectories: true)
-        BackupRestoreJournal.begin(backupId: manifest.backupId,
-                                   categories: orderedCategories(wanted).map(\.rawValue))
+        guard BackupRestoreJournal.begin(backupId: manifest.backupId,
+                                         categories: orderedCategories(wanted).map(\.rawValue)) else {
+            throw ImportError.unreadablePackage("Could not persist restore journal; no categories were modified.")
+        }
+        var preserveRecoveryForNextLaunch = false
         // Cleared only on a clean finish; if the process dies first the marker
         // survives and the next launch reconciles.
-        defer { BackupRestoreJournal.finish(runId: String(runId)) }
+        defer {
+            BackupRestoreJournal.finish(runId: String(runId),
+                                        preservingRecovery: preserveRecoveryForNextLaunch)
+        }
 
         // Order matters: sessions must exist before messages/markers reference
         // them, so chats runs as one unit internally.
@@ -251,13 +257,29 @@ actor BackupImporter {
                 cat.notDownloadedInPackage = fileIndex
                     .filter { $0.category == category.rawValue && $0.skipped == "not_downloaded" }.count
                 report.categories.append(cat)
+                do {
+                    try BackupRestoreJournal.markCategoryCompleted(category.rawValue)
+                } catch {
+                    preserveRecoveryForNextLaunch = true
+                    try? BackupRestoreJournal.markRecoveryNeeded([category.rawValue])
+                    logger.error("[Restore] could not persist completed category \(category.rawValue); preserving journal: \(error.localizedDescription)")
+                }
             } catch {
                 logger.error("[Restore] category \(category.rawValue) failed: \(error.localizedDescription)")
                 var cat = CategoryReport(category: category.rawValue)
                 cat.failed = error.localizedDescription
                 report.categories.append(cat)
-                if let snapshot, (try? rollback(snapshot)) != nil {
-                    report.rolledBack.append(category.rawValue)
+                if let snapshot {
+                    do {
+                        try rollback(snapshot)
+                        report.rolledBack.append(category.rawValue)
+                    } catch {
+                        preserveRecoveryForNextLaunch = true
+                        try? BackupRestoreJournal.markRecoveryNeeded([category.rawValue])
+                        logger.error("[Restore] rollback failed for \(category.rawValue); preserving journal and snapshots: \(error.localizedDescription)")
+                        // This category's backup snapshot remains available
+                        // under the interrupted-restore journal for next launch.
+                    }
                 }
                 // §8.3: a failed category does not abort the ones already done.
                 continue

@@ -261,16 +261,12 @@ struct AIChatView: View {
     /// message list the moment it is made (a reference box: writing it does not
     /// re-evaluate this body). See `ComposerShrinkAbsorption`.
     @State var composerLiveHeight = ComposerLiveHeight()
-    /// [T-voice-inputbar-collapse-selfheal] Liveness signal for the composer's
-    /// geometry reporting: bumped on EVERY onGeometryChange callback (including
-    /// off-screen ones, which still prove the host is laying out), plus the wall
-    /// clock of the last one. The foreground health probe compares the tick
-    /// across a 900ms window to tell "the composer woke up" apart from "the host
-    /// is silent and the bottom of the screen is blank" — the 2026-08-18 01:29
-    /// failure, where the last callback preceded the blank bar by minutes.
+    /// Only a usable on-screen sample acknowledges a health check. A silent
+    /// change observer is normal for an unchanged frame; measure before repair.
     @State var inputBarGeometryTick: Int = 0
-    @State var inputBarLastGeometryAt: CFAbsoluteTime?
-    @State private var inputBarHealthProbe: Task<Void, Never>?
+    @State var inputBarHealthProbe: Task<Void, Never>?
+    @State var inputBarRecovery = ComposerRecovery()
+    @State var composerAnchor = ComposerLayoutAnchor()
     /// [T-voice-inputbar-stale-height] False until the FIRST non-zero
     /// inputBarHeight lands. The first write (session open / initial composer
     /// layout) is applied IMMEDIATELY (leading edge) so the message list computes
@@ -1394,12 +1390,8 @@ struct AIChatView: View {
             // still true the synchronous seed never re-fires. If the composer's
             // geometry doesn't change on re-entry, onGeometryChange emits no new
             // callback either, so nothing ever reconciles it: a too-tall height
-            // survives indefinitely across re-renders. Clearing the flag makes
-            // the next (guaranteed) geometry callback re-seed authoritatively.
-            didSeedInputBarHeight = false
-            inputBarHeightDebounce?.cancel()
-            inputBarHeightDebounce = nil
-            AppLogger(category: "InputBarLayout").info("inputBarHeight re-arm seed on appear (was \(inputBarHeight))")
+            // survives indefinitely across re-renders. Restart below, once the
+            // session and page visibility are set, with a bounded fallback.
             vm.sessionId = sessionId
             vm.draftId = draftId
             vm.remoteDeviceId = remoteDeviceId
@@ -1507,6 +1499,7 @@ struct AIChatView: View {
             injectPendingTransferIfNeeded()
             isChatViewVisible = true
             pageLeaveLatch.markAppeared()
+            restartComposerRecovery(active: scenePhase == .active, reseed: true)
             // [T-crash-breadcrumbs] Which page is on screen - a hash, never the title.
             let crumbChat = "chat:" + CrashBreadcrumbs.hash8(vm.sessionId ?? vm.draftId ?? "draft")
             CrashBreadcrumbs.record("page.show", detail: crumbChat)
@@ -1523,6 +1516,16 @@ struct AIChatView: View {
         .observingQuickActions(modifier: quickActionObserver)
         .onChange(of: vm.sessionId) { _ in
             refreshTitlePillSession()
+            restartComposerRecovery(active: scenePhase == .active, reseed: true)
+        }
+        .onChange(of: isChatSearchActive) { _ in
+            restartComposerRecovery(active: scenePhase == .active)
+        }
+        .onChange(of: voiceInputActive) { _ in
+            restartComposerRecovery(active: scenePhase == .active)
+        }
+        .onChange(of: hasOverlayPresented) { _ in
+            restartComposerRecovery(active: scenePhase == .active)
         }
         .onReceive(NotificationCenter.default.publisher(for: .sessionDidUpdate)) { note in
             guard let sid = vm.sessionId,
@@ -1574,8 +1577,7 @@ struct AIChatView: View {
             // [T-voice-inputbar-collapse-selfheal] The health probe must not
             // outlive the view — its report would describe a composer that no
             // longer exists.
-            inputBarHealthProbe?.cancel()
-            inputBarHealthProbe = nil
+            restartComposerRecovery(active: false)
             // [T-voice-send-lock] A send still waiting for recognition does
             // not go out behind the user's back once they have left the page;
             // the transcript stays, and they send it when they return.
@@ -1664,84 +1666,10 @@ struct AIChatView: View {
         // keyboard, no inset to ignore), and every docked appearance posts a
         // frame change that clears it.
         .onChange(of: scenePhase) { phase in
+            // Cancel both the prior probe and any snapshot-height debounce
+            // when leaving active. Re-arm even if the frame has not changed.
+            restartComposerRecovery(active: phase == .active)
             if phase == .active {
-                // [T-voice-inputbar-fg-stale-debounce] iOS changes safe area
-                // insets while backgrounded, causing onGeometryChange to fire
-                // with shifted geometry. That measurement spawns a debounce
-                // Task carrying stale height. Cancel it so the stale value
-                // never lands. The post-foreground onGeometryChange re-fires
-                // with the correct geometry and enters a fresh debounce.
-                // NOTE: do NOT reset didSeedInputBarHeight here. The seed path
-                // is synchronous (no debounce) so it would capture a mid-
-                // animation frame if the panel is expanding/collapsing when the
-                // app returns to foreground — the debounce path is the correct
-                // one for an already-visible view.
-                inputBarHeightDebounce?.cancel()
-                inputBarHeightDebounce = nil
-                // [T-voice-inputbar-collapse-selfheal] …EXCEPT when the composer
-                // has stopped reporting geometry altogether, which is the one
-                // state the note above cannot cover.
-                //
-                // Device 2026-08-18 01:29 (iPhone 17 Pro, no lock, no manual app
-                // switch): a transcript landed and collapsed the panel band in a
-                // single frame (transcriptContentHeight 262→42, an intermediate
-                // panel frame reaching y=1119 on an 874pt window). The system
-                // then drove six inactive↔active cycles in 20s on its own
-                // (snapshot / audio-session interruption right after
-                // `end(.capture)`), each logging `hadResponder=true`. After
-                // `inputBarHeight settled=282.0` at 01:29:15.597 the composer's
-                // onGeometryChange NEVER fired again: its SwiftUI host survived
-                // with alpha=1 and zero subviews (confirmed live via
-                // debug.viewTree — FloatingBarHostingView nkids=0), so the whole
-                // bottom of the screen was empty black with no input bar.
-                //
-                // Nothing could wake it: this subtree deliberately ignores the
-                // keyboard safe area while the voice panel is up
-                // ([T-voice-bg-fg-gap], see the .ignoresSafeArea above), so the
-                // inset churn that would normally force a re-layout is filtered
-                // out by design, and onGeometryChange is the ONLY writer of
-                // inputBarHeight. The user's own workaround — leave the session
-                // and re-enter — worked precisely because `.onAppear` re-arms
-                // the seed ([T-inputbar-stale-across-reentry]); this is that
-                // same recovery, applied without making the user find it.
-                //
-                // Re-arm only when the composer is provably not reporting: the
-                // last on-screen sample disagrees with the committed height, or
-                // no sample was ever recorded. In the healthy case both values
-                // match and this is a no-op, so the mid-animation hazard the
-                // note above warns about is not reintroduced — a re-seed can
-                // only happen where the alternative is a permanently wrong (or
-                // missing) bar.
-                let committedH = inputBarHeight
-                let latestH = latestInputBarFrameH
-                let sinceReport = inputBarLastGeometryAt.map { CFAbsoluteTimeGetCurrent() - $0 } ?? -1
-                if didSeedInputBarHeight,
-                   latestH <= 0 || abs(latestH - committedH) > 0.5 {
-                    didSeedInputBarHeight = false
-                    AppLogger(category: "InputBarLayout").info("[voice-bgfg] scene active — composer geometry stale (committed=\(committedH) latest=\(latestH) lastReport=\(String(format: "%.1f", sinceReport))s ago); re-arming seed so the next callback re-measures")
-                }
-
-                // [T-voice-inputbar-collapse-selfheal] Re-arming only makes the
-                // seed ELIGIBLE to fire; it cannot make a host that has stopped
-                // reporting geometry start again. In the observed failure that
-                // host had zero subviews and emitted nothing for minutes, so
-                // verify the wake-up actually happened and say so loudly when it
-                // did not — this is the line that tells the next investigation
-                // "the self-heal ran and was not enough" instead of leaving them
-                // to re-derive it from a silent log.
-                inputBarHealthProbe?.cancel()
-                let probeBaseline = inputBarGeometryTick
-                inputBarHealthProbe = Task { @MainActor in
-                    try? await Task.compat14Sleep(milliseconds: 900)
-                    guard !Task.isCancelled else { return }
-                    let ticked = inputBarGeometryTick != probeBaseline
-                    let age = inputBarLastGeometryAt.map { CFAbsoluteTimeGetCurrent() - $0 } ?? -1
-                    if ticked {
-                        AppLogger(category: "InputBarLayout").info("[InputBarHealth] OK after foreground — composer re-reported geometry (h=\(latestInputBarFrameH) committed=\(inputBarHeight))")
-                    } else {
-                        AppLogger(category: "InputBarLayout").error("[InputBarHealth] STALLED — no geometry callback 900ms after foreground. committed=\(inputBarHeight) latest=\(latestInputBarFrameH) lastReport=\(String(format: "%.1f", age))s ago voice=\(voiceInputActive) editing=\(voiceVM.isEditingTranscript) seeded=\(didSeedInputBarHeight). The composer host is not laying out; expect a blank bottom area. Leaving and re-entering the session rebuilds it.")
-                    }
-                }
                 // [T-voice-bg-fg-gap] Foreground reseal: if we return to a
                 // voice-mode-not-editing state, no responder should be armed.
                 // Releasing here is a no-op when nothing is focused and clears

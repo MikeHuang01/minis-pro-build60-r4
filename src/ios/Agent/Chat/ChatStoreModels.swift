@@ -81,7 +81,7 @@ struct ChatSession: Identifiable, Codable, Hashable {
     /// Whether this session belongs to a folder.
     var isFiled: Bool { folderId != nil }
 
-    // MARK: - Equatable / Hashable (cheap, content-via-proxy)
+    // MARK: - Equatable / Hashable
     //
     // [T-ios-session-list-equatable-jank] The compiler-synthesized
     // `==`/`hash` compared EVERY stored field — including the long
@@ -94,13 +94,25 @@ struct ChatSession: Identifiable, Codable, Hashable {
     // __derived_struct_equals → _stringCompareSlow → _NFCNormalizer). Release
     // optimizes it away, which is why Release didn't stall.
     //
-    // Replace with an explicit cheap comparison: identity + the short
-    // change-driving fields, using `updatedAt` as the proxy for the heavy
-    // `lastMessage` (and any other body content) — every content mutation bumps
-    // `updatedAt`, so we never need to NFC-compare the long string to detect a
-    // change. `title`/`category`/`source` ARE compared (they can change without
-    // a content write, e.g. rename / categorize) but they're short. Net: the
-    // sidebar diff no longer touches the long strings.
+    // A timestamp alone isn't a preview version: search snippets and backfills
+    // may change without updatedAt. Compare UTF-8 by pointer first because
+    // SwiftUI rows normally share the same String storage; for independent long
+    // buffers, memcmp proves equality without invoking Swift's DEBUG Unicode
+    // normalization path. Different bytes still fall through to Swift ==, which
+    // preserves canonical-equivalence semantics.
+    static func sameDisplayText(_ lhs: String?, _ rhs: String?) -> Bool {
+        guard let lhs, let rhs else { return lhs == nil && rhs == nil }
+        let identical = lhs.utf8.withContiguousStorageIfAvailable { left in
+            guard left.count >= 128 else { return false }
+            return rhs.utf8.withContiguousStorageIfAvailable { right in
+                guard left.count == right.count,
+                      let a = left.baseAddress, let b = right.baseAddress else { return false }
+                return a == b || memcmp(a, b, left.count) == 0
+            } ?? false
+        } ?? false
+        return identical || lhs == rhs
+    }
+
     static func == (lhs: ChatSession, rhs: ChatSession) -> Bool {
         lhs.id == rhs.id
             && lhs.updatedAt == rhs.updatedAt
@@ -112,18 +124,24 @@ struct ChatSession: Identifiable, Codable, Hashable {
             && lhs.folderId == rhs.folderId
             // Promotion (clearing the parent) must re-sort the list.
             && lhs.parentSessionId == rhs.parentSessionId
-            && lhs.title == rhs.title
+            && lhs.parentToolUseId == rhs.parentToolUseId
+            && lhs.createdAt == rhs.createdAt
+            && lhs.modelId == rhs.modelId
             && lhs.category == rhs.category
             && lhs.source == rhs.source
             && lhs.lastSyncedAt == rhs.lastSyncedAt
             && lhs.remoteDeviceId == rhs.remoteDeviceId
             && lhs.remoteDeviceName == rhs.remoteDeviceName
-        // Intentionally NOT comparing `lastMessage` (long string; `updatedAt`
-        // is its change proxy) or the immutable `modelId` / `createdAt`.
+            && sameDisplayText(lhs.title, rhs.title)
+            // ContentView rebuilds sessionsByIdCache in .onChange(of: sessions).
+            // Ignoring preview-only edits here would leave even a correct row
+            // comparator looking at the stale cached session.
+            && sameDisplayText(lhs.lastMessage, rhs.lastMessage)
     }
 
     func hash(into hasher: inout Hasher) {
-        // Mirror ==: cheap, identity + updatedAt. Avoids hashing long strings.
+        // Equal values always share this pair. Collisions (e.g. a preview
+        // backfill at the same timestamp) are resolved by the full == above.
         hasher.combine(id)
         hasher.combine(updatedAt)
     }

@@ -299109,6 +299109,3318 @@
           }
         }
       }
+    },
+    "Deploy" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deploy"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "部署"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "部署"
+          }
+        }
+      }
+    },
+    "Remove MinisDev Environment?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove MinisDev Environment?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除 MinisDev 环境？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除 MinisDev 環境？"
+          }
+        }
+      }
+    },
+    "Only the Minis-managed /root/MinisDev directory will be removed. Other files in /root will be left untouched." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only the Minis-managed /root/MinisDev directory will be removed. Other files in /root will be left untouched."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只会移除由 Minis 管理的 /root/MinisDev 目录。/root 下的其他文件不会改动。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只會移除由 Minis 管理的 /root/MinisDev 目錄。/root 下的其他檔案不會變動。"
+          }
+        }
+      }
+    },
+    "MinisDev Build Environment" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MinisDev Build Environment"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MinisDev 构建环境"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MinisDev 建置環境"
+          }
+        }
+      }
+    },
+    "Installs only to Linux /root/MinisDev inside this RootFS. It never installs the .deb output. The archive is SHA-256 verified. RootFS Reset deletes this environment; keep your verified archive outside the RootFS and redeploy after reset. Do not rely on the temporary in-app /root backup surviving a force-quit or restart. Open environment.zip in Files and select the inner MinisDevOfflineKit.tar.gz. The included SDK is for personal use; do not upload it publicly." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installs only to Linux /root/MinisDev inside this RootFS. It never installs the .deb output. The archive is SHA-256 verified. RootFS Reset deletes this environment; keep your verified archive outside the RootFS and redeploy after reset. Do not rely on the temporary in-app /root backup surviving a force-quit or restart. Open environment.zip in Files and select the inner MinisDevOfflineKit.tar.gz. The included SDK is for personal use; do not upload it publicly."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "环境仅部署到当前 RootFS 的 Linux 目录 /root/MinisDev，不会安装生成的 .deb 软件包。部署前会校验压缩包的 SHA-256。\n重置 RootFS 会删除此环境。请将已校验的压缩包保存在 RootFS 之外，以便重置后重新部署。强制退出或重启应用后，应用内的 /root 临时备份可能丢失。\n请先在“文件”中解压外层 ZIP（environment.zip），再选择其中的 MinisDevOfflineKit.tar.gz。内附 SDK 仅供个人使用，请勿公开上传。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "環境僅部署至目前 RootFS 的 Linux 目錄 /root/MinisDev，不會安裝產生的 .deb 套件。部署前會驗證壓縮檔的 SHA-256。\n重設 RootFS 會刪除此環境。請將已驗證的壓縮檔儲存在 RootFS 之外，以便重設後重新部署。強制結束或重新啟動 App 後，App 內的 /root 暫存備份可能遺失。\n請先在「檔案」中解壓縮外層 ZIP（environment.zip），再選取其中的 MinisDevOfflineKit.tar.gz。內附 SDK 僅供個人使用，請勿公開上傳。"
+          }
+        }
+      }
+    },
+    "This environment requires RootHide; deployment is disabled on this device." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This environment requires RootHide; deployment is disabled on this device."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此环境需要 RootHide，当前设备无法部署。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此環境需要 RootHide，目前裝置無法部署。"
+          }
+        }
+      }
+    },
+    "Choose MinisDevOfflineKit.tar.gz from Files" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose MinisDevOfflineKit.tar.gz from Files"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从“文件”选择 MinisDevOfflineKit.tar.gz"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "從「檔案」選取 MinisDevOfflineKit.tar.gz"
+          }
+        }
+      }
+    },
+    "Authorized HTTPS URL to MinisDevOfflineKit.tar.gz" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Authorized HTTPS URL to MinisDevOfflineKit.tar.gz"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "授权 HTTPS 直链（MinisDevOfflineKit.tar.gz）"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "授權 HTTPS 直連（MinisDevOfflineKit.tar.gz）"
+          }
+        }
+      }
+    },
+    "Download and Deploy" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Download and Deploy"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下载并部署"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下載並部署"
+          }
+        }
+      }
+    },
+    "Remove MinisDev Environment" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove MinisDev Environment"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除 MinisDev 环境"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除 MinisDev 環境"
+          }
+        }
+      }
+    },
+    "Required device-side build tools were found during deployment. No deb packages were installed." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Required device-side build tools were found during deployment. No deb packages were installed."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "部署时已检测到所需的设备端构建工具。未安装任何 .deb 软件包。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "部署時已偵測到所需的裝置端建置工具。未安裝任何 .deb 套件。"
+          }
+        }
+      }
+    },
+    "Environment deployed, but these device-side dependencies are missing: %@. V1 may need the listed host tools; v2 bundles its Alpine compiler runtime but still needs native link/sign tools. root-mode/sudo is only needed if Run Device Commands as Root is enabled. The archive’s optional debs were not installed." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Environment deployed, but these device-side dependencies are missing: %@. V1 may need the listed host tools; v2 bundles its Alpine compiler runtime but still needs native link/sign tools. root-mode/sudo is only needed if Run Device Commands as Root is enabled. The archive’s optional debs were not installed."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "环境已部署，但设备端缺少以下依赖项：%@。v1 可能需要这些工具；v2 已内置 Alpine 编译环境，但仍需设备端的链接和签名工具。只有开启“以 root 身份运行设备命令”时才需要 root-mode/sudo。未安装压缩包中的可选 .deb 软件包。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "環境已部署，但裝置端缺少以下相依項目：%@。v1 可能需要這些工具；v2 已內建 Alpine 編譯環境，但仍需裝置端的連結與簽署工具。只有開啟「以 root 身分執行裝置指令」時才需要 root-mode/sudo。未安裝壓縮檔中的選用 .deb 套件。"
+          }
+        }
+      }
+    },
+    "Host-tool availability was not recorded for this deployment. Replace the environment to check it; no deb packages are installed automatically." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Host-tool availability was not recorded for this deployment. Replace the environment to check it; no deb packages are installed automatically."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本次部署未记录设备端工具的可用情况。可通过替换环境重新检测。不会自动安装任何 .deb 软件包。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本次部署未記錄裝置端工具的可用狀態。可透過取代環境重新偵測。不會自動安裝任何 .deb 套件。"
+          }
+        }
+      }
+    },
+    "Refusing an HTTPS redirect to a non-HTTPS URL." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Refusing an HTTPS redirect to a non-HTTPS URL."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已拒绝从 HTTPS 重定向到非 HTTPS 地址。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已拒絕從 HTTPS 重新導向至非 HTTPS 網址。"
+          }
+        }
+      }
+    },
+    "MinisDev deployment requires the RootHide bootstrap and a detected RootHide environment." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MinisDev deployment requires the RootHide bootstrap and a detected RootHide environment."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "部署 MinisDev 需要安装 RootHide Bootstrap，且 Minis 必须检测到 RootHide 环境。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "部署 MinisDev 需要安裝 RootHide Bootstrap，且 Minis 必須偵測到 RootHide 環境。"
+          }
+        }
+      }
+    },
+    "To deploy or remove this environment, relaunch Minis and open Rootfs Management before opening a chat; the Linux RootFS is already mounted in this process." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "To deploy or remove this environment, relaunch Minis and open Rootfs Management before opening a chat; the Linux RootFS is already mounted in this process."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前已挂载 Linux RootFS。要部署或移除此环境，请完全退出并重新打开 Minis，在进入聊天或终端之前先打开“Rootfs 管理”。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前已掛載 Linux RootFS。若要部署或移除此環境，請完全結束並重新開啟 Minis，在進入聊天或終端機之前先開啟「Rootfs 管理」。"
+          }
+        }
+      }
+    },
+    "Stop all active sessions and terminals before changing the RootFS environment." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop all active sessions and terminals before changing the RootFS environment."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更改 RootFS 环境前，请停止所有正在运行的会话和终端。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "變更 RootFS 環境前，請停止所有執行中的工作階段和終端機。"
+          }
+        }
+      }
+    },
+    "Not Deployed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not Deployed"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未部署"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未部署"
+          }
+        }
+      }
+    },
+    "Deployed · %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deployed · %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已部署 · %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已部署 · %@"
+          }
+        }
+      }
+    },
+    "Unmanaged /root/MinisDev — refusing to overwrite" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unmanaged /root/MinisDev — refusing to overwrite"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/root/MinisDev 不由 Minis 管理，无法覆盖"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/root/MinisDev 不由 Minis 管理，無法覆寫"
+          }
+        }
+      }
+    },
+    "Managed environment needs repair: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Managed environment needs repair: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "受管环境需要修复：%@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "受管理的環境需要修復：%@"
+          }
+        }
+      }
+    },
+    "Replace MinisDev Environment?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Replace MinisDev Environment?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "替换 MinisDev 环境？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取代 MinisDev 環境？"
+          }
+        }
+      }
+    },
+    "Deploy MinisDev Environment?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deploy MinisDev Environment?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "部署 MinisDev 环境？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "部署 MinisDev 環境？"
+          }
+        }
+      }
+    },
+    "Replace the managed environment with kit %@ at Linux /root/MinisDev? Estimated additional space: %@; available: %@. The previous managed version is retained temporarily for rollback. No .deb is installed." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Replace the managed environment with kit %@ at Linux /root/MinisDev? Estimated additional space: %@; available: %@. The previous managed version is retained temporarily for rollback. No .deb is installed."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要用环境包 %@ 替换 Linux 目录 /root/MinisDev 中的受管环境吗？预计还需 %@，当前可用 %@。旧版本将暂时保留，以便回滚。不会安装任何 .deb 软件包。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要以環境套件 %@ 取代 Linux 目錄 /root/MinisDev 中受管理的環境嗎？預計還需 %@，目前可用 %@。將暫時保留舊版本，以便還原。不會安裝任何 .deb 套件。"
+          }
+        }
+      }
+    },
+    "Deploy kit %@ at Linux /root/MinisDev? Estimated additional space: %@; available: %@. This installs build tools only; no .deb is installed." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deploy kit %@ at Linux /root/MinisDev? Estimated additional space: %@; available: %@. This installs build tools only; no .deb is installed."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要将环境包 %@ 部署到 Linux 目录 /root/MinisDev 吗？预计还需 %@，当前可用 %@。仅部署构建工具，不会安装任何 .deb 软件包。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要將環境套件 %@ 部署至 Linux 目錄 /root/MinisDev 嗎？預計還需 %@，目前可用 %@。僅部署建置工具，不會安裝任何 .deb 套件。"
+          }
+        }
+      }
+    },
+    "Open environment.zip in Files first, then choose the inner MinisDevOfflineKit.tar.gz." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open environment.zip in Files first, then choose the inner MinisDevOfflineKit.tar.gz."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先在“文件”中解压外层 ZIP（environment.zip），再选择其中的 MinisDevOfflineKit.tar.gz。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請先在「檔案」中解壓縮外層 ZIP（environment.zip），再選取其中的 MinisDevOfflineKit.tar.gz。"
+          }
+        }
+      }
+    },
+    "Copying selected archive from Files…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copying selected archive from Files…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在从“文件”复制所选压缩包…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在從「檔案」複製所選的壓縮檔…"
+          }
+        }
+      }
+    },
+    "Import cancelled." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Import cancelled."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已取消导入。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已取消匯入。"
+          }
+        }
+      }
+    },
+    "Enter a direct HTTPS link to MinisDevOfflineKit.tar.gz." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter a direct HTTPS link to MinisDevOfflineKit.tar.gz."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请输入 MinisDevOfflineKit.tar.gz 的 HTTPS 下载直链。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請輸入 MinisDevOfflineKit.tar.gz 的 HTTPS 直接下載連結。"
+          }
+        }
+      }
+    },
+    "Downloading verified build environment…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Downloading verified build environment…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在下载构建环境包…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在下載建置環境套件…"
+          }
+        }
+      }
+    },
+    "MinisDev download cancelled." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MinisDev download cancelled."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已取消下载 MinisDev。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已取消下載 MinisDev。"
+          }
+        }
+      }
+    },
+    "The HTTPS download did not return a successful archive response." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The HTTPS download did not return a successful archive response."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HTTPS 下载失败，未收到有效的压缩包。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HTTPS 下載失敗，未收到有效的壓縮檔。"
+          }
+        }
+      }
+    },
+    "An unmanaged /root/MinisDev folder already exists. It was not changed." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "An unmanaged /root/MinisDev folder already exists. It was not changed."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/root/MinisDev 目录已存在且不由 Minis 管理，未做任何改动。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/root/MinisDev 目錄已存在且不由 Minis 管理，未做任何變更。"
+          }
+        }
+      }
+    },
+    "Stop active sessions and relaunch the app after a RootFS reset before changing the environment." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop active sessions and relaunch the app after a RootFS reset before changing the environment."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更改环境前，请停止正在运行的会话。如果已重置 RootFS，请先重启应用。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "變更環境前，請停止執行中的工作階段。如果已重設 RootFS，請先重新啟動 App。"
+          }
+        }
+      }
+    },
+    "Verifying archive…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verifying archive…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在校验压缩包…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在驗證壓縮檔…"
+          }
+        }
+      }
+    },
+    "MinisDev was deployed to Linux /root/MinisDev." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MinisDev was deployed to Linux /root/MinisDev."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MinisDev 已部署到 Linux 目录 /root/MinisDev。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MinisDev 已部署至 Linux 目錄 /root/MinisDev。"
+          }
+        }
+      }
+    },
+    "This exact MinisDev environment is already deployed." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This exact MinisDev environment is already deployed."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已部署相同版本的 MinisDev 环境。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已部署相同版本的 MinisDev 環境。"
+          }
+        }
+      }
+    },
+    "Stop active sessions and terminals before removing the environment." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop active sessions and terminals before removing the environment."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除环境前，请停止正在运行的会话和终端。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除環境前，請停止執行中的工作階段和終端機。"
+          }
+        }
+      }
+    },
+    "Removing managed environment…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Removing managed environment…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在移除受管环境…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在移除受管理的環境…"
+          }
+        }
+      }
+    },
+    "MinisDev environment removed." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MinisDev environment removed."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已移除 MinisDev 环境。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已移除 MinisDev 環境。"
+          }
+        }
+      }
+    },
+    "Not enough free space to stage and deploy the environment: need about %@, available %@. Free storage and try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not enough free space to stage and deploy the environment: need about %@, available %@. Free storage and try again."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂存和部署环境所需空间不足：约需 %@，当前可用 %@。请释放存储空间后重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暫存和部署環境所需空間不足：約需 %@，目前可用 %@。請釋出儲存空間後再試。"
+          }
+        }
+      }
+    },
+    "RootFS data/meta.db must be real directories/files, not symlinks" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RootFS data/meta.db must be real directories/files, not symlinks"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RootFS 和 data 必须是实际目录，meta.db 必须是普通文件，均不能是符号链接"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RootFS 和 data 必須是實際目錄，meta.db 必須是一般檔案，均不可為符號連結"
+          }
+        }
+      }
+    },
+    "Managed tree is outside the RootFS data directory" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Managed tree is outside the RootFS data directory"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "受管目录不在 RootFS 的 data 目录内"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "受管理的目錄不在 RootFS 的 data 目錄內"
+          }
+        }
+      }
+    },
+    "Unsupported special file in managed tree: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unsupported special file in managed tree: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "受管目录中有不支持的特殊文件：%@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "受管理的目錄中有不支援的特殊檔案：%@"
+          }
+        }
+      }
+    },
+    "Could not open fakefs metadata database" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not open fakefs metadata database"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法打开 fakefs 元数据数据库"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法開啟 fakefs 中繼資料資料庫"
+          }
+        }
+      }
+    },
+    "Could not begin fakefs metadata transaction" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not begin fakefs metadata transaction"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法启动 fakefs 元数据事务"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法啟動 fakefs 中繼資料交易"
+          }
+        }
+      }
+    },
+    "Could not register fakefs path %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not register fakefs path %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法在 fakefs 中注册路径 %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法在 fakefs 中登錄路徑 %@"
+          }
+        }
+      }
+    },
+    "Could not commit fakefs metadata transaction" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not commit fakefs metadata transaction"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法提交 fakefs 元数据事务"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法提交 fakefs 中繼資料交易"
+          }
+        }
+      }
+    },
+    "RootFS is not installed. Install it first." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RootFS is not installed. Install it first."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "尚未安装 RootFS，请先安装。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "尚未安裝 RootFS，請先安裝。"
+          }
+        }
+      }
+    },
+    "Stop active agent tasks and terminals before changing the build environment." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop active agent tasks and terminals before changing the build environment."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更改构建环境前，请停止正在运行的智能体任务和终端。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "變更建置環境前，請停止執行中的代理程式任務和終端機。"
+          }
+        }
+      }
+    },
+    "A RootHide device shell is required to install this device-side build environment." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A RootHide device shell is required to install this device-side build environment."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "部署此构建环境需要可用的 RootHide 设备 Shell。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "部署此建置環境需要可用的 RootHide 裝置 Shell。"
+          }
+        }
+      }
+    },
+    "This kit's .deb delivery target is RootHide-specific; it can only be deployed on a detected RootHide install." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This kit's .deb delivery target is RootHide-specific; it can only be deployed on a detected RootHide install."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此环境包的 .deb 输出目录仅适用于 RootHide。检测到 RootHide 后才能部署。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此環境套件的 .deb 輸出目錄僅適用於 RootHide。偵測到 RootHide 後才能部署。"
+          }
+        }
+      }
+    },
+    "Quit and reopen Minis before deploying or removing this environment; the Linux filesystem is already mounted." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quit and reopen Minis before deploying or removing this environment; the Linux filesystem is already mounted."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Linux 文件系统已挂载。要部署或移除此环境，请先完全退出并重新打开 Minis。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Linux 檔案系統已掛載。若要部署或移除此環境，請先完全結束並重新開啟 Minis。"
+          }
+        }
+      }
+    },
+    "Not enough free space: need about %@, have %@." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not enough free space: need about %@, have %@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可用空间不足：约需 %@，当前可用 %@。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可用空間不足：約需 %@，目前可用 %@。"
+          }
+        }
+      }
+    },
+    "Wrong archive size (%lld bytes). Select MinisDevOfflineKit.tar.gz, not the outer environment.zip." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wrong archive size (%lld bytes). Select MinisDevOfflineKit.tar.gz, not the outer environment.zip."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "压缩包大小不正确（%lld 字节）。请选择 MinisDevOfflineKit.tar.gz，而不是外层的 environment.zip。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "壓縮檔大小不正確（%lld 位元組）。請選取 MinisDevOfflineKit.tar.gz，而非外層的 environment.zip。"
+          }
+        }
+      }
+    },
+    "Archive SHA-256 does not match the approved MinisDev kit. Nothing was installed." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Archive SHA-256 does not match the approved MinisDev kit. Nothing was installed."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "压缩包的 SHA-256 与指定的 MinisDev 环境包不符，未安装任何内容。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "壓縮檔的 SHA-256 與指定的 MinisDev 環境套件不符，未安裝任何內容。"
+          }
+        }
+      }
+    },
+    "MinisDev deployment was cancelled." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MinisDev deployment was cancelled."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已取消部署 MinisDev。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已取消部署 MinisDev。"
+          }
+        }
+      }
+    },
+    "The guest path /root/MinisDev already exists but is not managed by Minis. Move or back it up manually before installing." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The guest path /root/MinisDev already exists but is not managed by Minis. Move or back it up manually before installing."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Linux 目录 /root/MinisDev 已存在，但不由 Minis 管理。请先手动移走或备份该目录，再进行部署。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Linux 目錄 /root/MinisDev 已存在，但不由 Minis 管理。請先手動移走或備份該目錄，再進行部署。"
+          }
+        }
+      }
+    },
+    "This exact MinisDev kit is already deployed." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This exact MinisDev kit is already deployed."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已部署相同的 MinisDev 环境包。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已部署相同的 MinisDev 環境套件。"
+          }
+        }
+      }
+    },
+    "The device-side command '%@' is missing. Install the required RootHide host tools, then try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The device-side command '%@' is missing. Install the required RootHide host tools, then try again."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设备端缺少命令“%@”。请安装所需的 RootHide 工具后重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "裝置端缺少指令「%@」。請安裝所需的 RootHide 工具後再試。"
+          }
+        }
+      }
+    },
+    "The device-side extraction command failed." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The device-side extraction command failed."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设备端解压命令执行失败。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "裝置端解壓縮指令執行失敗。"
+          }
+        }
+      }
+    },
+    "Refusing: Documents does not resolve into RootHide jbroot" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Refusing: Documents does not resolve into RootHide jbroot"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Documents 未指向 RootHide 的 jbroot，已停止操作。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Documents 未指向 RootHide 的 jbroot，已停止操作。"
+          }
+        }
+      }
+    },
+    "Refusing: hidden Downloads is a symlink" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Refusing: hidden Downloads is a symlink"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隐藏的 Downloads 目录是符号链接，已停止操作。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隱藏的 Downloads 目錄是符號連結，已停止操作。"
+          }
+        }
+      }
+    },
+    "Refusing: Downloads is not a directory" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Refusing: Downloads is not a directory"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Downloads 不是目录，已停止操作。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Downloads 不是目錄，已停止操作。"
+          }
+        }
+      }
+    },
+    "Hidden Downloads is not writable by the mobile user" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hidden Downloads is not writable by the mobile user"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "mobile 用户没有隐藏 Downloads 目录的写入权限。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "mobile 使用者沒有隱藏 Downloads 目錄的寫入權限。"
+          }
+        }
+      }
+    },
+    "Device command failed: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Device command failed: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设备命令执行失败：%@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "裝置指令執行失敗：%@"
+          }
+        }
+      }
+    },
+    "The archive contents did not pass validation: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The archive contents did not pass validation: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "压缩包内容未通过校验：%@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "壓縮檔內容未通過驗證：%@"
+          }
+        }
+      }
+    },
+    "Could not register the environment in the Linux filesystem: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not register the environment in the Linux filesystem: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法在 Linux 文件系统中注册此环境：%@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法在 Linux 檔案系統中登錄此環境：%@"
+          }
+        }
+      }
+    },
+    "Refusing to remove /root/MinisDev because it is not marked as installed by Minis." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Refusing to remove /root/MinisDev because it is not marked as installed by Minis."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/root/MinisDev 没有 Minis 安装标记，无法移除。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/root/MinisDev 沒有 Minis 安裝標記，無法移除。"
+          }
+        }
+      }
+    },
+    "Refusing to remove an unowned MinisDev transaction marker" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Refusing to remove an unowned MinisDev transaction marker"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MinisDev 事务标记不属于当前事务，无法移除"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MinisDev 交易標記不屬於目前交易，無法移除"
+          }
+        }
+      }
+    },
+    "Invalid or already occupied MinisDev stage path" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invalid or already occupied MinisDev stage path"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MinisDev 暂存路径无效或已被占用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MinisDev 暫存路徑無效或已被占用"
+          }
+        }
+      }
+    },
+    "MinisDev stage owner record already exists" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MinisDev stage owner record already exists"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MinisDev 暂存目录的归属记录已存在"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MinisDev 暫存目錄的歸屬記錄已存在"
+          }
+        }
+      }
+    },
+    "Could not verify MinisDev stage ownership" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not verify MinisDev stage ownership"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法核实 MinisDev 暂存目录的归属"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法確認 MinisDev 暫存目錄的歸屬"
+          }
+        }
+      }
+    },
+    "Invalid MinisDev stage recovery identity" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invalid MinisDev stage recovery identity"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MinisDev 暂存目录的恢复标识无效"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MinisDev 暫存目錄的復原識別碼無效"
+          }
+        }
+      }
+    },
+    "Refusing to remove a non-directory MinisDev stage" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Refusing to remove a non-directory MinisDev stage"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MinisDev 暂存路径不是目录，无法移除"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MinisDev 暫存路徑不是目錄，無法移除"
+          }
+        }
+      }
+    },
+    "Refusing to remove an unowned MinisDev stage" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Refusing to remove an unowned MinisDev stage"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MinisDev 暂存目录不属于当前事务，无法移除"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MinisDev 暫存目錄不屬於目前交易，無法移除"
+          }
+        }
+      }
+    },
+    "Could not remove failed target metadata before rollback" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not remove failed target metadata before rollback"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回滚前无法清除部署失败的目标元数据"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "還原前無法清除部署失敗的目標中繼資料"
+          }
+        }
+      }
+    },
+    "Could not remove incomplete target metadata before rollback" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not remove incomplete target metadata before rollback"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回滚前无法清除未完成部署的目标元数据"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "還原前無法清除未完成部署的目標中繼資料"
+          }
+        }
+      }
+    },
+    "required files or directories are missing or replaced by symlinks" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "required files or directories are missing or replaced by symlinks"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "必需的文件或目录缺失，或已被替换为符号链接"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "必要的檔案或目錄遺失，或已被取代為符號連結"
+          }
+        }
+      }
+    },
+    "RootFS backing store is missing or contains a symlinked directory" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RootFS backing store is missing or contains a symlinked directory"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RootFS 存储路径不存在，或其中的目录为符号链接"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RootFS 儲存路徑不存在，或其中的目錄為符號連結"
+          }
+        }
+      }
+    },
+    "Verifying SHA-256…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verifying SHA-256…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在校验 SHA-256…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在驗證 SHA-256…"
+          }
+        }
+      }
+    },
+    "Checking the active RootHide Downloads destination…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checking the active RootHide Downloads destination…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在检查当前 RootHide 的 Downloads 目录…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在檢查目前 RootHide 的 Downloads 目錄…"
+          }
+        }
+      }
+    },
+    "Checking device-side build tools (no packages will be installed)…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checking device-side build tools (no packages will be installed)…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在检查设备端构建工具，不会安装软件包…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在檢查裝置端建置工具，不會安裝套件…"
+          }
+        }
+      }
+    },
+    "RootFS /root is not a real directory" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RootFS /root is not a real directory"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RootFS 中的 /root 不是实际目录"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RootFS 中的 /root 不是實際目錄"
+          }
+        }
+      }
+    },
+    "Extracting the verified MinisDev tar stream…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Extracting the verified MinisDev tar stream…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在从已校验的环境包中提取 MinisDev.tar…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在從已驗證的環境套件中擷取 MinisDev.tar…"
+          }
+        }
+      }
+    },
+    "inner MinisDev.tar checksum/size mismatch" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "inner MinisDev.tar checksum/size mismatch"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内层 MinisDev.tar 的校验值或大小不符"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "內層 MinisDev.tar 的校驗值或大小不符"
+          }
+        }
+      }
+    },
+    "Inner MinisDev.tar SHA-256 verified; extracting files…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inner MinisDev.tar SHA-256 verified; extracting files…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MinisDev.tar 已通过 SHA-256 校验，正在解压文件…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MinisDev.tar 已通過 SHA-256 驗證，正在解壓縮檔案…"
+          }
+        }
+      }
+    },
+    "Verifying build toolchain and entry points…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verifying build toolchain and entry points…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在校验构建工具链和入口脚本…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在驗證建置工具鏈和入口指令稿…"
+          }
+        }
+      }
+    },
+    "missing %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "missing %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "缺少 %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "缺少 %@"
+          }
+        }
+      }
+    },
+    "v2 toolchain checksum mismatch" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "v2 toolchain checksum mismatch"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "v2 工具链校验值不符"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "v2 工具鏈校驗值不符"
+          }
+        }
+      }
+    },
+    "compatibility symlinks do not match" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "compatibility symlinks do not match"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "兼容性符号链接与预期不符"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "相容性符號連結與預期不符"
+          }
+        }
+      }
+    },
+    "Adapting v2 to use the RootFS-local Theos and dynamic RootHide output…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adapting v2 to use the RootFS-local Theos and dynamic RootHide output…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在为 v2 配置 RootFS 内的 Theos 和动态 RootHide 输出目录…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在為 v2 設定 RootFS 內的 Theos 和動態 RootHide 輸出目錄…"
+          }
+        }
+      }
+    },
+    "Registering executable and symlink metadata in RootFS…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Registering executable and symlink metadata in RootFS…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在向 RootFS 注册执行权限和符号链接元数据…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在向 RootFS 登錄執行權限和符號連結中繼資料…"
+          }
+        }
+      }
+    },
+    "Could not clear current target metadata before replacement" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not clear current target metadata before replacement"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "替换前无法清除现有目标的元数据"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取代前無法清除現有目標的中繼資料"
+          }
+        }
+      }
+    },
+    "Could not clear failed target fakefs metadata" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not clear failed target fakefs metadata"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法清除部署失败的目标所对应的 fakefs 元数据"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法清除部署失敗的目標所對應的 fakefs 中繼資料"
+          }
+        }
+      }
+    },
+    "Could not clear fakefs metadata before removing the managed tree" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not clear fakefs metadata before removing the managed tree"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除受管目录前无法清除 fakefs 元数据"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除受管理的目錄前無法清除 fakefs 中繼資料"
+          }
+        }
+      }
+    },
+    "unexpected v2 script imports" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "unexpected v2 script imports"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "v2 脚本的导入语句与预期不符"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "v2 指令稿的匯入陳述式與預期不符"
+          }
+        }
+      }
+    },
+    "v2 legacy device-root option was not recognized" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "v2 legacy device-root option was not recognized"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法识别 v2 旧版 device-root 选项"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法辨識 v2 舊版 device-root 選項"
+          }
+        }
+      }
+    },
+    "v2 path-discovery block was not recognized" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "v2 path-discovery block was not recognized"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法识别 v2 路径检测代码段"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法辨識 v2 路徑偵測程式碼區段"
+          }
+        }
+      }
+    },
+    "v2 Theos transfer block was not recognized" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "v2 Theos transfer block was not recognized"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法识别 v2 的 Theos 传输代码段"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法辨識 v2 的 Theos 傳輸程式碼區段"
+          }
+        }
+      }
+    },
+    "v2 environment export block was not recognized" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "v2 environment export block was not recognized"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法识别 v2 环境变量导出代码段"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法辨識 v2 環境變數匯出程式碼區段"
+          }
+        }
+      }
+    },
+    "v2 environment setup block was not recognized" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "v2 environment setup block was not recognized"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法识别 v2 环境配置代码段"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法辨識 v2 環境設定程式碼區段"
+          }
+        }
+      }
+    },
+    "v2 device environment export was not recognized" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "v2 device environment export was not recognized"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法识别 v2 设备环境变量导出代码段"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法辨識 v2 裝置環境變數匯出程式碼區段"
+          }
+        }
+      }
+    },
+    "v2 toolchain setup block was not recognized" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "v2 toolchain setup block was not recognized"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法识别 v2 工具链配置代码段"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法辨識 v2 工具鏈設定程式碼區段"
+          }
+        }
+      }
+    },
+    "v2 final package transfer block was not recognized" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "v2 final package transfer block was not recognized"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法识别 v2 最终软件包传输代码段"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法辨識 v2 最終套件傳輸程式碼區段"
+          }
+        }
+      }
+    },
+    "Installed %@. The recorded build ID matches." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installed %@. The recorded build ID matches."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已安装 %@，与录制的构建 ID 一致。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已安裝 %@，與錄製的建置 ID 相符。"
+          }
+        }
+      }
+    },
+    "Installed %@. Partial AOJIT only; coverage depends on the code executed." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installed %@. Partial AOJIT only; coverage depends on the code executed."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已安装 %@。AOJIT 只能部分加速，覆盖范围取决于实际执行的代码。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已安裝 %@。AOJIT 僅能部分加速，涵蓋範圍取決於實際執行的程式碼。"
+          }
+        }
+      }
+    },
+    "apk installed %@, but the AOJIT module could not be verified.\n%@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "apk installed %@, but the AOJIT module could not be verified.\n%@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "apk 已安装 %@，但无法验证 AOJIT 模块。\n%@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "apk 已安裝 %@，但無法驗證 AOJIT 模組。\n%@"
+          }
+        }
+      }
+    },
+    "Cannot read the Alpine package database or prepare a backup. Installation stopped.\n%@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cannot read the Alpine package database or prepare a backup. Installation stopped.\n%@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法读取 Alpine 软件包数据库或准备备份，已停止安装。\n%@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法讀取 Alpine 套件資料庫或準備備份，已停止安裝。\n%@"
+          }
+        }
+      }
+    },
+    "Already installed: %@. No package was replaced or downgraded. Check the AOJIT status above." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Already installed: %@. No package was replaced or downgraded. Check the AOJIT status above."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已安装：%@。未替换或降级任何软件包。请查看上方的 AOJIT 状态。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已安裝：%@。未取代或降級任何套件。請查看上方的 AOJIT 狀態。"
+          }
+        }
+      }
+    },
+    "Existing /etc/apk/world constraint: %@. Nothing was changed." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Existing /etc/apk/world constraint: %@. Nothing was changed."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/etc/apk/world 中已有限制条件：%@。未做任何更改。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/etc/apk/world 中已有約束條件：%@。未做任何變更。"
+          }
+        }
+      }
+    },
+    "The repository or dependencies could not satisfy the request. Nothing was installed.\n%@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The repository or dependencies could not satisfy the request. Nothing was installed.\n%@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "软件源或依赖项无法满足安装要求，未安装任何软件包。\n%@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "套件來源或相依項目無法滿足安裝需求，未安裝任何套件。\n%@"
+          }
+        }
+      }
+    },
+    "The simulation was not a verified additions-only plan. No packages were changed.\n%@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The simulation was not a verified additions-only plan. No packages were changed.\n%@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模拟安装未能确认本次操作只会新增软件包，未更改任何软件包。\n%@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模擬安裝無法確認本次操作只會新增套件，未變更任何套件。\n%@"
+          }
+        }
+      }
+    },
+    "The available version is outside the recorded major/minor series. Nothing was installed.\n%@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The available version is outside the recorded major/minor series. Nothing was installed.\n%@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可用版本与录制版本的主版本号或次版本号不符，未安装任何软件包。\n%@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可用版本與錄製版本的主版本號或次版本號不符，未安裝任何套件。\n%@"
+          }
+        }
+      }
+    },
+    "The repository cannot install %@. Nothing was changed. A compatible version needs separate confirmation." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The repository cannot install %@. Nothing was changed. A compatible version needs separate confirmation."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法从软件源安装 %@，未做任何更改。安装兼容版本需要另行确认。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法從套件來源安裝 %@，未做任何變更。安裝相容版本需要另行確認。"
+          }
+        }
+      }
+    },
+    "The package plan or installed database changed. Nothing was installed. Check again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The package plan or installed database changed. Nothing was installed. Check again."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安装计划或已安装软件包数据库已发生变化，未安装任何软件包。请重新检查。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安裝計畫或已安裝套件資料庫已變更，未安裝任何套件。請重新檢查。"
+          }
+        }
+      }
+    },
+    "Could not prepare the signed packages for offline installation. No packages were installed.\n%@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not prepare the signed packages for offline installation. No packages were installed.\n%@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法为离线安装准备已签名的软件包，未安装任何软件包。\n%@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法為離線安裝準備已簽署的套件，未安裝任何套件。\n%@"
+          }
+        }
+      }
+    },
+    "Installation timed out, failed or could not be verified. Check the package state before retrying. No automatic removal was attempted.\n%@\n%@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installation timed out, failed or could not be verified. Check the package state before retrying. No automatic removal was attempted.\n%@\n%@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安装超时、失败或结果无法验证。请先检查软件包状态再重试。未尝试自动移除软件包。\n%@\n%@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安裝逾時、失敗或結果無法驗證。請先檢查套件狀態再試。未嘗試自動移除套件。\n%@\n%@"
+          }
+        }
+      }
+    },
+    "Install compatible version %@?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Install compatible version %@?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安装兼容版本 %@？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安裝相容版本 %@？"
+          }
+        }
+      }
+    },
+    "%@ %@ is not the recorded build (%@). AOJIT coverage may be partial or absent. After another simulation, apk will add %lld packages including dependencies and pin the requested version in /etc/apk/world. Existing packages will not be replaced. Back up important data first." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ %@ is not the recorded build (%@). AOJIT coverage may be partial or absent. After another simulation, apk will add %lld packages including dependencies and pin the requested version in /etc/apk/world. Existing packages will not be replaced. Back up important data first."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ %@ 并非录制时使用的构建版本（%@）。AOJIT 可能只能部分加速或完全不生效。再次模拟安装后，apk 将新增 %lld 个软件包（含依赖项），并在 /etc/apk/world 中锁定所选版本。不会替换现有软件包。请先备份重要数据。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ %@ 並非錄製時使用的建置版本（%@）。AOJIT 可能只能部分加速或完全無效。再次模擬安裝後，apk 將新增 %lld 個套件（含相依項目），並在 /etc/apk/world 中鎖定所選版本。不會取代現有套件。請先備份重要資料。"
+          }
+        }
+      }
+    },
+    "Simulate apk add %@ first. Only new packages and dependencies are allowed. The requested version will be pinned in /etc/apk/world. Existing packages and constraints will not be replaced. Back up important data first." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Simulate apk add %@ first. Only new packages and dependencies are allowed. The requested version will be pinned in /etc/apk/world. Existing packages and constraints will not be replaced. Back up important data first."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将先模拟执行 apk add %@。只允许新增软件包和依赖项，所选版本将锁定在 /etc/apk/world 中。不会替换现有软件包或更改已有约束。请先备份重要数据。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "將先模擬執行 apk add %@。僅允許新增套件和相依項目，所選版本將鎖定在 /etc/apk/world 中。不會取代現有套件或變更既有約束。請先備份重要資料。"
+          }
+        }
+      }
+    },
+    "Install compatible version %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Install compatible version %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安装兼容版本 %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安裝相容版本 %@"
+          }
+        }
+      }
+    },
+    "Review compatible version %@…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Review compatible version %@…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查看兼容版本 %@…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查看相容版本 %@…"
+          }
+        }
+      }
+    },
+    "Tap a personality file below to edit its prompt here." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tap a personality file below to edit its prompt here."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "点下方的人格文件，即可在这里编辑它的提示词。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "點選下方的人格檔案，即可在這裡編輯它的提示詞。"
+          }
+        }
+      }
+    },
+    "Personality Files" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Personality Files"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "人格文件"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "人格檔案"
+          }
+        }
+      }
+    },
+    "New Personality" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New Personality"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新建人格"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新增人格"
+          }
+        }
+      }
+    },
+    "File name" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "File name"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文件名"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "檔案名稱"
+          }
+        }
+      }
+    },
+    "Import Personality File" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Import Personality File"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "导入人格文件"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匯入人格檔案"
+          }
+        }
+      }
+    },
+    "Delete personality file?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete personality file?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除人格文件？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪除人格檔案？"
+          }
+        }
+      }
+    },
+    "Clear only the SOUL.md prompt. Keep identity and icon." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clear only the SOUL.md prompt. Keep identity and icon."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只清除 SOUL.md 的人格正文，保留身份和图标。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只清除 SOUL.md 的人格正文，保留身分和圖示。"
+          }
+        }
+      }
+    },
+    "Currently included: " : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Currently included: "
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前注入："
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前注入："
+          }
+        }
+      }
+    },
+    "Enabled personalities are included in the system prompt, each wrapped in <ops-notes>. Tap a file to edit above or swipe left to delete. Your original prompt is SOUL.md." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enabled personalities are included in the system prompt, each wrapped in <ops-notes>. Tap a file to edit above or swipe left to delete. Your original prompt is SOUL.md."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所有打开开关的人格都会注入系统提示，每个用 <ops-notes> 包裹。点按文件可在上方编辑，左滑删除。原来的人格提示词已转为这里的 SOUL.md。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所有已啟用的人格都會加入系統提示，各自以 <ops-notes> 包裹。點選檔案可在上方編輯，向左滑動可刪除。原本的人格提示詞已轉為這裡的 SOUL.md。"
+          }
+        }
+      }
+    },
+    "Review imports before enabling them. Empty, duplicate or oversized prompts are skipped. Additional files and switches are local to this device." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Review imports before enabling them. Empty, duplicate or oversized prompts are skipped. Additional files and switches are local to this device."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "导入后默认关闭，请核对内容再开启。空白、重复或超限的提示词不会注入。额外人格和开关仅保存在本机。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匯入後預設關閉，請核對內容再啟用。空白、重複或超出限制的提示詞不會注入。額外人格和開關僅儲存在此裝置。"
+          }
+        }
+      }
+    },
+    "Save or discard your changes first." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Save or discard your changes first."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先保存或放弃修改。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請先儲存或放棄變更。"
+          }
+        }
+      }
+    },
+    "Personality files must not exceed 64 KiB." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Personality files must not exceed 64 KiB."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "人格文件不能超过 64 KiB。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "人格檔案不得超過 64 KiB。"
+          }
+        }
+      }
+    },
+    "Use a valid, unique file name other than SOUL.md." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use a valid, unique file name other than SOUL.md."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文件名无效、已存在或为保留名称 SOUL.md，请换一个名称。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "檔案名稱無效、已存在或為保留名稱 SOUL.md，請更換名稱。"
+          }
+        }
+      }
+    },
+    "Personality exceeds 2,000 tokens or 64 KiB. Not imported." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Personality exceeds 2,000 tokens or 64 KiB. Not imported."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "人格文件超过 2000 Token 或 64 KiB，未导入。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "人格檔案超過 2,000 個 Token 或 64 KiB，未匯入。"
+          }
+        }
+      }
+    },
+    "Choose a UTF-8 Markdown or TXT file up to 64 KiB." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose a UTF-8 Markdown or TXT file up to 64 KiB."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请选择不超过 64 KiB 的 UTF-8 Markdown 或 TXT 文件。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請選取不超過 64 KiB 的 UTF-8 Markdown 或 TXT 檔案。"
+          }
+        }
+      }
+    },
+    "Unsaved changes" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unsaved changes"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未保存的修改"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "尚未儲存的變更"
+          }
+        }
+      }
+    },
+    "The prompt will be saved as a device-only recovery draft; drafts are not injected or backed up." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The prompt will be saved as a device-only recovery draft; drafts are not injected or backed up."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "退出前会将提示词保存为仅本机的恢复草稿，不注入也不包含在备份中。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "離開前會將提示詞儲存為僅限本機使用的復原草稿，不會注入系統提示，也不會納入備份。"
+          }
+        }
+      }
+    },
+    "Discard edits and switch personality file?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Discard edits and switch personality file?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "丢弃当前编辑并切换人格文件？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "捨棄目前的編輯並切換人格檔案？"
+          }
+        }
+      }
+    },
+    "Save Draft & Exit" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Save Draft & Exit"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存草稿并退出"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "儲存草稿並離開"
+          }
+        }
+      }
+    },
+    "Save, cancel, or leave the editor before changing switches." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Save, cancel, or leave the editor before changing switches."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先保存、取消或完成草稿退出。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請先儲存、取消或儲存草稿後離開，再切換開關。"
+          }
+        }
+      }
+    },
+    "Could not save the local recovery draft: " : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not save the local recovery draft: "
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本机草稿保存失败："
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本機草稿儲存失敗："
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

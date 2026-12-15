@@ -573,11 +573,11 @@ class RootfsManager {
               isRealDirectoryWithoutFollowingSymlinks(dataPath),
               isRegularFileWithoutFollowingSymlinks(rootfsPath.appendingPathComponent("meta.db")) else {
             throw NSError(domain: "RootfsManager", code: 19,
-                          userInfo: [NSLocalizedDescriptionKey: "RootFS data/meta.db must be real directories/files, not symlinks"])
+                          userInfo: [NSLocalizedDescriptionKey: AppLocalized("RootFS data/meta.db must be real directories/files, not symlinks")])
         }
         guard root.hasPrefix(dataPrefix + "/"), root != dataPrefix else {
             throw NSError(domain: "RootfsManager", code: 20,
-                          userInfo: [NSLocalizedDescriptionKey: "Managed tree is outside the RootFS data directory"])
+                          userInfo: [NSLocalizedDescriptionKey: AppLocalized("Managed tree is outside the RootFS data directory")])
         }
 
         func item(at path: String) throws -> Item {
@@ -589,7 +589,7 @@ class RootfsManager {
             let kind = st.st_mode & mode_t(S_IFMT)
             guard kind == mode_t(S_IFDIR) || kind == mode_t(S_IFREG) || kind == mode_t(S_IFLNK) else {
                 throw NSError(domain: "RootfsManager", code: 21,
-                              userInfo: [NSLocalizedDescriptionKey: "Unsupported special file in managed tree: \(path)"])
+                              userInfo: [NSLocalizedDescriptionKey: String(format: AppLocalized("Unsupported special file in managed tree: %@"), path)])
             }
             return Item(linuxPath: path == dataPrefix ? "/" : String(path.dropFirst(dataPrefix.count)),
                         mode: UInt32(st.st_mode), isDirectory: kind == mode_t(S_IFDIR))
@@ -637,21 +637,21 @@ class RootfsManager {
         let dbPath = rootfsPath.appendingPathComponent("meta.db").path
         guard sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let db else {
             throw NSError(domain: "RootfsManager", code: 22,
-                          userInfo: [NSLocalizedDescriptionKey: "Could not open fakefs metadata database"])
+                          userInfo: [NSLocalizedDescriptionKey: AppLocalized("Could not open fakefs metadata database")])
         }
         defer { sqlite3_close(db) }
         guard sqlite3_exec(db, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK else {
             throw NSError(domain: "RootfsManager", code: 23,
-                          userInfo: [NSLocalizedDescriptionKey: "Could not begin fakefs metadata transaction"])
+                          userInfo: [NSLocalizedDescriptionKey: AppLocalized("Could not begin fakefs metadata transaction")])
         }
         do {
             for entry in ordered where !upsertFakefsMetadata(db: db, linuxPath: entry.linuxPath, mode: entry.mode) {
                 throw NSError(domain: "RootfsManager", code: 24,
-                              userInfo: [NSLocalizedDescriptionKey: "Could not register fakefs path \(entry.linuxPath)"])
+                              userInfo: [NSLocalizedDescriptionKey: String(format: AppLocalized("Could not register fakefs path %@"), entry.linuxPath)])
             }
             guard sqlite3_exec(db, "COMMIT", nil, nil, nil) == SQLITE_OK else {
                 throw NSError(domain: "RootfsManager", code: 25,
-                              userInfo: [NSLocalizedDescriptionKey: "Could not commit fakefs metadata transaction"])
+                              userInfo: [NSLocalizedDescriptionKey: AppLocalized("Could not commit fakefs metadata transaction")])
             }
         } catch {
             sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
@@ -945,23 +945,42 @@ enum MinisDevEnvironmentInstaller {
 
         var errorDescription: String? {
             switch self {
-            case .rootfsMissing: return "RootFS is not installed. Install it first."
-            case .activeSession: return "Stop active agent tasks and terminals before changing the build environment."
-            case .noDeviceShell: return "A RootHide device shell is required to install this device-side build environment."
-            case .requiresRootHide: return "This kit's .deb delivery target is RootHide-specific; it can only be deployed on a detected RootHide install."
-            case .kernelAlreadyBooted: return "Quit and reopen Minis before deploying or removing this environment; the Linux filesystem is already mounted."
+            case .rootfsMissing: return AppLocalized("RootFS is not installed. Install it first.")
+            case .activeSession: return AppLocalized("Stop active agent tasks and terminals before changing the build environment.")
+            case .noDeviceShell: return AppLocalized("A RootHide device shell is required to install this device-side build environment.")
+            case .requiresRootHide: return AppLocalized("This kit's .deb delivery target is RootHide-specific; it can only be deployed on a detected RootHide install.")
+            case .kernelAlreadyBooted: return AppLocalized("Quit and reopen Minis before deploying or removing this environment; the Linux filesystem is already mounted.")
             case .noSpace(let required, let available):
-                return "Not enough free space: need about \(ByteCountFormatter.string(fromByteCount: required, countStyle: .file)), have \(ByteCountFormatter.string(fromByteCount: available, countStyle: .file))."
-            case .wrongSize(let size): return "Wrong archive size (\(size) bytes). Select MinisDevOfflineKit.tar.gz, not the outer environment.zip."
-            case .checksumMismatch: return "Archive SHA-256 does not match the approved MinisDev kit. Nothing was installed."
-            case .cancelled: return "MinisDev deployment was cancelled."
-            case .targetConflict: return "The guest path /root/MinisDev already exists but is not managed by Minis. Move or back it up manually before installing."
-            case .currentAlreadyInstalled: return "This exact MinisDev kit is already deployed."
-            case .missingHostTool(let name): return "The device-side command '\(name)' is missing. Install the required RootHide host tools, then try again."
-            case .shellFailed(let output): return output.isEmpty ? "The device-side extraction command failed." : output
-            case .invalidPayload(let reason): return "The archive contents did not pass validation: \(reason)"
-            case .metadata(let reason): return "Could not register the environment in the Linux filesystem: \(reason)"
-            case .notManaged: return "Refusing to remove /root/MinisDev because it is not marked as installed by Minis."
+                return String(format: AppLocalized("Not enough free space: need about %@, have %@."),
+                              ByteCountFormatter.string(fromByteCount: required, countStyle: .file),
+                              ByteCountFormatter.string(fromByteCount: available, countStyle: .file))
+            case .wrongSize(let size):
+                return String(format: AppLocalized("Wrong archive size (%lld bytes). Select MinisDevOfflineKit.tar.gz, not the outer environment.zip."), size)
+            case .checksumMismatch: return AppLocalized("Archive SHA-256 does not match the approved MinisDev kit. Nothing was installed.")
+            case .cancelled: return AppLocalized("MinisDev deployment was cancelled.")
+            case .targetConflict: return AppLocalized("The guest path /root/MinisDev already exists but is not managed by Minis. Move or back it up manually before installing.")
+            case .currentAlreadyInstalled: return AppLocalized("This exact MinisDev kit is already deployed.")
+            case .missingHostTool(let name):
+                return String(format: AppLocalized("The device-side command '%@' is missing. Install the required RootHide host tools, then try again."), name)
+            case .shellFailed(let output):
+                // Translate our fixed diagnostics, never the shell commands or arbitrary tool output.
+                switch output {
+                case "": return AppLocalized("The device-side extraction command failed.")
+                case "Refusing: Documents does not resolve into RootHide jbroot":
+                    return AppLocalized("Refusing: Documents does not resolve into RootHide jbroot")
+                case "Refusing: hidden Downloads is a symlink":
+                    return AppLocalized("Refusing: hidden Downloads is a symlink")
+                case "Refusing: Downloads is not a directory":
+                    return AppLocalized("Refusing: Downloads is not a directory")
+                case "Hidden Downloads is not writable by the mobile user":
+                    return AppLocalized("Hidden Downloads is not writable by the mobile user")
+                default: return String(format: AppLocalized("Device command failed: %@"), output)
+                }
+            case .invalidPayload(let reason):
+                return String(format: AppLocalized("The archive contents did not pass validation: %@"), reason)
+            case .metadata(let reason):
+                return String(format: AppLocalized("Could not register the environment in the Linux filesystem: %@"), reason)
+            case .notManaged: return AppLocalized("Refusing to remove /root/MinisDev because it is not marked as installed by Minis.")
             }
         }
     }
@@ -1010,7 +1029,7 @@ enum MinisDevEnvironmentInstaller {
         guard pathExistsIncludingSymlink(owner) else { return }
         guard isRealDirectory(directory), isRegularFile(owner),
               (try? String(contentsOf: owner, encoding: .utf8)) == transactionId else {
-            throw InstallError.metadata("Refusing to remove an unowned MinisDev transaction marker")
+            throw InstallError.metadata(AppLocalized("Refusing to remove an unowned MinisDev transaction marker"))
         }
         try FileManager.default.removeItem(at: owner)
     }
@@ -1024,18 +1043,18 @@ enum MinisDevEnvironmentInstaller {
               safeChild(stage.lastPathComponent, prefix: ".MinisDev.stage-")?.standardizedFileURL.path
                 == stage.standardizedFileURL.path,
               !pathExistsIncludingSymlink(stage) else {
-            throw InstallError.metadata("Invalid or already occupied MinisDev stage path")
+            throw InstallError.metadata(AppLocalized("Invalid or already occupied MinisDev stage path"))
         }
         try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: false)
         let owner = stageOwnerURL(for: stage)
         guard !pathExistsIncludingSymlink(owner) else {
-            throw InstallError.metadata("MinisDev stage owner record already exists")
+            throw InstallError.metadata(AppLocalized("MinisDev stage owner record already exists"))
         }
         do {
             try Data(transactionId.utf8).write(to: owner, options: .atomic)
             guard isRegularFile(owner),
                   (try? String(contentsOf: owner, encoding: .utf8)) == transactionId else {
-                throw InstallError.metadata("Could not verify MinisDev stage ownership")
+                throw InstallError.metadata(AppLocalized("Could not verify MinisDev stage ownership"))
             }
         } catch {
             // Remove only the exact, empty reservation created above. If
@@ -1057,13 +1076,13 @@ enum MinisDevEnvironmentInstaller {
         guard let transactionId, UUID(uuidString: transactionId) != nil,
               name == ".MinisDev.stage-\(transactionId)",
               let stage = safeChild(name, prefix: ".MinisDev.stage-") else {
-            throw InstallError.metadata("Invalid MinisDev stage recovery identity")
+            throw InstallError.metadata(AppLocalized("Invalid MinisDev stage recovery identity"))
         }
         let owner = stageOwnerURL(for: stage)
         let stageExists = pathExistsIncludingSymlink(stage)
         guard stageExists else { return }
         guard isRealDirectory(stage) else {
-            throw InstallError.metadata("Refusing to remove a non-directory MinisDev stage")
+            throw InstallError.metadata(AppLocalized("Refusing to remove a non-directory MinisDev stage"))
         }
         if isRegularFile(owner),
            (try? String(contentsOf: owner, encoding: .utf8)) == transactionId {
@@ -1073,7 +1092,7 @@ enum MinisDevEnvironmentInstaller {
         let hasNoOwner = !pathExistsIncludingSymlink(owner)
         let isEmpty = (try? FileManager.default.contentsOfDirectory(atPath: stage.path).isEmpty) == true
         guard allowEmptyUnmarked, hasNoOwner, isEmpty else {
-            throw InstallError.metadata("Refusing to remove an unowned MinisDev stage")
+            throw InstallError.metadata(AppLocalized("Refusing to remove an unowned MinisDev stage"))
         }
         try FileManager.default.removeItem(at: stage)
     }
@@ -1232,7 +1251,7 @@ enum MinisDevEnvironmentInstaller {
                                                                  stageName: nil, backupName: backup.lastPathComponent,
                                                                  trashName: nil, transactionId: journal?.transactionId ?? UUID().uuidString))
                             guard RootfsManager.shared.removeFakefsPath(guestPath) else {
-                                throw InstallError.metadata("Could not remove failed target metadata before rollback")
+                                throw InstallError.metadata(AppLocalized("Could not remove failed target metadata before rollback"))
                             }
                             try fm.removeItem(at: targetHostURL)
                             try fm.moveItem(at: backup, to: targetHostURL)
@@ -1279,7 +1298,7 @@ enum MinisDevEnvironmentInstaller {
                 }
                 do {
                     guard RootfsManager.shared.removeFakefsPath(guestPath) else {
-                        throw InstallError.metadata("Could not remove incomplete target metadata before rollback")
+                        throw InstallError.metadata(AppLocalized("Could not remove incomplete target metadata before rollback"))
                     }
                     try fm.removeItem(at: targetHostURL)
                 }
@@ -1359,7 +1378,7 @@ enum MinisDevEnvironmentInstaller {
                             // installer marker but may have incomplete metadata.
                             do {
                                 guard RootfsManager.shared.removeFakefsPath(guestPath) else {
-                                    throw InstallError.metadata("Could not remove incomplete target metadata before rollback")
+                                    throw InstallError.metadata(AppLocalized("Could not remove incomplete target metadata before rollback"))
                                 }
                                 try fm.removeItem(at: targetHostURL)
                             }
@@ -1437,7 +1456,7 @@ enum MinisDevEnvironmentInstaller {
               isRealDirectory(targetHostURL.appendingPathComponent("v2")),
               isRealDirectory(targetHostURL.appendingPathComponent("shared/theos")),
               isRegularFile(v1), isRegularFile(v2), isRegularFile(toolchain) else {
-            return .invalidManaged("required files or directories are missing or replaced by symlinks")
+            return .invalidManaged(AppLocalized("required files or directories are missing or replaced by symlinks"))
         }
         return .installed(String(marker.archiveSHA256.prefix(12)))
     }
@@ -1517,7 +1536,7 @@ enum MinisDevEnvironmentInstaller {
             throw InstallError.kernelAlreadyBooted
         }
         guard RootfsManager.shared.hasSafeBackingStore(), isRealDirectory(rootHostURL) else {
-            throw InstallError.invalidPayload("RootFS backing store is missing or contains a symlinked directory")
+            throw InstallError.invalidPayload(AppLocalized("RootFS backing store is missing or contains a symlinked directory"))
         }
         recoverInterruptedOperations()
         guard RootfsManager.shared.isInstalled else { throw InstallError.rootfsMissing }
@@ -1557,13 +1576,13 @@ enum MinisDevEnvironmentInstaller {
             + (targetAlreadyExists ? expandedTreeBytes : 0) + 128 * 1024 * 1024
         guard free >= required else { throw InstallError.noSpace(required: required, available: free) }
 
-        progress("Verifying SHA-256…")
+        progress(AppLocalized("Verifying SHA-256…"))
         guard try sha256(of: sourceURL, progress: { _ in }, isCancelled: { handle.isCancelled }) == archiveSHA256 else {
             throw InstallError.checksumMismatch
         }
         guard !DeviceEnvironmentInfo.shared.isSandboxed else { throw InstallError.noDeviceShell }
 
-        progress("Checking the active RootHide Downloads destination…")
+        progress(AppLocalized("Checking the active RootHide Downloads destination…"))
         let downloadsSetup = "set -eu; "
             + "P=$(readlink -f /var/mobile/Documents); "
             + "case \"$P\" in "
@@ -1579,7 +1598,7 @@ enum MinisDevEnvironmentInstaller {
             throw InstallError.shellFailed(downloadsResult.output.trimmingCharacters(in: .whitespacesAndNewlines))
         }
 
-        progress("Checking device-side build tools (no packages will be installed)…")
+        progress(AppLocalized("Checking device-side build tools (no packages will be installed)…"))
         // Shared native tools run on iOS through minis-device. The v2 build
         // brings its own Alpine clang/make/perl/xz runtime, whereas v1 invokes
         // the shared Theos Makefiles directly from the device shell and may
@@ -1614,11 +1633,11 @@ enum MinisDevEnvironmentInstaller {
         guard Self.isRealDirectory(RootfsManager.shared.rootfsPath),
               Self.isRealDirectory(RootfsManager.shared.dataPath),
               Self.isRegularFile(RootfsManager.shared.rootfsPath.appendingPathComponent("meta.db")) else {
-            throw InstallError.invalidPayload("RootFS data/meta.db must be real directories/files, not symlinks")
+            throw InstallError.invalidPayload(AppLocalized("RootFS data/meta.db must be real directories/files, not symlinks"))
         }
         if pathExistsIncludingSymlink(rootHostURL) {
             guard isRealDirectory(rootHostURL) else {
-                throw InstallError.invalidPayload("RootFS /root is not a real directory")
+                throw InstallError.invalidPayload(AppLocalized("RootFS /root is not a real directory"))
             }
         } else {
             try fm.createDirectory(at: rootHostURL, withIntermediateDirectories: false)
@@ -1674,7 +1693,7 @@ enum MinisDevEnvironmentInstaller {
             if committed { try? fm.removeItem(at: backup) }
         }
 
-        progress("Extracting the verified MinisDev tar stream…")
+        progress(AppLocalized("Extracting the verified MinisDev tar stream…"))
         let archivePath = DeviceShellExecutor.shellQuote(sourceURL.path)
         let stagePath = DeviceShellExecutor.shellQuote(stage.path)
         let innerTarURL = stage.appendingPathComponent(".MinisDev.payload.tar")
@@ -1691,9 +1710,9 @@ enum MinisDevEnvironmentInstaller {
         let innerSize = (innerAttrs[.size] as? NSNumber)?.int64Value ?? -1
         guard innerSize == innerTarByteCount,
               try sha256(of: innerTarURL, progress: { _ in }, isCancelled: { handle.isCancelled }) == innerTarSHA256 else {
-            throw InstallError.invalidPayload("inner MinisDev.tar checksum/size mismatch")
+            throw InstallError.invalidPayload(AppLocalized("inner MinisDev.tar checksum/size mismatch"))
         }
-        progress("Inner MinisDev.tar SHA-256 verified; extracting files…")
+        progress(AppLocalized("Inner MinisDev.tar SHA-256 verified; extracting files…"))
         let expandPayload = "set -eu; tar -xf \(innerTarPath) -C \(stagePath) --strip-components=1; rm -f -- \(innerTarPath); "
             + "test -x \(stagePath)/v1/build-project.sh; "
             + "test -f \(stagePath)/v2/build-v2.py; "
@@ -1704,24 +1723,24 @@ enum MinisDevEnvironmentInstaller {
         }
         stageExists = true
 
-        progress("Verifying build toolchain and entry points…")
+        progress(AppLocalized("Verifying build toolchain and entry points…"))
         let requiredFiles = ["v1/build-project.sh", "v2/build-v2.py", "v2/toolchain.tar.gz",
                              "shared/theos/makefiles/common.mk", "shared/theos/sdks/iPhoneOS16.4.sdk"]
         for relative in requiredFiles where !fm.fileExists(atPath: stage.appendingPathComponent(relative).path) {
-            throw InstallError.invalidPayload("missing \(relative)")
+            throw InstallError.invalidPayload(String(format: AppLocalized("missing %@"), relative))
         }
         let toolchain = stage.appendingPathComponent("v2/toolchain.tar.gz")
         let toolchainSize = (try fm.attributesOfItem(atPath: toolchain.path)[.size] as? NSNumber)?.int64Value ?? -1
         guard toolchainSize == expectedToolchainBytes,
               try sha256(of: toolchain, progress: { _ in }, isCancelled: { handle.isCancelled }) == toolchainSHA256 else {
-            throw InstallError.invalidPayload("v2 toolchain checksum mismatch")
+            throw InstallError.invalidPayload(AppLocalized("v2 toolchain checksum mismatch"))
         }
         guard (try? fm.destinationOfSymbolicLink(atPath: stage.appendingPathComponent("theos").path)) == "shared/theos",
               (try? fm.destinationOfSymbolicLink(atPath: stage.appendingPathComponent("build-project.sh").path)) == "v1/build-project.sh" else {
-            throw InstallError.invalidPayload("compatibility symlinks do not match")
+            throw InstallError.invalidPayload(AppLocalized("compatibility symlinks do not match"))
         }
 
-        progress("Adapting v2 to use the RootFS-local Theos and dynamic RootHide output…")
+        progress(AppLocalized("Adapting v2 to use the RootFS-local Theos and dynamic RootHide output…"))
         try adaptV2EntryPoint(at: stage.appendingPathComponent("v2/build-v2.py"))
         try writeRootfsIntegrationGuide(at: stage)
 
@@ -1730,7 +1749,7 @@ enum MinisDevEnvironmentInstaller {
                                    missingHostTools: missingHostTools, installedAt: Date())
         try JSONEncoder().encode(marker).write(to: stage.appendingPathComponent(markerName), options: .atomic)
 
-        progress("Registering executable and symlink metadata in RootFS…")
+        progress(AppLocalized("Registering executable and symlink metadata in RootFS…"))
         if pathExistsIncludingSymlink(targetHostURL) {
             guard replacingManaged, hasManagedMarker(at: targetHostURL) else { throw InstallError.targetConflict }
             try Self.writeJournal(TransactionJournal(phase: .prepared, stageName: stage.lastPathComponent,
@@ -1739,7 +1758,7 @@ enum MinisDevEnvironmentInstaller {
             // Make target deletion and its fakefs index removal one ordered
             // operation: if sqlite cleanup fails, the original tree stays put.
             guard RootfsManager.shared.removeFakefsPath(guestPath) else {
-                throw InstallError.metadata("Could not clear current target metadata before replacement")
+                throw InstallError.metadata(AppLocalized("Could not clear current target metadata before replacement"))
             }
             try fm.moveItem(at: targetHostURL, to: backup)
             oldMoved = true
@@ -1765,7 +1784,7 @@ enum MinisDevEnvironmentInstaller {
                 // rows were deleted transactionally. If this fails, retain
                 // both physical trees and the .targetMoved journal for recovery.
                 guard RootfsManager.shared.removeFakefsPath(guestPath) else {
-                    throw InstallError.metadata("Could not clear failed target fakefs metadata")
+                    throw InstallError.metadata(AppLocalized("Could not clear failed target fakefs metadata"))
                 }
                 try fm.removeItem(at: targetHostURL)
                 if oldMoved {
@@ -1802,7 +1821,7 @@ enum MinisDevEnvironmentInstaller {
             throw InstallError.kernelAlreadyBooted
         }
         guard RootfsManager.shared.hasSafeBackingStore(), isRealDirectory(rootHostURL) else {
-            throw InstallError.invalidPayload("RootFS backing store is missing or contains a symlinked directory")
+            throw InstallError.invalidPayload(AppLocalized("RootFS backing store is missing or contains a symlinked directory"))
         }
         recoverInterruptedOperations()
         switch state() {
@@ -1817,7 +1836,7 @@ enum MinisDevEnvironmentInstaller {
                                                  transactionId: transaction))
         guard RootfsManager.shared.removeFakefsPath(guestPath) else {
             try? Self.writeJournal(nil)
-            throw InstallError.metadata("Could not clear fakefs metadata before removing the managed tree")
+            throw InstallError.metadata(AppLocalized("Could not clear fakefs metadata before removing the managed tree"))
         }
         try fm.moveItem(at: targetHostURL, to: trash)
         do {
@@ -1905,7 +1924,7 @@ enum MinisDevEnvironmentInstaller {
     private static func adaptV2EntryPoint(at url: URL) throws {
         var source = try String(contentsOf: url, encoding: .utf8)
         guard source.components(separatedBy: "import re\n").count == 2 else {
-            throw InstallError.invalidPayload("unexpected v2 script imports")
+            throw InstallError.invalidPayload(AppLocalized("unexpected v2 script imports"))
         }
         source = source.replacingOccurrences(of: "import re\n", with: "import re\nimport shutil\n")
 
@@ -1914,7 +1933,7 @@ enum MinisDevEnvironmentInstaller {
                        help='compatibility path; environment name is resolved under the active RootHide jbroot')
         """
         guard source.components(separatedBy: obsoleteDeviceRootOption).count == 2 else {
-            throw InstallError.invalidPayload("v2 legacy device-root option was not recognized")
+            throw InstallError.invalidPayload(AppLocalized("v2 legacy device-root option was not recognized"))
         }
         source = source.replacingOccurrences(of: obsoleteDeviceRootOption, with: "")
 
@@ -1922,7 +1941,7 @@ enum MinisDevEnvironmentInstaller {
         let end = "def transfer_path(path):\n"
         guard let startRange = source.range(of: begin),
               let endRange = source.range(of: end, range: startRange.lowerBound..<source.endIndex) else {
-            throw InstallError.invalidPayload("v2 path-discovery block was not recognized")
+            throw InstallError.invalidPayload(AppLocalized("v2 path-discovery block was not recognized"))
         }
         let replacement = #"""
         rootfs_environment = Path(__file__).resolve().parent.parent
@@ -1986,20 +2005,20 @@ enum MinisDevEnvironmentInstaller {
                                 ignore=ignore_template_backlinks)
         """#
         guard source.components(separatedBy: old_copy).count == 2 else {
-            throw InstallError.invalidPayload("v2 Theos transfer block was not recognized")
+            throw InstallError.invalidPayload(AppLocalized("v2 Theos transfer block was not recognized"))
         }
         source = source.replacingOccurrences(of: old_copy, with: new_copy)
 
         let envNeedle = "MINIS_PHONE_THEOS=phone_theos,"
         guard source.components(separatedBy: envNeedle).count == 2 else {
-            throw InstallError.invalidPayload("v2 environment export block was not recognized")
+            throw InstallError.invalidPayload(AppLocalized("v2 environment export block was not recognized"))
         }
         source = source.replacingOccurrences(of: envNeedle,
                                              with: "MINIS_PHONE_THEOS=phone_theos,\n                   MINIS_PHONE_ROOT=phone_root,")
 
         let uidNeedle = "        env = dict(os.environ, THEOS_V2_HOME=str(stage / 'theos'),\n"
         guard source.components(separatedBy: uidNeedle).count == 2 else {
-            throw InstallError.invalidPayload("v2 environment setup block was not recognized")
+            throw InstallError.invalidPayload(AppLocalized("v2 environment setup block was not recognized"))
         }
         let uidPatch = #"""
                 device_uid = subprocess.run(['minis-device', 'set -eu; id -u'],
@@ -2011,7 +2030,7 @@ enum MinisDevEnvironmentInstaller {
         source = source.replacingOccurrences(of: uidNeedle, with: uidPatch)
         let uidEnvNeedle = "                   MINIS_PHONE_ROOT=phone_root,\n"
         guard source.components(separatedBy: uidEnvNeedle).count == 2 else {
-            throw InstallError.invalidPayload("v2 device environment export was not recognized")
+            throw InstallError.invalidPayload(AppLocalized("v2 device environment export was not recognized"))
         }
         source = source.replacingOccurrences(of: uidEnvNeedle,
                                              with: uidEnvNeedle + "                   MINIS_DEVICE_UID=device_uid,\n")
@@ -2021,7 +2040,7 @@ enum MinisDevEnvironmentInstaller {
                     archive.extractall(stage, filter='data')
         """
         guard source.components(separatedBy: toolNeedle).count == 2 else {
-            throw InstallError.invalidPayload("v2 toolchain setup block was not recognized")
+            throw InstallError.invalidPayload(AppLocalized("v2 toolchain setup block was not recognized"))
         }
         let toolPatch = #"""
                 with tarfile.open(bundle) as archive:
@@ -2050,7 +2069,7 @@ enum MinisDevEnvironmentInstaller {
 
         let outputNeedle = "        commands = ['set -eu', 'D=' + shlex.quote(phone_downloads), 'test -d \"$D\"']\n"
         guard source.components(separatedBy: outputNeedle).count == 2 else {
-            throw InstallError.invalidPayload("v2 final package transfer block was not recognized")
+            throw InstallError.invalidPayload(AppLocalized("v2 final package transfer block was not recognized"))
         }
         let outputPatch = #"""
                 commands = [

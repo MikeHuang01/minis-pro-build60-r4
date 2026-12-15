@@ -340,7 +340,7 @@ extension CollectionViewMessageListV3.Coordinator {
         /// Text below `firstSeedMinChars` is cheap to build twice and keeps
         /// the measured path. The text column is the block's frame inside
         /// BridgedAssistantBlockV3 (16 pt padding each side, capped at
-        /// `maxWidth`), and AssistantBlockView adds 2 pt above and below.
+        /// `maxWidth`), plus the copy action and 2 pt above and below.
         private func firstDisplaySeed(for item: MessageListItem, messages: [ChatMessage],
                                       collectionWidth: CGFloat, maxWidth: CGFloat) -> CGFloat? {
             guard case .assistantBlock(let msgId, let blockId) = item,
@@ -366,7 +366,7 @@ extension CollectionViewMessageListV3.Coordinator {
                     b: Double(height), note: "blk=\(blockId.uuidString.prefix(8)) len=\(block.content.count) w=\(Int(textWidth))")
             }
             #endif
-            return height + 4
+            return AssistantTextCopy.cellHeight(markdownHeight: height, content: block.content)
         }
 
         private static let firstSeedMinChars = 200

@@ -111,24 +111,24 @@ struct SessionRow: View, Equatable {
     // sessionsByIdCache fix, the HangDetector scroll stack still showed
     // AGGraphSetOutputValue → ChatSession.== recursion: it was THIS row's
     // whole-struct input being compared per transaction × visible rows.
-    // Comparing only the rendered fields (all short) collapses that to a handful
-    // of cheap, short-circuiting comparisons. The @ObservedObject trackers below
+    // Reject changed metadata / activity before touching potentially long
+    // titles and previews. The @ObservedObject trackers below
     // still drive in-place re-eval on running/lock/font changes (Equatable only
     // gates the parent-push path, not observed-object invalidation).
     static func == (lhs: SessionRow, rhs: SessionRow) -> Bool {
         lhs.session.id == rhs.session.id
-            && lhs.session.title == rhs.session.title
-            && lhs.session.lastMessage == rhs.session.lastMessage
             && lhs.session.updatedAt == rhs.session.updatedAt
             && lhs.session.pinnedAt == rhs.session.pinnedAt
             && lhs.session.category == rhs.session.category
             && lhs.session.source == rhs.session.source
             && lhs.session.remoteDeviceId == rhs.session.remoteDeviceId
             && lhs.isHighlighted == rhs.isHighlighted
-            && lhs.highlightQuery == rhs.highlightQuery
-            && lhs.matchSnippet == rhs.matchSnippet
             && lhs.isActiveOverride == rhs.isActiveOverride
             && lhs.isSuspendedOverride == rhs.isSuspendedOverride
+            && ChatSession.sameDisplayText(lhs.highlightQuery, rhs.highlightQuery)
+            && ChatSession.sameDisplayText(lhs.matchSnippet, rhs.matchSnippet)
+            && ChatSession.sameDisplayText(lhs.session.title, rhs.session.title)
+            && ChatSession.sameDisplayText(lhs.session.lastMessage, rhs.session.lastMessage)
     }
 
     let session: ChatSession

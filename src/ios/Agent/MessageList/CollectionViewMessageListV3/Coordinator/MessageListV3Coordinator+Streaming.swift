@@ -19,23 +19,64 @@ import UIKit
 import Combine
 import UniformTypeIdentifiers
 
+// For level-triggered UI invalidations only: the consumer reads live state
+// on main. Do not use for events with individual payloads or ordered edges.
+enum MessageListRefresh {
+    private final class Gate {
+        private let lock = NSLock()
+        private var pending = false
+
+        func claim() -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            guard !pending else { return false }
+            pending = true
+            return true
+        }
+
+        func release() {
+            lock.lock(); defer { lock.unlock() }
+            pending = false
+        }
+    }
+
+    static func coalesced<P: Publisher>(_ input: P) -> AnyPublisher<Void, Never> where P.Failure == Never {
+        // Each subscription gets its own gate, even for the same publisher.
+        // Drop the payload before scheduling; reopen BEFORE the downstream
+        // callback so a reentrant write always schedules a trailing pass.
+        Deferred {
+            let gate = Gate()
+            return input.filter { _ in gate.claim() }
+                .map { _ in () }
+                .receive(on: DispatchQueue.main)
+                .handleEvents(receiveOutput: { _ in gate.release() })
+        }.eraseToAnyPublisher()
+    }
+}
+
 extension CollectionViewMessageListV3.Coordinator {
 
         // MARK: - Streaming Subscription
 
         func subscribeToLastMessage(_ message: ChatMessage?) {
-            guard let message, message.id != lastMessageId else { return }
-            lastMessageId = message.id
+            if let message, message === lastSubscribedMessage { return }
+            lastSubscribedMessage = message
             lastMessageSub?.cancel()
+            lastMessageSub = nil
             lastMessageBlockCountSub?.cancel()
+            lastMessageBlockCountSub = nil
 
+            guard let message else { return }
             guard vm?.isProcessing == true else { return }
 
-            // Watch objectWillChange for content updates (text streaming)
-            lastMessageSub = message.objectWillChange
-                .receive(on: DispatchQueue.main)
+            // [T-ios-stream-diff-hotpath] Collapse token/property bursts before
+            // they enqueue one callback per change onto the main queue. The
+            // consumer reads live state on the very next queue turn, with no
+            // additional timer; the independent block-count publisher below
+            // continues to rebuild the snapshot when row identity changes.
+            lastMessageSub = MessageListRefresh.coalesced(message.objectWillChange)
                 .sink { [weak self, weak message] _ in
-                    guard let self else { return }
+                    guard let self, let message,
+                          message === self.lastSubscribedMessage else { return }
                     guard self.vm?.isProcessing == true else {
                         // [DIAG-SUB-END] Streaming ended — this is the last
                         // objectWillChange notification. Cancel subs and do final flush.
@@ -92,8 +133,10 @@ extension CollectionViewMessageListV3.Coordinator {
                 .removeDuplicates()
                 .receive(on: DispatchQueue.main)
                 .dropFirst()
-                .sink { [weak self] count in
-                    guard let self, let msgs = self.vm?.messages else { return }
+                .sink { [weak self, weak message] count in
+                    guard let self, let message,
+                          message === self.lastSubscribedMessage,
+                          let msgs = self.vm?.messages else { return }
                     if self.vm?.streamingUIUpdatesSuspended == true {
                         // [PendingSnap] Deferring snapshot rebuild while suspended;
                         // blocks added now (count) won't get cells until a flush.

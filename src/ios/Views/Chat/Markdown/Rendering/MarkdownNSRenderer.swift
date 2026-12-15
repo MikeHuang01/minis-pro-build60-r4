@@ -301,10 +301,14 @@ final class MarkdownNSRenderer {
         var hasher = Hasher()
         hasher.combine(trimmed)
         hasher.combine(language)
+        hasher.combine(quoteDepth)
+        hasher.combine(theme.baseFontSize)
         let contentHash = hasher.finalize()
 
         let attachment: CodeBlockAttachment
-        if let cached = codeBlockAttachmentCache[idx], codeBlockContentHashes[idx] == contentHash {
+        if let cached = codeBlockAttachmentCache[idx], codeBlockContentHashes[idx] == contentHash,
+           cached.quoteDepth == quoteDepth, cached.theme.baseFontSize == theme.baseFontSize,
+           cached.language == language, cached.code.utf8.elementsEqual(trimmed.utf8) {
             // Exact same content — reuse object so TextKit skips attachmentBounds recalc
             cached.blockIndex = idx
             attachment = cached

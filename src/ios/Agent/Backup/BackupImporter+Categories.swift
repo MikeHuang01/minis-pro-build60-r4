@@ -48,7 +48,18 @@ extension BackupImporter {
         let liveDirs: [URL]
         switch category {
         case .sharedFiles: liveDirs = [AIChatViewModel.minisSharedPersistentDir]
-        case .memory: liveDirs = [AIChatViewModel.minisMemoryPersistentDir]
+        case .memory:
+            // Snapshot both roots, including the empty-directory case. Replacing
+            // an empty copy removes a library created by an interrupted restore
+            // without rolling back any unrelated private settings.
+            liveDirs = [AIChatViewModel.minisMemoryPersistentDir, SoulPersonalityLibrary.directory]
+            for root in liveDirs {
+                try fm.createDirectory(at: root, withIntermediateDirectories: true)
+                let attrs = try fm.attributesOfItem(atPath: root.path)
+                guard attrs[.type] as? FileAttributeType == .typeDirectory else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+            }
         case .mcpServers: liveDirs = [MCPStore.syncFileURL.deletingLastPathComponent()]
         // [review B3] Providers had NO rollback at all. It is a single JSON
         // file rather than a directory, so it is snapshotted via a dedicated
@@ -88,7 +99,7 @@ extension BackupImporter {
             try fm.copyItem(at: live, to: saved)
             // Record where this came from, so a launch-time reconcile after a
             // crash can restore it without re-deriving the mapping.
-            try? Data(live.path.utf8).write(
+            try Data(live.path.utf8).write(
                 to: saved.appendingPathComponent(".live-path"), options: .atomic)
             snap.directories.append((live: live, saved: saved))
         }
@@ -339,9 +350,21 @@ extension BackupImporter {
         let dst = AIChatViewModel.minisMemoryPersistentDir
         try fm.createDirectory(at: dst, withIntermediateDirectories: true)
 
+        // The private library is an optional, versioned record. Preflight it
+        // before the first write to either live memory store. Unknown versions
+        // and malformed rows fail the category so its cross-container snapshot
+        // can restore both sides together.
+        let libraryURL = src.appendingPathComponent(SoulPersonalityLibrary.backupName)
+        let incomingLibrary: SoulPersonalityLibrary?
+        if fm.fileExists(atPath: libraryURL.path) {
+            incomingLibrary = try SoulPersonalityLibrary.read(from: libraryURL)
+        } else {
+            incomingLibrary = nil // older packages remain valid and do not clear local data
+        }
+
         // [T-soul-icon-sidecar] Mirror the exporter: the icon sidecar is not a
         // .md file but must restore with the persona it belongs to.
-        for name in (try? fm.contentsOfDirectory(atPath: src.path)) ?? []
+        for name in try fm.contentsOfDirectory(atPath: src.path)
         where name.hasSuffix(".md") || name == SoulIconImage.sidecarName {
             let from = src.appendingPathComponent(name)
             let to = dst.appendingPathComponent(name)
@@ -361,13 +384,15 @@ extension BackupImporter {
                 report.skipped += 1
                 continue
             }
-            try? fm.removeItem(at: to)
-            do {
-                try fm.copyItem(at: from, to: to)
-                report.imported += 1
-            } catch {
-                report.unreadable += 1
-            }
+            try Data(contentsOf: from).write(to: to, options: .atomic)
+            report.imported += 1
+        }
+
+        // Optional in older backups. Decode and validate before merging: never
+        // copy package bytes verbatim into the private settings directory.
+        if let incomingLibrary {
+            if try await incomingLibrary.restore() { report.imported += 1 }
+            else { report.skipped += 1 }
         }
 
         // SOUL.md is cached in memory; a raw file write leaves that cache stale

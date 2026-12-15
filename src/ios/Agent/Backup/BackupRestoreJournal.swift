@@ -42,8 +42,9 @@ enum BackupRestoreJournal {
     }
 
     /// Every rollback staging directory currently on disk.
-    static func allStagingRoots() -> [URL] {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: supportDir.path)) ?? []
+    static func allStagingRoots() throws -> [URL] {
+        guard FileManager.default.fileExists(atPath: supportDir.path) else { return [] }
+        let names = try FileManager.default.contentsOfDirectory(atPath: supportDir.path)
         return names.filter { $0.hasPrefix("rollback") }
             .map { supportDir.appendingPathComponent($0, isDirectory: true) }
     }
@@ -52,9 +53,34 @@ enum BackupRestoreJournal {
         var backupId: String
         var startedAt: Date
         var categories: [String]
+        var failedCategories: [String] = []
+        var completedCategories: [String] = []
+
+        private enum CodingKeys: String, CodingKey {
+            case backupId, startedAt, categories, failedCategories, completedCategories
+        }
+
+        init(backupId: String, startedAt: Date, categories: [String],
+             failedCategories: [String] = [], completedCategories: [String] = []) {
+            self.backupId = backupId
+            self.startedAt = startedAt
+            self.categories = categories
+            self.failedCategories = failedCategories
+            self.completedCategories = completedCategories
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            backupId = try container.decode(String.self, forKey: .backupId)
+            startedAt = try container.decode(Date.self, forKey: .startedAt)
+            categories = try container.decode([String].self, forKey: .categories)
+            failedCategories = try container.decodeIfPresent([String].self, forKey: .failedCategories) ?? []
+            completedCategories = try container.decodeIfPresent([String].self, forKey: .completedCategories) ?? []
+        }
     }
 
-    static func begin(backupId: String, categories: [String]) {
+    @discardableResult
+    static func begin(backupId: String, categories: [String]) -> Bool {
         do {
             try FileManager.default.createDirectory(at: supportDir,
                                                     withIntermediateDirectories: true)
@@ -62,10 +88,10 @@ enum BackupRestoreJournal {
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
             try encoder.encode(marker).write(to: markerURL, options: .atomic)
+            return true
         } catch {
-            // A missing marker degrades crash reporting, not correctness — the
-            // restore itself should still proceed.
-            logger.warning("[Restore] couldn't write in-progress marker: \(error.localizedDescription)")
+            logger.error("[Restore] couldn't write in-progress marker; refusing to restore: \(error.localizedDescription)")
+            return false
         }
     }
 
@@ -73,8 +99,39 @@ enum BackupRestoreJournal {
     ///
     /// Scoped to `runId` so a concurrent restore's staging survives (I3).
     static func finish(runId: String) {
+        guard let marker = interrupted(), marker.failedCategories.isEmpty else { return }
         try? FileManager.default.removeItem(at: markerURL)
         try? FileManager.default.removeItem(at: stagingRoot(runId: runId))
+    }
+
+    /// A category import may fail after partially modifying a live directory.
+    /// Keep its marker and *all* rollback payloads unless rollback succeeded;
+    /// the next launch can retry from these persistent snapshots.
+    static func finish(runId: String, preservingRecovery: Bool) {
+        guard !preservingRecovery else { return }
+        finish(runId: runId)
+    }
+
+    /// Mark precisely which categories could not be restored in-process.
+    /// Other categories may be committed and must not be rolled back on next
+    /// launch; this list scopes reconciliation to the failed subset.
+    static func markRecoveryNeeded(_ categories: Set<String>) throws {
+        guard var marker = interrupted() else { throw CocoaError(.fileReadCorruptFile) }
+        marker.failedCategories = Array(Set(marker.failedCategories).union(categories)).sorted()
+        try write(marker)
+    }
+
+    static func markCategoryCompleted(_ category: String) throws {
+        guard var marker = interrupted() else { throw CocoaError(.fileReadCorruptFile) }
+        marker.completedCategories = Array(Set(marker.completedCategories).union([category])).sorted()
+        marker.failedCategories.removeAll { $0 == category }
+        try write(marker)
+    }
+
+    private static func write(_ marker: Marker) throws {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        try encoder.encode(marker).write(to: markerURL, options: .atomic)
     }
 
     /// A restore that never completed, if any.
@@ -95,7 +152,16 @@ enum BackupRestoreJournal {
     /// corruption, and re-running the same restore converges.
     @discardableResult
     static func reconcileAtLaunch() -> Marker? {
+        let fm = FileManager.default
+        let markerExists = fm.fileExists(atPath: markerURL.path)
         guard let marker = interrupted() else {
+            // A present-but-undecodable marker is not evidence of a clean
+            // restore. Keep both it and the snapshots for diagnostics/manual
+            // recovery rather than sweeping the only rollback data.
+            if markerExists {
+                logger.error("[Restore] recovery marker is unreadable; preserving rollback snapshots")
+                return nil
+            }
             // No marker, but staging can still be here: a restore that died
             // before writing the marker, or after clearing it, leaves rollback
             // directories nothing will ever look at again. They hold full
@@ -105,9 +171,14 @@ enum BackupRestoreJournal {
             // Safe to delete precisely BECAUSE there is no marker: the marker
             // is what says a restore is mid-flight and its snapshots are still
             // needed. Without one there is nothing to roll back to.
-            let fm = FileManager.default
+            let roots: [URL]
+            do { roots = try allStagingRoots() }
+            catch {
+                logger.error("[Restore] couldn't enumerate recovery snapshots; preserving data: \(error.localizedDescription)")
+                return nil
+            }
             var swept = 0
-            for root in allStagingRoots() {
+            for root in roots {
                 let bytes = (try? root.resourceValues(forKeys: [.totalFileAllocatedSizeKey]))?
                     .totalFileAllocatedSize ?? 0
                 try? fm.removeItem(at: root)
@@ -121,12 +192,62 @@ enum BackupRestoreJournal {
         }
         logger.error("[Restore] previous restore did NOT complete: backupId=\(marker.backupId) startedAt=\(marker.startedAt) categories=\(marker.categories.joined(separator: ","))")
 
+        let roots: [URL]
+        do { roots = try allStagingRoots() }
+        catch {
+            logger.error("[Restore] couldn't enumerate recovery snapshots; preserving marker: \(error.localizedDescription)")
+            return marker
+        }
+        let complete = reconcileSnapshots(for: marker, stagingRoots: roots)
+        if complete {
+            try? fm.removeItem(at: markerURL)
+        }
+        return marker
+    }
+
+    /// Reconcile all saved directory/file snapshots. A failed or incomplete
+    /// snapshot preserves every stage root, so retry after relaunch remains
+    /// possible even if another root was already restored.
+    @discardableResult
+    static func reconcileSnapshots(for marker: Marker, stagingRoots: [URL]) -> Bool {
         let fm = FileManager.default
-        var restored = 0
+        var complete = true
         // Sweep EVERY staging root, not just one: roots are per-run now, and a
         // crash can leave more than one behind.
-        for root in allStagingRoots() {
-            for name in (try? fm.contentsOfDirectory(atPath: root.path)) ?? [] {
+        let recoveryCategories = marker.failedCategories.isEmpty
+            ? Set(marker.categories).subtracting(marker.completedCategories)
+            : Set(marker.failedCategories)
+        if recoveryCategories.isEmpty {
+            for root in stagingRoots { try? fm.removeItem(at: root) }
+            return true
+        }
+        for root in stagingRoots {
+            guard fm.fileExists(atPath: root.path) else { continue }
+            let names: [String]
+            do { names = try fm.contentsOfDirectory(atPath: root.path) }
+            catch { complete = false; continue }
+            let containsFailedSnapshot = names.contains { filename in
+                if filename.hasSuffix(Self.fileSnapshotSidecarSuffix) {
+                    let live = root.appendingPathComponent(String(filename.dropLast(Self.fileSnapshotSidecarSuffix.count)))
+                    guard let path = try? String(contentsOf: root.appendingPathComponent(filename), encoding: .utf8) else { return false }
+                    let leaf = URL(fileURLWithPath: path).lastPathComponent
+                    return recoveryCategories.contains("providers") && leaf == "provider-config.json"
+                        || recoveryCategories.contains("memory") && leaf == "soul-personalities-v1.json"
+                }
+                guard let data = try? Data(contentsOf: root.appendingPathComponent(filename, isDirectory: true).appendingPathComponent(".live-path")),
+                      let path = String(data: data, encoding: .utf8) else { return false }
+                let live = URL(fileURLWithPath: path).lastPathComponent
+                return recoveryCategories.contains(where: { category in
+                    filename == "\(category)-\(live)"
+                })
+            }
+            if !containsFailedSnapshot {
+                // This run's committed snapshots are not part of the failed
+                // category set and must not be rolled back.
+                try? fm.removeItem(at: root)
+                continue
+            }
+            for name in names {
                 let saved = root.appendingPathComponent(name, isDirectory: true)
 
                 // [review I4] File-backed snapshots (providers' single
@@ -138,16 +259,18 @@ enum BackupRestoreJournal {
                 // protection together than either appeared to alone.
                 if name.hasSuffix(Self.fileSnapshotSidecarSuffix) {
                     guard let livePath = try? String(contentsOf: saved, encoding: .utf8),
-                          !livePath.isEmpty else { continue }
+                          !livePath.isEmpty else { complete = false; continue }
+                    let liveLeaf = URL(fileURLWithPath: livePath).lastPathComponent
+                    let snapshotCategory = liveLeaf == "provider-config.json"
+                        ? "providers"
+                        : (liveLeaf == SoulPersonalityLibrary.backupName ? "memory" : nil)
+                    guard let snapshotCategory, recoveryCategories.contains(snapshotCategory) else { continue }
                     let payload = root.appendingPathComponent(
                         String(name.dropLast(Self.fileSnapshotSidecarSuffix.count)))
-                    guard fm.fileExists(atPath: payload.path) else { continue }
+                    guard fm.fileExists(atPath: payload.path) else { complete = false; continue }
                     let live = URL(fileURLWithPath: livePath)
-                    if fm.fileExists(atPath: live.path) {
-                        if (try? fm.replaceItemAt(live, withItemAt: payload)) != nil { restored += 1 }
-                    } else if (try? fm.moveItem(at: payload, to: live)) != nil {
-                        restored += 1
-                    }
+                    do { try restoreFileSnapshot(payload: payload, onto: live) }
+                    catch { complete = false }
                     continue
                 }
 
@@ -156,19 +279,63 @@ enum BackupRestoreJournal {
                 // have to re-derive it.
                 guard let liveData = try? Data(contentsOf: saved.appendingPathComponent(".live-path")),
                       let livePath = String(data: liveData, encoding: .utf8), !livePath.isEmpty
-                else { continue }
+                else {
+                    // Directory copies are captured before their category is
+                    // allowed to mutate any live file. A directory with no
+                    // ownership marker therefore represents an incomplete
+                    // pre-write snapshot; discarding that partial copy is safe.
+                    let attributes = try? fm.attributesOfItem(atPath: saved.path)
+                    guard attributes?[.type] as? FileAttributeType == .typeDirectory else {
+                        complete = false
+                        continue
+                    }
+                    do { try fm.removeItem(at: saved) }
+                    catch { complete = false }
+                    continue
+                }
                 let live = URL(fileURLWithPath: livePath)
-                if (try? atomicReplace(directory: saved, onto: live)) != nil { restored += 1 }
+                guard recoveryCategories.contains(where: { name == "\($0)-\(live.lastPathComponent)" }) else {
+                    continue
+                }
+                do { try atomicReplace(directory: saved, onto: live) }
+                catch { complete = false }
             }
-            try? fm.removeItem(at: root)
         }
-        logger.info("[Restore] launch reconcile: restored \(restored) snapshot(s)")
-        try? fm.removeItem(at: markerURL)
-        return marker
+        if complete {
+            for root in stagingRoots { try? fm.removeItem(at: root) }
+            marker.completedCategories = Array(Set(marker.completedCategories).union(recoveryCategories)).sorted()
+            marker.failedCategories.subtract(recoveryCategories)
+            do { try write(marker) }
+            catch {
+                logger.error("[Restore] could not update category journal: \(error.localizedDescription)")
+                return false
+            }
+            logger.info("[Restore] launch reconcile completed for backup \(marker.backupId)")
+        } else {
+            logger.error("[Restore] recovery incomplete; preserving remaining rollback snapshots")
+        }
+        return complete
     }
 
     /// Suffix for the sidecar that records a FILE snapshot's live target.
     static let fileSnapshotSidecarSuffix = ".live-path-of"
+
+    /// Restore a file snapshot without consuming its payload. Keeping the
+    /// original means recovery can retry if the process dies while restoring a
+    /// later file/category in the same run.
+    private static func restoreFileSnapshot(payload: URL, onto live: URL) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: live.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let staged = live.deletingLastPathComponent()
+            .appendingPathComponent(".restore-file-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: staged) }
+        try fm.copyItem(at: payload, to: staged)
+        if fm.fileExists(atPath: live.path) {
+            _ = try fm.replaceItemAt(live, withItemAt: staged)
+        } else {
+            try fm.moveItem(at: staged, to: live)
+        }
+    }
 
     /// Replace `live` with `saved` without a window where neither exists.
     ///

@@ -446,9 +446,12 @@ if vmSrc.isEmpty || cv3.isEmpty || comp.isEmpty {
     check("stream-end terminal rescue flushes when not suspended",
           cv3.contains("if self.hasPendingSnapshot, self.vm?.streamingUIUpdatesSuspended != true {\n                            self.flushPendingSnapshotIfNeeded(caller: \"stream-end\")"))
     check("…and logs the left-pending case instead of dropping it", cv3.contains("STREAM-END left pending"))
-    if let hookStart = cv3.range(of: "vm.onStreamingUIUpdatesResumed = { [weak self] in")?.lowerBound,
+    if let hookStart = cv3.range(of: "vm.onStreamingUIUpdatesResumed = { [weak self, weak vm] in")?.lowerBound,
        let hookEnd = cv3.range(of: "vm.retrySnapshotReloadSignal", range: hookStart..<cv3.endIndex)?.lowerBound {
         let hook = String(cv3[hookStart..<hookEnd])
+        check("resume work validates the binding after the main-queue hop",
+              hook.contains("let work = { [weak self, weak vm] in") && hook.contains("self.vm === vm")
+              && hook.contains("self.viewModelBindingGeneration == bindingGeneration"))
         check("the resume hook flushes the pending snapshot", hook.contains("self.flushPendingSnapshotIfNeeded(caller: \"suspend-resume\")"))
         check("the resume hook is NOT gated on isProcessing (b5088f72c)",
               !hook.contains("isProcessing == false") && !hook.contains("!vm.isProcessing") && !hook.contains("isProcessing != true") && !hook.contains("guard !"))

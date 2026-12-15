@@ -397,7 +397,7 @@ private final class MinisDevArchiveDownloadDelegate: NSObject, URLSessionDownloa
                     completionHandler: @escaping (URLRequest?) -> Void) {
         guard request.url?.scheme?.lowercased() == "https" else {
             validationError = NSError(domain: "MinisDevDownload", code: 1,
-                                      userInfo: [NSLocalizedDescriptionKey: "Refusing an HTTPS redirect to a non-HTTPS URL."])
+                                      userInfo: [NSLocalizedDescriptionKey: AppLocalized("Refusing an HTTPS redirect to a non-HTTPS URL.")])
             completionHandler(nil)
             return
         }
@@ -668,8 +668,12 @@ class RootfsManagementViewModel: ObservableObject {
                     if let location { try? FileManager.default.removeItem(at: location) }
                     self.isProcessing = false
                     self.isMinisDevOperation = false
-                    self.showMinisDevError(error?.localizedDescription
-                        ?? AppLocalized("The HTTPS download did not return a successful archive response."))
+                    if let urlError = error as? URLError, urlError.code == .cancelled {
+                        self.showMinisDevError(AppLocalized("MinisDev download cancelled."))
+                    } else {
+                        self.showMinisDevError(error?.localizedDescription
+                            ?? AppLocalized("The HTTPS download did not return a successful archive response."))
+                    }
                     return
                 }
                 self.isProcessing = false

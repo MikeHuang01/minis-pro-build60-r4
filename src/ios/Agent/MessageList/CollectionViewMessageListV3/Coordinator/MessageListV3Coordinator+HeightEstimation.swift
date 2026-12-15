@@ -283,11 +283,9 @@ extension CollectionViewMessageListV3.Coordinator {
                         // block's cachedAttributedString is attachment-free markdown
                         // text (attachments render as separate blocks), so it's safe.
                         let textH = SelectableMarkdownView.ctFramesetterHeight(for: attrStr, width: textWidth)
-                        // +12 = text view insets (8) + SwiftUI wrapper vertical
-                        // padding (4). This CT path is the coarse prefetch
-                        // fallback; the seed loop's precalc uses the exact
-                        // render-engine measure (measureAttributedStringHeight).
-                        return textH + 12
+                        // CT excludes the text view's 8 pt of insets; add them
+                        // before applying the same wrapper as the exact seed.
+                        return AssistantTextCopy.cellHeight(markdownHeight: textH + 8, content: block.content)
                     }
                     return Self.estimateTextBlockHeight(block.content, width: width, scale: scale, lineHeight: lineHeight)
                 case .thinking:
@@ -373,7 +371,8 @@ extension CollectionViewMessageListV3.Coordinator {
                 textWidth: textWidth, baseFontSize: base,
                 latinLineHeight: metrics.latin, wideLineHeight: metrics.wide,
                 imageHeight: { Self.estimateMarkdownImageHeight(line: $0, containerWidth: textWidth) })
-            return estimate.height(of: content)
+            // MarkdownHeightEstimate already includes the wrapper's 4 pt.
+            return estimate.height(of: content) + AssistantTextCopy.rowHeight
         }
 
         /// Line heights at the renderer's base size: the system font, and the

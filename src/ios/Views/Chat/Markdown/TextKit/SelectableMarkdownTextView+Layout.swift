@@ -21,6 +21,14 @@ import UIKit
 extension SelectableMarkdownTextView {
     // MARK: Layout
 
+    func invalidateTablesForWidthChange() {
+        for (attachment, range) in attachmentEntries {
+            guard let table = attachment as? TableAttachment else { continue }
+            table.invalidateCachedLayoutForWidthChange()
+            layoutManager.invalidateLayout(forCharacterRange: range, actualCharacterRange: nil)
+        }
+    }
+
     #if DEBUG
 
     /// [T-table-layout-true-width] DEBUG check for the 2026-09-29 overlap: a text
@@ -31,11 +39,7 @@ extension SelectableMarkdownTextView {
     private func reportTableCellShortIfNeeded() {
         let length = textStorage.length
         guard length > 0, window != nil else { return }
-        var hasTable = false
-        textStorage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: length), options: []) { value, _, stop in
-            if value is TableAttachment { hasTable = true; stop.pointee = true }
-        }
-        guard hasTable else { return }
+        guard attachmentEntries.contains(where: { $0.attachment is TableAttachment }) else { return }
         var ancestor = superview
         while let view = ancestor, !(view is UICollectionViewCell) { ancestor = view.superview }
         guard let cell = ancestor as? UICollectionViewCell else { return }
@@ -155,20 +159,7 @@ extension SelectableMarkdownTextView {
             // this, the rendered table view sticks at the pre-rotation width.
             // Also invalidate the layoutManager for each attachment's char
             // range so ensureLayout asks for fresh `attachmentBounds`.
-            if let storage = self.textStorage as? NSTextStorage, storage.length > 0 {
-                var ranges: [NSRange] = []
-                storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length), options: []) { value, range, _ in
-                    if let table = value as? TableAttachment {
-                        table.invalidateCachedLayoutForWidthChange()
-                        ranges.append(range)
-                    }
-                }
-                if !ranges.isEmpty, let lm = self.layoutManager as? MinisLayoutManager {
-                    for r in ranges {
-                        lm.invalidateLayout(forCharacterRange: r, actualCharacterRange: nil)
-                    }
-                }
-            }
+            invalidateTablesForWidthChange()
             if !attachmentViews.isEmpty {
                 refreshAttachmentViews()
             } else if hasUnrenderedAttachments {
@@ -195,15 +186,13 @@ extension SelectableMarkdownTextView {
         guard !attachmentViews.isEmpty,
               let layoutManager = self.layoutManager as? MinisLayoutManager,
               let textStorage = self.textStorage as? NSTextStorage else { return }
-        let fullRange = NSRange(location: 0, length: textStorage.length)
 
         // textContainer.size.height is already unconstrained (set above after
         // super.layoutSubviews), so boundingRect queries return correct positions
         // for all attachments including those near the end of the text.
-        textStorage.enumerateAttribute(.attachment, in: fullRange, options: []) { value, range, _ in
-            guard let attachment = value as? NSTextAttachment else { return }
+        for (attachment, range) in attachmentEntries {
             let attachId = ObjectIdentifier(attachment)
-            guard let view = attachmentViewMap[attachId] else { return }
+            guard let view = attachmentViewMap[attachId] else { continue }
             let glyphRange = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
             var boundingRect = layoutManager.boundingRect(forGlyphRange: glyphRange, in: self.textContainer)
             // [T-attachment-zero-origin 2026-05-23] Mirror the per-attachment

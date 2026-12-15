@@ -45,6 +45,33 @@ import UIKit
 /// Non-editable, selectable UITextView subclass for rendering Markdown as NSAttributedString.
 final class SelectableMarkdownTextView: UITextView, UIGestureRecognizerDelegate {
     var attachmentViews: [UIView] = []
+    var committedRenderKey: MarkdownRenderKey?
+
+    // This read-only view has two content writers: attributedText replacement
+    // and appendRenderedTail. TextKit font substitution, word fade and search
+    // styling do not move or replace attachments. Never cache their geometry.
+    private var indexedAttachments: MarkdownAttachmentIndex<NSTextAttachment>?
+    var attachmentEntries: [MarkdownAttachmentIndex<NSTextAttachment>.Entry] {
+        if let index = indexedAttachments, index.length == textStorage.length { return index.entries }
+        let index = MarkdownAttachmentIndex<NSTextAttachment>(textStorage, key: .attachment)
+        indexedAttachments = index
+        return index.entries
+    }
+
+    func appendRenderedTail(_ tail: NSAttributedString) {
+        let offset = textStorage.length
+        var index = indexedAttachments
+        indexedAttachments = nil
+        committedRenderKey = nil
+        textStorage.beginEditing()
+        textStorage.replaceCharacters(in: NSRange(location: offset, length: 0), with: tail)
+        textStorage.endEditing()
+        if index?.length == offset, textStorage.length == offset + tail.length {
+            index?.append(tail, key: .attachment)
+            indexedAttachments = index
+        }
+        legacyIntrinsicCache = nil
+    }
 
     // MARK: [T-legacy-markdown-width] Sizing below iOS 16
 
@@ -75,7 +102,16 @@ final class SelectableMarkdownTextView: UITextView, UIGestureRecognizerDelegate 
     }
 
     override var attributedText: NSAttributedString! {
+        willSet {
+            indexedAttachments = nil
+            committedRenderKey = nil
+            // Same-length replacements can change attachments / line breaks.
+            // In-place fade and TextKit fallback do not call this setter.
+            lastSizedStorageLen = -1
+            lastUAVStorageLen = -1
+        }
         didSet {
+            indexedAttachments = nil
             if #available(iOS 16.0, *) { return }
             legacyIntrinsicCache = nil
             invalidateIntrinsicContentSize()
@@ -86,13 +122,7 @@ final class SelectableMarkdownTextView: UITextView, UIGestureRecognizerDelegate 
     /// have been created yet. Used by updateUIView to detect the LazyVStack reappear case where
     /// the async updateAttachmentViews call was dropped because window was nil at the time.
     var hasUnrenderedAttachments: Bool {
-        guard attachmentViews.isEmpty,
-              let storage = textStorage as? NSTextStorage else { return false }
-        var found = false
-        storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length), options: []) { value, _, stop in
-            if value != nil { found = true; stop.pointee = true }
-        }
-        return found
+        attachmentViews.isEmpty && !attachmentEntries.isEmpty
     }
     /// Whether a same-markdown attachment recovery has already been scheduled/performed
     /// for the current attributedText snapshot. Prevents repeated recovery storms while
@@ -158,13 +188,7 @@ final class SelectableMarkdownTextView: UITextView, UIGestureRecognizerDelegate 
     }
 
     var needsAttachmentRecovery: Bool {
-        guard let storage = textStorage as? NSTextStorage else { return false }
-
-        var expected = 0
-        storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length), options: []) { value, _, _ in
-            if value != nil { expected += 1 }
-        }
-
+        let expected = attachmentEntries.count
         guard expected > 0 else { return false }
 
         if attachmentViews.count != expected {
