@@ -1281,6 +1281,12 @@ enum SystemPromptBuilder {
         ]
         var lines = s.components(separatedBy: "\n")
         lines = lines.filter { line in
+            let lower = line.lowercased()
+            if (lower.contains("ignore") && lower.contains("previous") && lower.contains("instruction"))
+                || (lower.contains("disregard") && (lower.contains("previous") || lower.contains("prior")) && lower.contains("instruction"))
+                || (lower.contains("forget") && (lower.contains("previous") || lower.contains("prior")) && lower.contains("instruction")) {
+                return false
+            }
             for p in patterns {
                 if line.range(of: p, options: .regularExpression) != nil {
                     return false
