@@ -76,7 +76,7 @@ jobs:
       - name: Test RootFS, personalities, per-block copy and streaming regressions
         run: |
           failed=0
-          for test in MinisDevLocalization SoulRestore AOJITRepair SummaryCopy MarkdownPerf SessionDiffPerf StreamPacing ComposerRecovery BackgroundOwnership; do
+          for test in MinisDevLocalization RootfsActionsContract SoulRestore AOJITRepair SummaryCopy FirstDisplaySeed HeightCacheKey MarkdownPerf SessionDiffPerf StreamPacing ComposerRecovery BackgroundOwnership; do
             echo "::group::${test}Tests"
             if ! swift "src/ios/MinisTests/Standalone/${test}Tests.swift"; then
               echo "::error::${test}Tests failed"
@@ -506,10 +506,11 @@ jobs:
 
           Source: ${{ github.sha }}
 
-          - MinisDev: Chinese deployment UI, progress and diagnostics.
-          - Soul: manage, import and enable multiple personality prompts.
-          - AOJIT: check package availability and constraints before installation.
-          - Chat: copy individual response blocks; reduce streaming and layout work.
+          - MinisDev: RootHide Files ZIP/GZIP import, RootHide legacy detection/removal, and duplicate-install guards.
+          - RootFS: persistent /root backup and restore, visible reset/backup/restore controls, and localized guidance.
+          - AOJIT: package-database-aware install controls and separately confirmed same-series compatible versions.
+          - Settings: a single Enhanced Background Execution entry.
+          - Chat: copy the delegate result summary from the result card; remove per-block copy rows.
           - Bounded composer recovery and separate background grant ownership.
 
           Device behavior, including performance and package availability, depends on the local environment.

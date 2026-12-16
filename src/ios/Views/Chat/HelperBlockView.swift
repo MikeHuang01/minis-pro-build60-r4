@@ -794,6 +794,32 @@ struct HelperDetailCard: View {
             ?? (AIChatViewModel.parseDelegateResult(block.content)?["child_session_id"] as? String)
     }
 
+    private struct ResultCopyButton: View {
+        let text: () -> String?
+        @State private var copyToken: UUID?
+
+        var body: some View {
+            let copied = copyToken != nil
+            Button {
+                guard let value = text(), !value.isEmpty else { return }
+                UIPasteboard.general.string = value
+                let token = UUID()
+                copyToken = token
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [feedback = $copyToken] in
+                    if feedback.wrappedValue == token { feedback.wrappedValue = nil }
+                }
+            } label: {
+                Image(systemName: CompatSymbol.resolve(copied ? "checkmark" : "doc.on.doc"))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(copied ? HelperAccent.color : Color(UIColor.secondaryLabel))
+                    .frame(width: 24, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(AppLocalized(Compat14LocalizationValue(copied ? "Copied" : "Copy result")))
+        }
+    }
+
     var body: some View {
         let info = HelperBlockInfo.parse(block)
         let result = Self.resultText(block)
@@ -881,7 +907,8 @@ struct HelperDetailCard: View {
                 // progress line, not a message; what the sub agent last wrote
                 // is in its own session.
                 if !isFinished, (result ?? "").isEmpty, let latest = digest?.latestText {
-                    AgentDetailCard(title: AppLocalized("Latest output"), icon: "text.bubble") {
+                    AgentDetailCard(title: AppLocalized("Latest output"), icon: "text.bubble",
+                                    trailing: { ResultCopyButton { digest?.latestText } }) {
                         SubAgentCollapsibleText(text: latest)
                     }
                 }
@@ -896,7 +923,12 @@ struct HelperDetailCard: View {
                     return (result ?? "").isEmpty ? "exclamationmark.triangle" : "checkmark.seal"
                 }()
                 if isFinished || !(result ?? "").isEmpty {
-                    AgentDetailCard(title: resultTitle, icon: resultIcon) {
+                    AgentDetailCard(title: resultTitle, icon: resultIcon,
+                                    trailing: {
+                                        if let result, !result.isEmpty {
+                                            ResultCopyButton { Self.resultText(block) }
+                                        }
+                                    }) {
                         if let result, !result.isEmpty {
                             SelectableMarkdownView(markdown: result)
                         } else {

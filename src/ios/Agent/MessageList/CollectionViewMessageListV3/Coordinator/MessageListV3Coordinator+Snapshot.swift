@@ -781,9 +781,9 @@ extension CollectionViewMessageListV3.Coordinator {
                                     if cacheable { attrStringHeightCache[key] = height }
                                     heightCacheMisses += 1
                                 }
-                                // Cache only the markdown measurement (including
-                                // its insets), not the padding or copy action.
-                                let cellHeight = AssistantTextCopy.cellHeight(markdownHeight: height, content: block.content)
+                                 // Cache only the markdown measurement (including
+                                 // its insets), not the surrounding block padding.
+                                 let cellHeight = block.content.isEmpty ? 0 : height + 4
                                 layout.setPrecalcHeight(cellHeight, at: i)
                                 #if DEBUG
                                 // [T-ios-scroll-metrics-ring] Record content

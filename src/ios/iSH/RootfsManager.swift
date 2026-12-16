@@ -10,6 +10,7 @@ import Compression
 import SQLite3
 import Darwin
 import CryptoKit
+import zlib
 
 class RootfsManager {
     static let shared = RootfsManager()
@@ -34,6 +35,22 @@ class RootfsManager {
     private(set) var didResetWhileBooted = false
 
     private init() {}
+
+    /// UI-facing compatibility helpers for the legacy RootHide hidden
+    /// Documents copy. Canonical install/remove remains on
+    /// `MinisDevEnvironmentInstaller`; these wrappers keep UI code independent
+    /// of the installer implementation details.
+    static func minisDevRootHideDocumentsState() -> MinisDevEnvironmentInstaller.RootHideDocumentsState {
+        MinisDevEnvironmentInstaller.rootHideDocumentsState()
+    }
+
+    static func removeMinisDevRootHideDocuments(allowLegacy: Bool = false) throws {
+        try MinisDevEnvironmentInstaller.removeRootHideMinisDev(allowLegacy: allowLegacy)
+    }
+
+    static func prepareMinisDevImportedArchive(from sourceURL: URL, to destinationURL: URL) throws -> URL {
+        try MinisDevEnvironmentInstaller.prepareImportedArchive(from: sourceURL, to: destinationURL)
+    }
 
     /// Serialize RootFS mutation with the only irreversible fakefs mount/boot.
     /// The recursive lock allows a boot transaction to call installIfNeeded()
@@ -306,18 +323,92 @@ class RootfsManager {
                 userInfo: [NSLocalizedDescriptionKey: "Rootfs not installed. Run installIfNeeded() first."]
             )
         }
-
-        let userDataPath = dataPath.appendingPathComponent("root")
-
-        // Remove existing /root directory
-        if FileManager.default.fileExists(atPath: userDataPath.path) {
-            try FileManager.default.removeItem(at: userDataPath)
+        guard isRealDirectoryWithoutFollowingSymlinks(rootfsPath),
+              isRealDirectoryWithoutFollowingSymlinks(dataPath),
+              isRegularFileWithoutFollowingSymlinks(rootfsPath.appendingPathComponent("meta.db")),
+              isRealDirectoryWithoutFollowingSymlinks(backupURL) else {
+            throw NSError(domain: "RootfsManager", code: 7,
+                          userInfo: [NSLocalizedDescriptionKey: AppLocalized("RootFS and backup must be real directories and meta.db must be a regular file.")])
         }
 
-        // Copy backup to rootfs
-        try FileManager.default.copyItem(at: backupURL, to: userDataPath)
+        let fm = FileManager.default
+        let token = UUID().uuidString
+        let userDataPath = dataPath.appendingPathComponent("root", isDirectory: true)
+        let stageParent = dataPath.appendingPathComponent(".root-restore-\(token)", isDirectory: true)
+        let stagedRoot = stageParent.appendingPathComponent("root", isDirectory: true)
+        let oldRoot = stageParent.appendingPathComponent("previous-root", isDirectory: true)
+        var keepRecoveryStage = false
+        defer { if !keepRecoveryStage { try? fm.removeItem(at: stageParent) } }
 
-        logger.info("[Rootfs] user data restored from \(backupURL.path)")
+        // Copy first; until it is complete, the live /root and its metadata are
+        // untouched. Stage on the RootFS volume so later renames are atomic.
+        try fm.createDirectory(at: stageParent, withIntermediateDirectories: false)
+        try fm.copyItem(at: backupURL, to: stagedRoot)
+        guard isRealDirectoryWithoutFollowingSymlinks(stagedRoot) else {
+            throw NSError(domain: "RootfsManager", code: 8,
+                          userInfo: [NSLocalizedDescriptionKey: AppLocalized("Staged user-data backup is not a real directory.")])
+        }
+
+        var hadOldRoot = false
+        let existingRoot = Self.pathExistsIncludingSymlink(userDataPath)
+        if existingRoot {
+            guard isRealDirectoryWithoutFollowingSymlinks(userDataPath) else {
+                throw NSError(domain: "RootfsManager", code: 9,
+                              userInfo: [NSLocalizedDescriptionKey: AppLocalized("Existing /root is not a real directory; restore was stopped without changing it.")])
+            }
+            try fm.moveItem(at: userDataPath, to: oldRoot)
+            hadOldRoot = true
+        }
+        guard removeFakefsPath("/root") else {
+            if hadOldRoot {
+                do { try fm.moveItem(at: oldRoot, to: userDataPath) }
+                catch {
+                    keepRecoveryStage = true
+                    throw NSError(domain: "RootfsManager", code: 10,
+                        userInfo: [NSLocalizedDescriptionKey: String(format: AppLocalized("Could not unregister existing /root metadata or restore its directory: %@. The old directory is preserved at %@."), error.localizedDescription, oldRoot.path)])
+                }
+            }
+            throw NSError(domain: "RootfsManager", code: 11,
+                          userInfo: [NSLocalizedDescriptionKey: AppLocalized("Could not unregister existing /root metadata; restore was stopped.")])
+        }
+
+        do {
+            try fm.moveItem(at: stagedRoot, to: userDataPath)
+            try registerManagedSubtreeInMetaDB(hostRoot: userDataPath)
+            logger.info("[Rootfs] user data restored atomically from \(backupURL.path)")
+        } catch {
+            // Roll back the filesystem and fakefs index together. If rollback
+            // itself fails, preserve the old tree and report both errors rather
+            // than deleting user data to make the operation look successful.
+            if Self.pathExistsIncludingSymlink(userDataPath) {
+                guard removeFakefsPath("/root") else {
+                    keepRecoveryStage = true
+                    throw NSError(domain: "RootfsManager", code: 12,
+                                  userInfo: [NSLocalizedDescriptionKey: AppLocalized("Restore failed and the new /root metadata could not be removed; inspect the rootfs before retrying.")])
+                }
+                try fm.removeItem(at: userDataPath)
+            }
+            if hadOldRoot {
+                do {
+                    try fm.moveItem(at: oldRoot, to: userDataPath)
+                    try registerManagedSubtreeInMetaDB(hostRoot: userDataPath)
+                } catch {
+                    keepRecoveryStage = true
+                    throw NSError(domain: "RootfsManager", code: 13,
+                        userInfo: [NSLocalizedDescriptionKey: String(format: AppLocalized("Restore failed and the previous /root needs recovery: %@. Recovery data is preserved at %@."), error.localizedDescription, oldRoot.path)])
+                }
+            }
+            throw error
+        }
+        if hadOldRoot {
+            do { try fm.removeItem(at: oldRoot) }
+            catch {
+                // The restored tree is now indexed and the old tree is retained
+                // under a hidden recovery name rather than deleting user data.
+                keepRecoveryStage = true
+                logger.error("[Rootfs] restored /root but preserved old tree at \(oldRoot.path): \(error.localizedDescription)")
+            }
+        }
     }
 
     /// Overlay default configuration files from the bundle onto the rootfs.
@@ -891,6 +982,8 @@ enum MinisDevEnvironmentInstaller {
     static let expectedToolchainBytes: Int64 = 115_384_657
     static let expandedTreeBytes: Int64 = 333_453_808
     static let guestPath = "/root/MinisDev"
+    // RFC 1952 magic + DEFLATE method are stable; flags vary with gzip metadata.
+    private static let archiveFileSignature: [UInt8] = [0x1f, 0x8b, 0x08]
     private static let markerName = ".minisdev-install.json"
     private static let markerId = "com.openminis.app.minisdev-rootfs/v1"
     private static let log = AppLogger(category: "MinisDevInstaller")
@@ -925,6 +1018,19 @@ enum MinisDevEnvironmentInstaller {
         case invalidManaged(String)
     }
 
+    /// State of the legacy RootHide-visible copy under the active hidden
+    /// Documents directory.  This is deliberately separate from `State`,
+    /// which describes the canonical RootFS copy at `/root/MinisDev`.
+    /// A directory without our marker, or with an incomplete payload, is a
+    /// conflict: it is reported to the UI but is never removed automatically.
+    enum RootHideDocumentsState: Equatable {
+        case unavailable(String)
+        case absent(path: URL)
+        case installed(path: URL, digest: String)
+        case legacy(path: URL)
+        case conflict(path: URL?, reason: String)
+    }
+
     enum InstallError: LocalizedError {
         case rootfsMissing
         case activeSession
@@ -942,6 +1048,7 @@ enum MinisDevEnvironmentInstaller {
         case invalidPayload(String)
         case metadata(String)
         case notManaged
+        case rootHideNotManaged
 
         var errorDescription: String? {
             switch self {
@@ -981,6 +1088,7 @@ enum MinisDevEnvironmentInstaller {
             case .metadata(let reason):
                 return String(format: AppLocalized("Could not register the environment in the Linux filesystem: %@"), reason)
             case .notManaged: return AppLocalized("Refusing to remove /root/MinisDev because it is not marked as installed by Minis.")
+            case .rootHideNotManaged: return AppLocalized("Refusing to remove hidden Documents/MinisDev because it is not a complete Minis-managed install.")
             }
         }
     }
@@ -1461,6 +1569,157 @@ enum MinisDevEnvironmentInstaller {
         return .installed(String(marker.archiveSHA256.prefix(12)))
     }
 
+    // MARK: - RootHide hidden Documents compatibility surface
+
+    /// Resolve the *active* `/var/mobile/Documents` path to the RootHide
+    /// AppGroup jbroot.  We intentionally do not accept ordinary Documents,
+    /// an arbitrary path containing `.jbroot-`, or a symlinked target.
+    private static func activeRootHideDocuments() -> URL? {
+        let active = URL(fileURLWithPath: "/var/mobile/Documents", isDirectory: true)
+        let resolved = active.resolvingSymlinksInPath().standardizedFileURL
+        var path = resolved.path
+        for prefix in ["/rootfs/private/", "/private/"] where path.hasPrefix(prefix) {
+            path = String(path.dropFirst(prefix.count - 1))
+            break
+        }
+        guard let match = path.range(of: #"^/var/mobile/Containers/Shared/AppGroup/\.jbroot-[A-Za-z0-9_-]+/var/mobile/Documents$"#, options: .regularExpression),
+              match.lowerBound == path.startIndex,
+              isRealDirectory(URL(fileURLWithPath: path, isDirectory: true)) else { return nil }
+        return URL(fileURLWithPath: path, isDirectory: true)
+    }
+
+    /// Report the legacy hidden Documents copy without ever treating an
+    /// unmarked/incomplete directory as ours.  `conflict` is intentionally
+    /// non-destructive: callers may display a repair/manual-backup message.
+    static func rootHideDocumentsState() -> RootHideDocumentsState {
+        guard let documents = activeRootHideDocuments() else {
+            return .unavailable(AppLocalized("Active Documents does not resolve to a RootHide jbroot."))
+        }
+        let target = documents.appendingPathComponent("MinisDev", isDirectory: true)
+        guard pathExistsIncludingSymlink(target) else { return .absent(path: target) }
+        guard isRealDirectory(target) else {
+            return .conflict(path: target, reason: AppLocalized("Documents/MinisDev is not a real directory."))
+        }
+        if !hasApprovedMarker(at: target) {
+            if pathExistsIncludingSymlink(target.appendingPathComponent(markerName)) {
+                return .conflict(path: target, reason: AppLocalized("Documents/MinisDev has an invalid Minis marker."))
+            }
+            return isCompletePayload(at: target)
+                ? .legacy(path: target)
+                : .conflict(path: target, reason: AppLocalized("Documents/MinisDev has no recognized MinisDev payload."))
+        }
+        guard stateIsManaged(at: target) else {
+            return .conflict(path: target, reason: AppLocalized("Documents/MinisDev is marked but incomplete or has invalid links/files."))
+        }
+        guard let data = try? Data(contentsOf: target.appendingPathComponent(markerName)),
+              let marker = try? JSONDecoder().decode(InstallMarker.self, from: data) else {
+            return .conflict(path: target, reason: AppLocalized("Documents/MinisDev marker could not be read."))
+        }
+        return .installed(path: target, digest: String(marker.archiveSHA256.prefix(12)))
+    }
+
+    /// Remove only the exact, complete Minis-managed copy under the active
+    /// RootHide hidden Documents.  This never calls `removeFakefsPath`, never
+    /// traverses the parent, and never touches the canonical RootFS target.
+    static func removeRootHideMinisDev(allowLegacy: Bool = false) throws {
+        operationLock.lock(); defer { operationLock.unlock() }
+        try RootfsManager.shared.withLifecycleLock {
+            guard !ISHKernel.shared.isBooted, !RootfsManager.shared.didResetWhileBooted else {
+                throw InstallError.kernelAlreadyBooted
+            }
+            let target: URL
+            switch rootHideDocumentsState() {
+            case .installed(let installedTarget, _): target = installedTarget
+            case .legacy(let legacyTarget) where allowLegacy: target = legacyTarget
+            default: throw InstallError.rootHideNotManaged
+            }
+            let documents = target.deletingLastPathComponent()
+            let revalidated = {
+                switch rootHideDocumentsState() {
+                case .installed(let current, _), .legacy(let current):
+                    return current.standardizedFileURL.path == target.standardizedFileURL.path
+                default: return false
+                }
+            }()
+            guard target.lastPathComponent == "MinisDev",
+                  target.deletingLastPathComponent().standardizedFileURL.path == documents.standardizedFileURL.path,
+                  isRealDirectory(documents), isRealDirectory(target), isCompletePayload(at: target),
+                  (hasApprovedMarker(at: target) || allowLegacy),
+                  // Re-read the active path immediately before deletion. If a
+                  // caller or another process swapped the directory after the
+                  // first state query, do not remove a newly-unrelated tree.
+                  revalidated else {
+                throw InstallError.rootHideNotManaged
+            }
+            try FileManager.default.removeItem(at: target)
+            log.info("[MinisDev] removed managed RootHide hidden Documents copy")
+        }
+    }
+
+    /// Convert a Files-imported outer `environment.zip` into the exact
+    /// `MinisDevOfflineKit.tar.gz` payload expected by `install`.  A direct
+    /// `.tar.gz`/`.tgz` is copied as-is.  ZIPs must contain exactly one
+    /// regular-file entry whose basename is `MinisDevOfflineKit.tar.gz`; all
+    /// other entries are ignored, while traversal/absolute names are rejected.
+    static func prepareImportedArchive(from sourceURL: URL, to destinationURL: URL) throws -> URL {
+        guard isRegularFile(sourceURL), !isSymlink(sourceURL) else {
+            throw InstallError.invalidPayload(AppLocalized("Selected archive is not a regular file."))
+        }
+        let ext = sourceURL.pathExtension.lowercased()
+        let fm = FileManager.default
+        try fm.createDirectory(at: destinationURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if pathExistsIncludingSymlink(destinationURL) {
+            guard isRegularFile(destinationURL), !isSymlink(destinationURL) else {
+                throw InstallError.invalidPayload(AppLocalized("Archive destination is not a regular file."))
+            }
+        }
+        let temporary = destinationURL.deletingLastPathComponent()
+            .appendingPathComponent(".minisdev-import-\(UUID().uuidString).tmp")
+        defer { try? fm.removeItem(at: temporary) }
+        if ext == "zip" {
+            guard let archive = ZIPArchive(url: sourceURL) else {
+                throw InstallError.invalidPayload(AppLocalized("Could not open the selected ZIP archive."))
+            }
+            let matches = archive.entries.filter { entry in
+                let parts = entry.path.split(separator: "/", omittingEmptySubsequences: true)
+                return !entry.isDirectory && parts.last == "MinisDevOfflineKit.tar.gz"
+            }
+            guard matches.count == 1, let entry = matches.first else {
+                throw InstallError.invalidPayload(AppLocalized("ZIP must contain exactly one MinisDevOfflineKit.tar.gz file."))
+            }
+            let parts = entry.path.split(separator: "/", omittingEmptySubsequences: true)
+            guard !entry.path.hasPrefix("/"), !parts.contains(".."), !parts.contains("."),
+                  (entry.unixMode == 0 || (entry.unixMode & UInt32(S_IFMT)) == UInt32(S_IFREG)),
+                   entry.uncompressedSize == Int(archiveByteCount),
+                   entry.uncompressedSize <= 512 * 1024 * 1024,
+                   entry.uncompressedSize > 0 else {
+                throw InstallError.invalidPayload(AppLocalized("ZIP payload path or contents are invalid."))
+            }
+            try archive.extractFile(for: entry, to: temporary)
+        } else if ext == "gz" || ext == "tgz" {
+            let size = (try? fm.attributesOfItem(atPath: sourceURL.path)[.size] as? NSNumber)?.int64Value ?? -1
+            guard size == archiveByteCount, hasExpectedArchiveSignature(sourceURL) else {
+                throw InstallError.invalidPayload(AppLocalized("Selected gzip archive does not match the expected MinisDev kit size or format."))
+            }
+            try fm.copyItem(at: sourceURL, to: temporary)
+        } else {
+            throw InstallError.invalidPayload(AppLocalized("Select MinisDevOfflineKit.tar.gz or an environment ZIP."))
+        }
+        guard isRegularFile(temporary), hasExpectedArchiveSignature(temporary) else {
+            throw InstallError.invalidPayload(AppLocalized("Prepared archive is not a regular gzip file."))
+        }
+        if fm.fileExists(atPath: destinationURL.path) { try fm.removeItem(at: destinationURL) }
+        try fm.moveItem(at: temporary, to: destinationURL)
+        return destinationURL
+    }
+
+    private static func hasExpectedArchiveSignature(_ url: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? handle.close() }
+        let signature = (try? handle.read(upToCount: archiveFileSignature.count)) ?? Data()
+        return Array(signature) == archiveFileSignature
+    }
+
     /// The offline kit intentionally does not install its RootHide-native deb
     /// dependencies. Expose the host tool gap so deployment never implies the
     /// builder is ready when ld64/ldid/etc. are absent.
@@ -1488,6 +1747,38 @@ enum MinisDevEnvironmentInstaller {
               let marker = try? JSONDecoder().decode(InstallMarker.self, from: data) else { return false }
         return marker.schema == 1 && marker.markerId == markerId
             && isSHA256(marker.archiveSHA256) && isSHA256(marker.toolchainSHA256)
+    }
+
+    /// Full ownership check for user-visible APIs.  A validly-shaped marker
+    /// alone is not enough: only the digest pair pinned by this app version is
+    /// considered Minis-managed, preventing deletion of an unrelated folder
+    /// that copied our public marker id/schema.
+    private static func hasApprovedMarker(at url: URL) -> Bool {
+        let markerURL = url.appendingPathComponent(markerName)
+        guard hasManagedMarker(at: url),
+              let data = try? Data(contentsOf: markerURL),
+              let marker = try? JSONDecoder().decode(InstallMarker.self, from: data) else { return false }
+        return marker.archiveSHA256 == archiveSHA256 && marker.toolchainSHA256 == toolchainSHA256
+    }
+
+    /// Fingerprint the kit's stable structural and toolchain facts for a
+    /// pre-marker RootHide install. This allows explicit recognition/removal
+    /// of the user's existing copy without treating any same-named folder as
+    /// ours. Deployment still requires the stronger app marker for updates.
+    private static func isCompletePayload(at url: URL) -> Bool {
+        guard isRealDirectory(url),
+              isRealDirectory(url.appendingPathComponent("v1")),
+              isRealDirectory(url.appendingPathComponent("v2")),
+              isRealDirectory(url.appendingPathComponent("shared/theos")),
+              isRegularFile(url.appendingPathComponent("v1/build-project.sh")),
+              isRegularFile(url.appendingPathComponent("v2/build-v2.py")),
+              isRegularFile(url.appendingPathComponent("v2/toolchain.tar.gz")),
+              (try? FileManager.default.destinationOfSymbolicLink(atPath: url.appendingPathComponent("theos").path)) == "shared/theos",
+              (try? FileManager.default.destinationOfSymbolicLink(atPath: url.appendingPathComponent("build-project.sh").path)) == "v1/build-project.sh" else { return false }
+        let toolchain = url.appendingPathComponent("v2/toolchain.tar.gz")
+        let size = (try? FileManager.default.attributesOfItem(atPath: toolchain.path)[.size] as? NSNumber)?.int64Value
+        return size == expectedToolchainBytes
+            && (try? sha256(of: toolchain, progress: { _ in })) == toolchainSHA256
     }
 
     private static func stateIsManaged(at url: URL) -> Bool {
@@ -1544,6 +1835,13 @@ enum MinisDevEnvironmentInstaller {
             throw InstallError.noDeviceShell
         }
         guard DeviceEnvironmentInfo.shared.kinds.contains(.roothide) else { throw InstallError.requiresRootHide }
+        switch rootHideDocumentsState() {
+        case .absent: break
+        case .unavailable(let reason):
+            throw InstallError.invalidPayload(String(format: AppLocalized("Could not verify the active RootHide Documents path: %@"), reason))
+        case .installed, .legacy, .conflict:
+            throw InstallError.targetConflict
+        }
         let current = state()
         switch current {
         case .installed(let digest):
@@ -2119,9 +2417,10 @@ enum MinisDevEnvironmentInstaller {
 
         Rootfs Reset removes `/root/MinisDev` with the RootFS. Keep the verified
         archive outside the RootFS and redeploy it from Settings > Rootfs
-        Management after reset. The existing in-app /root backup is staged in
-        temporary storage and its restore link is held in memory; it may not
-        survive a force-quit or app restart, so do not rely on it for this kit.
+        Management after reset. Rootfs Manager stores its backup under the app's
+        persistent Application Support directory and can restore it after the
+        new RootFS is installed. Preserve the original kit archive separately;
+        the RootFS backup is not a copy of this external SDK package.
 
         AOJIT is an independent runtime optimization and is not changed by this
         environment's install/update/remove actions.
@@ -2146,6 +2445,7 @@ private class ZIPArchive {
         let uncompressedSize: Int
         let compressionMethod: UInt16
         let localHeaderOffset: UInt64
+        let unixMode: UInt32
     }
 
     private let fileHandle: FileHandle
@@ -2182,6 +2482,9 @@ private class ZIPArchive {
     private func parseZipFile() throws {
         fileHandle.seekToEndOfFile()
         let fileSize = fileHandle.offsetInFile
+        guard fileSize >= 22 else {
+            throw MinisDevEnvironmentInstaller.InstallError.invalidPayload("Selected ZIP is too small to contain an end record")
+        }
 
         // Search for End of Central Directory
         let searchSize: UInt64 = Swift.min(fileSize, 65557)
@@ -2234,6 +2537,10 @@ private class ZIPArchive {
         let extraLength = readUInt16(headerData, at: 30)
         let commentLength = readUInt16(headerData, at: 32)
         let localHeaderOffset = readUInt32(headerData, at: 42)
+        let externalAttributes = readUInt32(headerData, at: 38)
+        let madeBy = readUInt16(headerData, at: 4)
+        let hostSystem = madeBy >> 8
+        let unixMode = hostSystem == 3 ? externalAttributes >> 16 : 0
 
         let fileNameData = fileHandle.readData(ofLength: Int(fileNameLength))
         let fileName = String(data: fileNameData, encoding: .utf8) ?? ""
@@ -2246,7 +2553,8 @@ private class ZIPArchive {
             compressedSize: Int(compressedSize),
             uncompressedSize: Int(uncompressedSize),
             compressionMethod: compressionMethod,
-            localHeaderOffset: UInt64(localHeaderOffset)
+            localHeaderOffset: UInt64(localHeaderOffset),
+            unixMode: unixMode
         )
     }
 
@@ -2270,6 +2578,116 @@ private class ZIPArchive {
         } else {
             logger.error("[RootfsZIP] unsupported compression method: \(entry.compressionMethod)")
             return nil
+        }
+    }
+
+    /// Extract one selected ZIP member without holding the full expanded
+    /// payload in RAM. The source SDK archive is ~424 MB, so using extractData
+    /// here can exceed iPhone memory limits.
+    func extractFile(for entry: Entry, to destination: URL) throws {
+        try fileHandle.seek(toOffset: entry.localHeaderOffset)
+        let localHeader = try fileHandle.read(upToCount: 30) ?? Data()
+        guard localHeader.count == 30 else { throw MinisDevEnvironmentInstaller.InstallError.invalidPayload("Truncated ZIP local header") }
+        let fileNameLen = Int(readUInt16(localHeader, at: 26))
+        let extraLen = Int(readUInt16(localHeader, at: 28))
+        try fileHandle.seek(toOffset: fileHandle.offsetInFile + UInt64(fileNameLen + extraLen))
+        guard FileManager.default.createFile(atPath: destination.path, contents: nil) else {
+            throw MinisDevEnvironmentInstaller.InstallError.invalidPayload("Could not create ZIP payload staging file")
+        }
+        let sink = try FileHandle(forWritingTo: destination)
+        defer { try? sink.close() }
+
+        if entry.compressionMethod == 0 {
+            guard entry.compressedSize == entry.uncompressedSize else {
+                throw MinisDevEnvironmentInstaller.InstallError.invalidPayload("Stored ZIP entry has mismatched compressed and uncompressed sizes")
+            }
+            var remaining = entry.compressedSize
+            while remaining > 0 {
+                try autoreleasepool {
+                    let want = min(remaining, 4 * 1024 * 1024)
+                    guard let chunk = try fileHandle.read(upToCount: want), !chunk.isEmpty else {
+                        throw MinisDevEnvironmentInstaller.InstallError.invalidPayload("Truncated ZIP payload")
+                    }
+                    try sink.write(contentsOf: chunk)
+                    remaining -= chunk.count
+                }
+            }
+        } else if entry.compressionMethod == 8 {
+            try inflateEntry(from: fileHandle, compressedSize: entry.compressedSize,
+                             expectedSize: entry.uncompressedSize, to: sink)
+        } else {
+            throw MinisDevEnvironmentInstaller.InstallError.invalidPayload("Unsupported ZIP compression method \(entry.compressionMethod)")
+        }
+        try sink.close()
+        let attrs = try FileManager.default.attributesOfItem(atPath: destination.path)
+        guard (attrs[.size] as? NSNumber)?.int64Value == Int64(entry.uncompressedSize) else {
+            throw MinisDevEnvironmentInstaller.InstallError.invalidPayload("ZIP payload size mismatch")
+        }
+    }
+
+    private func inflateEntry(from source: FileHandle, compressedSize: Int,
+                              expectedSize: Int, to sink: FileHandle) throws {
+        guard compressedSize >= 0, expectedSize > 0,
+              expectedSize <= Int(MinisDevEnvironmentInstaller.archiveByteCount) else {
+            throw MinisDevEnvironmentInstaller.InstallError.invalidPayload("Invalid ZIP compressed or uncompressed size")
+        }
+        var stream = z_stream()
+        let initStatus = inflateInit2_(&stream, -MAX_WBITS, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size))
+        guard initStatus == Z_OK else {
+            throw MinisDevEnvironmentInstaller.InstallError.invalidPayload("Could not initialize ZIP decompressor")
+        }
+        defer { inflateEnd(&stream) }
+
+        var remaining = compressedSize
+        var finished = false
+        var written = 0
+        while remaining > 0 && !finished {
+            let amount = min(remaining, 256 * 1024)
+            guard let chunk = try source.read(upToCount: amount), !chunk.isEmpty else {
+                throw MinisDevEnvironmentInstaller.InstallError.invalidPayload("Truncated compressed ZIP payload")
+            }
+            remaining -= chunk.count
+            try chunk.withUnsafeBytes { raw in
+                guard let bytes = raw.bindMemory(to: Bytef.self).baseAddress else {
+                    throw MinisDevEnvironmentInstaller.InstallError.invalidPayload("Invalid compressed ZIP input")
+                }
+                stream.next_in = UnsafeMutablePointer(mutating: bytes)
+                stream.avail_in = uInt(chunk.count)
+                repeat {
+                    var output = [UInt8](repeating: 0, count: 256 * 1024)
+                    let outputCapacity = output.count
+                    let status: Int32 = output.withUnsafeMutableBytes { outputRaw in
+                        guard let outputBase = outputRaw.bindMemory(to: Bytef.self).baseAddress else { return Z_STREAM_ERROR }
+                        stream.next_out = outputBase
+                        stream.avail_out = uInt(outputCapacity)
+                        return inflate(&stream, remaining == 0 ? Z_FINISH : Z_NO_FLUSH)
+                    }
+                    let produced = output.count - Int(stream.avail_out)
+                    if produced > 0 {
+                        guard written <= expectedSize - produced else {
+                            throw MinisDevEnvironmentInstaller.InstallError.invalidPayload("ZIP decompressed data exceeds its declared size")
+                        }
+                        try sink.write(contentsOf: Data(output.prefix(produced)))
+                        written += produced
+                    }
+                    switch status {
+                    case Z_STREAM_END: finished = true
+                    case Z_OK:
+                        if produced == 0 && stream.avail_in == 0 && remaining == 0 {
+                            throw MinisDevEnvironmentInstaller.InstallError.invalidPayload("ZIP decompressor made no progress")
+                        }
+                    case Z_BUF_ERROR:
+                        if remaining == 0 && produced == 0 {
+                            throw MinisDevEnvironmentInstaller.InstallError.invalidPayload("Incomplete compressed ZIP payload")
+                        }
+                    default:
+                        throw MinisDevEnvironmentInstaller.InstallError.invalidPayload("ZIP decompression failed (zlib \(status))")
+                    }
+                } while !finished && (stream.avail_in > 0 || remaining == 0)
+            }
+        }
+        guard finished, written == expectedSize else {
+            throw MinisDevEnvironmentInstaller.InstallError.invalidPayload("Incomplete or mismatched compressed ZIP payload")
         }
     }
 

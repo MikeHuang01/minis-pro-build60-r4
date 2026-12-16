@@ -285,7 +285,7 @@ extension CollectionViewMessageListV3.Coordinator {
                         let textH = SelectableMarkdownView.ctFramesetterHeight(for: attrStr, width: textWidth)
                         // CT excludes the text view's 8 pt of insets; add them
                         // before applying the same wrapper as the exact seed.
-                        return AssistantTextCopy.cellHeight(markdownHeight: textH + 8, content: block.content)
+                         return block.content.isEmpty ? 0 : textH + 12
                     }
                     return Self.estimateTextBlockHeight(block.content, width: width, scale: scale, lineHeight: lineHeight)
                 case .thinking:
@@ -372,7 +372,7 @@ extension CollectionViewMessageListV3.Coordinator {
                 latinLineHeight: metrics.latin, wideLineHeight: metrics.wide,
                 imageHeight: { Self.estimateMarkdownImageHeight(line: $0, containerWidth: textWidth) })
             // MarkdownHeightEstimate already includes the wrapper's 4 pt.
-            return estimate.height(of: content) + AssistantTextCopy.rowHeight
+             return estimate.height(of: content)
         }
 
         /// Line heights at the renderer's base size: the system font, and the

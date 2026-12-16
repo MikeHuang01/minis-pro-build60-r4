@@ -10,67 +10,12 @@ enum ToolGroupCollapse {
     static var isEnabled: Bool { UserDefaults.standard.bool(forKey: defaultsKey) }
 }
 
-// BEGIN AssistantTextCopy
-enum AssistantTextCopy {
-    // The V3 list can skip self-sizing entirely on first display. Its text
-    // seeds must reserve the exact same space as the interactive button.
-    static let rowHeight: CGFloat = 32
-
-    static func cellHeight(markdownHeight: CGFloat, content: String) -> CGFloat {
-        content.isEmpty ? 0 : markdownHeight + 4 + rowHeight
-    }
-
-    // Resolve at tap time, including during streaming. Keep the source
-    // Markdown intact; never concatenate neighbouring blocks or footer data.
-    static func payload(for block: AssistantBlock) -> String? {
-        guard case .text = block.kind, !block.content.isEmpty else { return nil }
-        return block.content
-    }
-}
-// END AssistantTextCopy
-
-private struct AssistantTextCopyButton: View {
-    let block: AssistantBlock
-    @State private var confirmation: UUID?
-
-    var body: some View {
-        let copied = confirmation != nil
-        Button {
-            guard let text = AssistantTextCopy.payload(for: block) else { return }
-            UIPasteboard.general.string = text
-            let token = UUID()
-            confirmation = token
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [feedback = $confirmation] in
-                // A previous tap must not clear a newer confirmation.
-                if feedback.wrappedValue == token { feedback.wrappedValue = nil }
-            }
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: CompatSymbol.resolve(copied ? "checkmark" : "doc.on.doc"))
-                    .accessibilityHidden(true)
-                Text(LKey(copied ? "Copied" : "Copy"))
-                    .lineLimit(1)
-            }
-            .font(.system(size: 12, weight: .medium))
-            .foregroundColor(copied ? ChatColors.accent : .secondary)
-            .padding(.horizontal, 4)
-            .frame(minWidth: 44, minHeight: AssistantTextCopy.rowHeight, maxHeight: AssistantTextCopy.rowHeight)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(PlainButtonStyle())
-        .accessibilityIdentifier("assistantTextCopy")
-    }
-}
-
 // MARK: - Assistant Block View (individual block — isolated invalidation)
 
 struct AssistantBlockView: View {
     @ObservedObject var block: AssistantBlock
     @ObservedObject var message: ChatMessage
     let isActiveMessage: Bool
-    // Only interactive chat rows opt in. Share previews and PDF/image exports
-    // reuse AssistantBlockView but must not contain controls or extra padding.
-    var showsTextCopy = false
     var commandStartTime: Date?
     var onStop: (() -> Void)?
     var onTapBlank: ((CGPoint) -> Void)?
@@ -246,13 +191,7 @@ struct AssistantBlockView: View {
 
     @ViewBuilder
     private var textBlockView: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            markdownView
-            if showsTextCopy {
-                AssistantTextCopyButton(block: block)
-                    .id(block.id)
-            }
-        }
+        markdownView
     }
 
     private var markdownView: some View {

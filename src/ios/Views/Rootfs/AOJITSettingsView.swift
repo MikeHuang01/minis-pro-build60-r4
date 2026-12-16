@@ -448,6 +448,42 @@ enum AOJITModuleProbe {
     }
 }
 
+/// The package database and AOJIT image coverage answer different questions.
+/// An APK may already be installed at a newer version while its ELF build-id
+/// only has family (partial) coverage; additions-only `apk add` must not be
+/// presented as a valid repair in that case.
+enum AOJITPackageProbe {
+    static func packageName(from spec: String) -> String {
+        String(spec.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).first ?? "")
+    }
+
+    static func installedVersions(in text: String) -> [String: String] {
+        var result: [String: String] = [:]
+        var package: String?
+        var version: String?
+        func commit() {
+            if let package, let version { result[package] = version }
+        }
+        for line in text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) {
+            if line.hasPrefix("P:") {
+                commit()
+                package = String(line.dropFirst(2))
+                version = nil
+            } else if line.hasPrefix("V:") {
+                version = String(line.dropFirst(2))
+            }
+        }
+        commit()
+        return result
+    }
+
+    static func installedVersions(root: URL = RootfsManager.shared.dataPath) -> [String: String] {
+        let database = root.appendingPathComponent("lib/apk/db/installed")
+        guard let text = try? String(contentsOf: database, encoding: .utf8) else { return [:] }
+        return installedVersions(in: text)
+    }
+}
+
 /// Per-module line of the runtime's report: images accepted / rejected and
 /// blocks / AOT hits / of which moved (see jit_describe in deps/ish).
 struct AOJITRuntimeStatus {
@@ -591,10 +627,11 @@ private enum AOJITPackageRepair {
         printf '%s\n' "$plan"
         unchanged || exit 27
         [ -z "$candidate" ] || exit 23
-        # Use fixed-string matching: a case pattern treats [] as a glob class,
-        # so `world[$recorded]` is not a literal APK diagnostic.
-        printf '%s\n' "$plan" | grep -F "world[$recorded]" >/dev/null || exit 23
-        # Read-only discovery. A result here is NEVER permission to install.
+        # Read-only discovery. The exact version may be absent from a refreshed
+        # Alpine repository even when apk omits a world[spec] clause. Trying
+        # the unpinned package is only a solver probe: parse_plan still rejects
+        # removals/upgrades, the same-major/minor gate stays in force, and any
+        # candidate requires a separate user confirmation before installation.
         alt=$(simulate "$pkg") || { printf '%s\n' "$alt"; exit 23; }
         unchanged || exit 27
         parsed=$(parse_plan "$alt") || { printf '%s\n' "$alt"; exit 24; }
@@ -664,6 +701,7 @@ final class AOJITSettingsModel: ObservableObject {
     @Published var enabled: Bool = ISHKernel.isAOJITEnabled()
     @Published var states: [String: AOJITModuleState] = [:]
     @Published var runtime = AOJITRuntimeStatus(report: "")
+    @Published var installedPackageVersions: [String: String] = [:]
     @Published var fixing: String?
     @Published var fixError: String?
     @Published var fixNotice: String?
@@ -680,9 +718,11 @@ final class AOJITSettingsModel: ObservableObject {
         for image in AOJITImage.catalog { states[image.id] = .checking }
         Task.detached(priority: .userInitiated) {
             let result = Dictionary(uniqueKeysWithValues: AOJITImage.catalog.map { ($0.id, AOJITModuleProbe.state(for: $0)) })
+            let installedPackages = AOJITPackageProbe.installedVersions()
             let report = ISHKernel.aojitStatusReport()
             await MainActor.run {
                 self.states = result
+                self.installedPackageVersions = installedPackages
                 self.runtime = AOJITRuntimeStatus(report: report)
             }
         }
@@ -814,9 +854,9 @@ struct AOJITSettingsSection: View {
                 didLoad = true
                 if model.enabled { model.refresh() }
             }
-            // [T-aojit-fix-confirm] Fix runs `apk add <pkg>=<version>` in the
-            // user's container, which can replace (even downgrade) an installed
-            // package. Say exactly what will be installed and let the user confirm.
+            // [T-aojit-fix-confirm] Fix runs an additions-only `apk add` in the
+            // user's container. Say what will be installed and let the user confirm;
+            // replacing an installed package is not supported by this action.
             .compatConfirmationDialog(
                 fixTitle,
                 isPresented: fixPresented,
@@ -958,6 +998,13 @@ struct AOJITSettingsSection: View {
                     Text("\(c.moved) of them reused from another version by content").font(.caption2).foregroundColor(Color(UIColor.tertiaryLabel))
                 }
             }
+            if let spec = image.apkSpec {
+                let packageName = AOJITPackageProbe.packageName(from: spec)
+                if let version = model.installedPackageVersions[packageName] {
+                    Text(String(format: AppLocalized("Package %@ is already installed; Fix will not replace it."), version))
+                        .font(.caption2).foregroundColor(Color(UIColor.tertiaryLabel))
+                }
+            }
             // Plan B only when the installed file is not in the family at all.
             if !image.restorePackages.isEmpty, case .mismatch = state {
                 Text("You can put back the build bundled with Minis.")
@@ -982,8 +1029,6 @@ struct AOJITSettingsSection: View {
                 } label: {
                     if model.fixing == image.id {
                         HStack(spacing: 6) { ProgressView().compatControlSize(.small); Text("Installing…") }
-                    } else if case .family = state {
-                        Text("Install \(image.build.package) for full speed")
                     } else {
                         Text("Fix: install \(image.build.package)")
                     }
@@ -995,12 +1040,7 @@ struct AOJITSettingsSection: View {
             if model.resultModule == image.id {
                 if let error = model.fixError { Text(error).font(.caption).foregroundColor(.red) }
                 if let notice = model.fixNotice { Text(notice).font(.caption).foregroundColor(.green) }
-                if let candidate = model.candidate, {
-                    switch state {
-                    case .notInstalled, .family, .mismatch: return true
-                    default: return false
-                    }
-                }() {
+                if let candidate = model.candidate, case .notInstalled = state {
                     Button {
                         pendingCandidate = candidate
                         pendingFix = image
@@ -1026,8 +1066,12 @@ struct AOJITSettingsSection: View {
     }
 
     private func needsFix(_ image: AOJITImage) -> Bool {
+        guard let spec = image.apkSpec,
+              model.installedPackageVersions[AOJITPackageProbe.packageName(from: spec)] == nil else { return false }
         switch model.states[image.id] {
-        case .notInstalled, .mismatch, .family: return true
+        // apk add is additions-only: if this package is already installed, its
+        // recorded-version install cannot repair the image and must not be offered.
+        case .notInstalled: return true
         default: return false
         }
     }

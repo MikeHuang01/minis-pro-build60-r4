@@ -20129,6 +20129,50 @@
         }
       }
     },
+    "A complete MinisDev environment already exists in RootHide Documents. New deployment is blocked to avoid a duplicate." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A complete MinisDev environment already exists in RootHide Documents. New deployment is blocked to avoid a duplicate."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RootHide Documents 中已存在完整的 MinisDev 环境。为避免重复，已阻止新部署。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RootHide Documents 中已存在完整的 MinisDev 環境。為避免重複，已阻止新部署。"
+          }
+        }
+      }
+    },
+    "A complete MinisDev environment is already installed in RootHide Documents. Remove it there first or keep using that environment; no duplicate deployment was started." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A complete MinisDev environment is already installed in RootHide Documents. Remove it there first or keep using that environment; no duplicate deployment was started."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RootHide Documents 中已安装完整的 MinisDev 环境。请先在那里移除，或继续使用该环境；未开始重复部署。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RootHide Documents 中已安裝完整的 MinisDev 環境。請先在該處移除，或繼續使用該環境；未開始重複部署。"
+          }
+        }
+      }
+    },
     "A folder name can't contain “/”." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -52316,6 +52360,28 @@
         }
       }
     },
+    "Checking RootHide Documents for an existing build environment…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checking RootHide Documents for an existing build environment…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在检查 RootHide Documents 中是否已有构建环境…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在檢查 RootHide Documents 中是否已有建置環境…"
+          }
+        }
+      }
+    },
     "Checking balance…" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -54483,6 +54549,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "請至少選擇一個要包含的項目。"
+          }
+        }
+      }
+    },
+    "Choose environment.zip or the inner MinisDevOfflineKit.tar.gz file." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose environment.zip or the inner MinisDevOfflineKit.tar.gz file."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请选择 environment.zip 或其中的 MinisDevOfflineKit.tar.gz 文件。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請選擇 environment.zip 或其中的 MinisDevOfflineKit.tar.gz 檔案。"
           }
         }
       }
@@ -60495,6 +60583,12 @@
     "Compact Style" : {
       "extractionState" : "manual",
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Compact Style"
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
@@ -118069,6 +118163,28 @@
         }
       }
     },
+    "Imports environment.zip or MinisDevOfflineKit.tar.gz from Files. A ZIP is searched for the unique pinned kit archive; its SHA-256 is verified before deployment. The canonical build environment is Linux /root/MinisDev in this RootFS. A verified legacy RootHide Documents copy is detected to avoid duplicate deployment. RootFS Reset deletes the canonical copy; keep the original archive outside RootFS. The included SDK is for personal use; do not upload it publicly." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Imports environment.zip or MinisDevOfflineKit.tar.gz from Files. A ZIP is searched for the unique pinned kit archive; its SHA-256 is verified before deployment. The canonical build environment is Linux /root/MinisDev in this RootFS. A verified legacy RootHide Documents copy is detected to avoid duplicate deployment. RootFS Reset deletes the canonical copy; keep the original archive outside RootFS. The included SDK is for personal use; do not upload it publicly."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从“文件”导入 environment.zip 或 MinisDevOfflineKit.tar.gz。系统会在 ZIP 中查找唯一的固定版本工具包，并在部署前验证其 SHA-256。本 RootFS 中的标准构建环境位于 Linux /root/MinisDev。系统会检测已验证的旧版 RootHide Documents 副本，以避免重复部署。重置 RootFS 会删除标准副本；请将原始归档保存在 RootFS 之外。附带的 SDK 仅供个人使用；请勿公开上传。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "從「檔案」匯入 environment.zip 或 MinisDevOfflineKit.tar.gz。系統會在 ZIP 中尋找唯一的固定版本工具包，並在部署前驗證其 SHA-256。本 RootFS 中的標準建置環境位於 Linux /root/MinisDev。系統會偵測已驗證的舊版 RootHide Documents 副本，以避免重複部署。重設 RootFS 會刪除標準副本；請將原始封存檔保存在 RootFS 之外。隨附的 SDK 僅供個人使用；請勿公開上傳。"
+          }
+        }
+      }
+    },
     "Improve voice corrections?" : {
       "comment" : "One-time prompt: enable correction data collection",
       "extractionState" : "stale",
@@ -126214,6 +126330,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "交給 Minis 決定"
+          }
+        }
+      }
+    },
+    "Legacy MinisDev detected in RootHide Documents (no Minis marker)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Legacy MinisDev detected in RootHide Documents (no Minis marker)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 RootHide Documents 中检测到旧版 MinisDev（无 Minis 标记）"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 RootHide Documents 中偵測到舊版 MinisDev（無 Minis 標記）"
+          }
+        }
+      }
+    },
+    "Legacy RootHide Documents environment removed." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Legacy RootHide Documents environment removed."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已移除旧版 RootHide Documents 环境。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已移除舊版 RootHide Documents 環境。"
           }
         }
       }
@@ -152758,6 +152918,28 @@
         }
       }
     },
+    "No /root folder existed. The previously saved backup is still available." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No /root folder existed. The previously saved backup is still available."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "原先没有 /root 文件夹。之前保存的备份仍可用。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "原先沒有 /root 資料夾。先前儲存的備份仍可使用。"
+          }
+        }
+      }
+    },
     "No API key" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -160765,6 +160947,12 @@
     "Normal Style" : {
       "extractionState" : "manual",
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Normal Style"
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
@@ -179974,6 +180162,28 @@
         }
       }
     },
+    "Processing..." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Processing..."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "处理中…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "處理中…"
+          }
+        }
+      }
+    },
     "Product: %@" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -180148,6 +180358,12 @@
     "Prominent Style" : {
       "extractionState" : "manual",
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prominent Style"
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
@@ -183146,6 +183362,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "快速測試 %@"
+          }
+        }
+      }
+    },
+    "Quit and reopen Minis, then open Rootfs Management before any chat or terminal to reset or restore RootFS data." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quit and reopen Minis, then open Rootfs Management before any chat or terminal to reset or restore RootFS data."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请退出并重新打开 Minis，然后在开启任何聊天或终端前打开 Rootfs 管理，以重置或还原 RootFS 数据。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請結束並重新開啟 Minis，然後在開啟任何聊天或終端前開啟 Rootfs 管理，以重設或還原 RootFS 資料。"
           }
         }
       }
@@ -191344,6 +191582,28 @@
         }
       }
     },
+    "Remove legacy RootHide MinisDev?" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove legacy RootHide MinisDev?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要移除旧版 RootHide MinisDev 吗？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要移除舊版 RootHide MinisDev 嗎？"
+          }
+        }
+      }
+    },
     "Remove this destination?" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -192145,6 +192405,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "移除後這台 iPhone 會忘記該伺服器與密碼。伺服器上既有的備份不受影響。"
+          }
+        }
+      }
+    },
+    "Removing verified legacy RootHide Documents environment…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Removing verified legacy RootHide Documents environment…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在移除已验证的旧版 RootHide Documents 环境…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在移除已驗證的舊版 RootHide Documents 環境…"
           }
         }
       }
@@ -196546,6 +196828,28 @@
         }
       }
     },
+    "Reset failed: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reset failed: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重置失败：%@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重設失敗：%@"
+          }
+        }
+      }
+    },
     "Reset to Default" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -197772,6 +198076,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Responses API"
+          }
+        }
+      }
+    },
+    "Restart Minis before installing, resetting, or restoring RootFS data. The Linux filesystem is mounted for this process." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restart Minis before installing, resetting, or restoring RootFS data. The Linux filesystem is mounted for this process."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安装、重置或还原 RootFS 数据前，请重新启动 Minis。Linux 文件系统已在此进程中挂载。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安裝、重設或還原 RootFS 資料前，請重新啟動 Minis。Linux 檔案系統已在此處理程序中掛載。"
           }
         }
       }
@@ -203376,6 +203702,28 @@
         }
       }
     },
+    "RootHide Documents copy needs manual review: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RootHide Documents copy needs manual review: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RootHide Documents 副本需要手动检查：%@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RootHide Documents 副本需要手動檢查：%@"
+          }
+        }
+      }
+    },
     "Rootfs Management" : {
       "localizations" : {
         "de" : {
@@ -203601,6 +203949,28 @@
         }
       }
     },
+    "Rootfs reset complete. No /root folder existed, so no backup was created." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rootfs reset complete. No /root folder existed, so no backup was created."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rootfs 重置完成。原先没有 /root 文件夹，因此未创建备份。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rootfs 重設完成。原先沒有 /root 資料夾，因此未建立備份。"
+          }
+        }
+      }
+    },
     "Rootfs reset complete. Restart app to reinstall." : {
       "extractionState" : "stale",
       "localizations" : {
@@ -203710,6 +204080,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Rootfs 重設完成。請重啓應用以重新安裝。"
+          }
+        }
+      }
+    },
+    "Rootfs reset complete. The backup is temporary and may be lost after the app exits." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rootfs 重置完成。此备份为临时备份，退出应用后可能会丢失。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rootfs 重設完成。此備份為暫存備份，結束應用程式後可能會遺失。"
           }
         }
       }
@@ -229186,6 +229572,12 @@
             "state" : "translated",
             "value" : "状态未知"
           }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "狀態未知"
+          }
         }
       }
     },
@@ -235026,6 +235418,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "系统管理"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "系統管理"
           }
         }
       }
@@ -241364,6 +241762,28 @@
         }
       }
     },
+    "The active RootHide Documents path could not be verified. Deployment is blocked to avoid a duplicate." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The active RootHide Documents path could not be verified. Deployment is blocked to avoid a duplicate."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法验证当前 RootHide Documents 路径。为避免重复，已阻止部署。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法驗證目前 RootHide Documents 路徑。為避免重複，已阻止部署。"
+          }
+        }
+      }
+    },
     "The address isn’t valid." : {
       "extractionState" : "stale",
       "localizations" : {
@@ -242502,6 +242922,28 @@
         }
       }
     },
+    "The folder has the expected MinisDev structure and pinned toolchain hash but no Minis ownership marker. This will remove only the exact Documents/MinisDev folder after your confirmation. It will not remove the RootFS copy or other Documents data." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The folder has the expected MinisDev structure and pinned toolchain hash but no Minis ownership marker. This will remove only the exact Documents/MinisDev folder after your confirmation. It will not remove the RootFS copy or other Documents data."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此文件夹具有预期的 MinisDev 结构和固定工具链哈希，但没有 Minis 所有权标记。确认后仅会移除确切的 Documents/MinisDev 文件夹，不会移除 RootFS 副本或 Documents 中的其他数据。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此資料夾具有預期的 MinisDev 結構和固定工具鏈雜湊，但沒有 Minis 擁有權標記。確認後僅會移除確切的 Documents/MinisDev 資料夾，不會移除 RootFS 副本或 Documents 中的其他資料。"
+          }
+        }
+      }
+    },
     "The full WebDAV address, including https:// and any path." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -242709,6 +243151,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已安裝的檔案不屬於該映像可服務的版本，因此不使用 AOJIT。"
+          }
+        }
+      }
+    },
+    "The legacy RootHide Documents copy is no longer available for removal." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The legacy RootHide Documents copy is no longer available for removal."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "旧版 RootHide Documents 副本已无法移除。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "舊版 RootHide Documents 副本已無法移除。"
+          }
+        }
+      }
+    },
+    "The managed RootHide Documents copy is no longer available for removal." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The managed RootHide Documents copy is no longer available for removal."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "受管理的 RootHide Documents 副本已无法移除。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "受管理的 RootHide Documents 副本已無法移除。"
           }
         }
       }
@@ -247914,6 +248400,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "這將刪除區域內的所有記錄 + 資源。此操作無法還原。"
+          }
+        }
+      }
+    },
+    "This deletes the entire RootFS and all data. If iSH has been opened in this app process, quit and relaunch Minis, then reset before opening a chat or terminal. Restart again after reset to reinstall." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This deletes the entire RootFS and all data. If iSH has been opened in this app process, quit and relaunch Minis, then reset before opening a chat or terminal. Restart again after reset to reinstall."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这会删除整个 RootFS 及其中的所有数据。如果此应用进程中已打开 iSH，请退出并重新启动 Minis，然后在开启聊天或终端前重置。重置后再次重新启动即可重新安装。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這會刪除整個 RootFS 及其中的所有資料。如果此應用程式處理程序中已開啟 iSH，請結束並重新啟動 Minis，然後在開啟聊天或終端前重設。重設後再次重新啟動即可重新安裝。"
           }
         }
       }
@@ -253560,6 +254068,28 @@
         }
       }
     },
+    "This will remove only the complete Minis-managed directory at the active RootHide Documents/MinisDev path. It will not affect the RootFS copy or any sibling files." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This will remove only the complete Minis-managed directory at the active RootHide Documents/MinisDev path. It will not affect the RootFS copy or any sibling files."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这只会移除当前 RootHide Documents/MinisDev 路径下由 Minis 管理的完整目录，不会影响 RootFS 副本或任何同级文件。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這只會移除目前 RootHide Documents/MinisDev 路徑下由 Minis 管理的完整目錄，不會影響 RootFS 副本或任何同層檔案。"
+          }
+        }
+      }
+    },
     "This will remove the group and unassign its models. The models themselves will not be deleted." : {
       "extractionState" : "stale",
       "localizations" : {
@@ -257759,6 +258289,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "工具"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tools"
           }
         }
       }
@@ -291842,6 +292378,12 @@
             "value" : "·"
           }
         },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "·"
+          }
+        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
@@ -293422,6 +293964,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "• 重設：刪除所有內容\n• 備份：儲存 /root 目錄\n• 恢復：恢復已儲存的資料"
+          }
+        }
+      }
+    },
+    "• Reset: Delete everything\\n• Backup: Save /root directory\\n• Restore: Recover saved data" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "• Reset: Delete everything\\n• Backup: Save /root directory\\n• Restore: Recover saved data"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "• 重置：删除所有内容\\n• 备份：保存 /root 目录\\n• 还原：恢复已保存的数据"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "• 重設：刪除所有內容\\n• 備份：儲存 /root 目錄\\n• 還原：復原已儲存的資料"
           }
         }
       }
@@ -296492,6 +297056,50 @@
         }
       }
     },
+    "This copies /root to app storage before resetting. If iSH has been opened, relaunch Minis and reset before opening a chat or terminal." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This copies /root to app storage before resetting. If iSH has been opened, relaunch Minis and reset before opening a chat or terminal."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重置前会将 /root 复制到应用存储空间。如果已打开 iSH，请重新启动 Minis，并在开启聊天或终端前重置。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重設前會將 /root 複製到應用程式儲存空間。如果已開啟 iSH，請重新啟動 Minis，並在開啟聊天或終端前重設。"
+          }
+        }
+      }
+    },
+    "This copies /root to persistent app storage, then resets RootFS. Reinstall RootFS before restoring the backup. If iSH has been opened, relaunch Minis and reset before opening a chat or terminal." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This copies /root to persistent app storage, then resets RootFS. Reinstall RootFS before restoring the backup. If iSH has been opened, relaunch Minis and reset before opening a chat or terminal."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此操作会将 /root 复制到应用的持久存储空间，然后重置 RootFS。还原备份前请重新安装 RootFS。如果已打开 iSH，请重新启动 Minis，并在开启聊天或终端前重置。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此操作會將 /root 複製到應用程式的永久儲存空間，然後重設 RootFS。還原備份前請重新安裝 RootFS。如果已開啟 iSH，請重新啟動 Minis，並在開啟聊天或終端前重設。"
+          }
+        }
+      }
+    },
     "This copy of Minis is still sandboxed, so most system folders are invisible to it. Install Minis-TrollStore.tipa with TrollStore." : {
       "localizations" : {
         "zh-Hans" : {
@@ -296504,6 +297112,82 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "目前安裝的 Minis 仍在沙盒中，多數系統資料夾對它不可見。請用 TrollStore 安裝 Minis-TrollStore.tipa。"
+          }
+        }
+      }
+    },
+    "Both MinisDev locations exist. Automatic deployment is disabled to prevent duplicating or replacing the wrong copy." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "两个位置都存在 MinisDev。已禁用自动部署，以免重复部署或替换错误的副本。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "兩個位置都存在 MinisDev。已停用自動部署，以免重複部署或替換錯誤的副本。"
+          }
+        }
+      }
+    },
+    "Both MinisDev locations exist. Automatic install and removal are disabled to prevent deleting the wrong copy." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "两个位置都存在 MinisDev。已禁用自动安装和移除，以免删除错误的副本。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "兩個位置都存在 MinisDev。已停用自動安裝和移除，以免刪除錯誤的副本。"
+          }
+        }
+      }
+    },
+    "Both MinisDev locations exist. Automatic removal is disabled; review each copy before choosing one." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Both MinisDev locations exist. Automatic removal is disabled; review each copy before choosing one."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "两个位置都存在 MinisDev。已禁用自动移除；请先检查各副本，再选择要处理的副本。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "兩個位置都存在 MinisDev。已停用自動移除；請先檢查各副本，再選擇要處理的副本。"
+          }
+        }
+      }
+    },
+    "Both a RootFS-managed and RootHide Documents MinisDev environment are present. No copy was changed. Review them manually before removal." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Both a RootFS-managed and RootHide Documents MinisDev environment are present. No copy was changed. Review them manually before removal."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RootFS 管理的环境和 RootHide Documents 中的 MinisDev 环境同时存在。未更改任何副本。请在移除前手动检查。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RootFS 管理的環境和 RootHide Documents 中的 MinisDev 環境同時存在。未更改任何副本。請在移除前手動檢查。"
           }
         }
       }
@@ -296686,6 +297370,12 @@
     },
     "Restore failed: %@" : {
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restore failed: %@"
+          }
+        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
@@ -296782,6 +297472,12 @@
     },
     "Device" : {
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Device"
+          }
+        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
@@ -296814,6 +297510,12 @@
     },
     "Permission denied" : {
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permission denied"
+          }
+        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
@@ -296830,6 +297532,12 @@
     },
     "Confirm Move" : {
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Confirm Move"
+          }
+        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
@@ -296846,6 +297554,12 @@
     },
     "Replace Existing Files?" : {
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Replace Existing Files?"
+          }
+        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
@@ -296862,6 +297576,12 @@
     },
     "This changes the real device filesystem. Files are backed up first when possible; folders are not." : {
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This changes the real device filesystem. Files are backed up first when possible; folders are not."
+          }
+        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
@@ -296878,6 +297598,12 @@
     },
     "These files will be overwritten. The originals are backed up first when possible." : {
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "These files will be overwritten. The originals are backed up first when possible."
+          }
+        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
@@ -297504,6 +298230,50 @@
         }
       }
     },
+    "Remove RootHide Documents Copy" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove RootHide Documents Copy"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除 RootHide Documents 副本"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除 RootHide Documents 副本"
+          }
+        }
+      }
+    },
+    "Remove RootHide Documents MinisDev?" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove RootHide Documents MinisDev?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要移除 RootHide Documents 中的 MinisDev 吗？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要移除 RootHide Documents 中的 MinisDev 嗎？"
+          }
+        }
+      }
+    },
     "Remove Token" : {
       "localizations" : {
         "zh-Hans" : {
@@ -298024,6 +298794,28 @@
         }
       }
     },
+    "Only the Minis-managed Linux /root/MinisDev directory inside the current RootFS will be removed. Other files in /root and any RootHide Documents copy will be left untouched." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only the Minis-managed Linux /root/MinisDev directory inside the current RootFS will be removed. Other files in /root and any RootHide Documents copy will be left untouched."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只会移除当前 RootFS 中由 Minis 管理的 Linux /root/MinisDev 目录。/root 中的其他文件以及 RootHide Documents 中的任何副本均不会更改。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只會移除目前 RootFS 中由 Minis 管理的 Linux /root/MinisDev 目錄。/root 中的其他檔案以及 RootHide Documents 中的任何副本均不會更動。"
+          }
+        }
+      }
+    },
     "Only the first %lld results are shown. Refine the search." : {
       "localizations" : {
         "zh-Hans" : {
@@ -298380,6 +299172,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "安装失败"
+          }
+        }
+      }
+    },
+    "Install Rootfs again before restoring the saved user data." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Install Rootfs again before restoring the saved user data."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先重新安装 Rootfs，再还原已保存的用户数据。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請先重新安裝 Rootfs，再還原已儲存的使用者資料。"
           }
         }
       }
@@ -299317,6 +300131,50 @@
         }
       }
     },
+    "Remove Legacy Environment" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove Legacy Environment"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除旧版环境"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除舊版環境"
+          }
+        }
+      }
+    },
+    "Remove Legacy RootHide Documents Copy" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove Legacy RootHide Documents Copy"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除旧版 RootHide Documents 副本"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除舊版 RootHide Documents 副本"
+          }
+        }
+      }
+    },
     "Remove MinisDev Environment" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -299984,6 +300842,28 @@
         }
       }
     },
+    "Removing managed RootHide Documents environment…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Removing managed RootHide Documents environment…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在移除受管理的 RootHide Documents 环境…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在移除受管理的 RootHide Documents 環境…"
+          }
+        }
+      }
+    },
     "Removing managed environment…" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -300256,6 +301136,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "變更建置環境前，請停止執行中的代理程式任務和終端機。"
+          }
+        }
+      }
+    },
+    "A MinisDev-named directory exists in RootHide Documents, but it is not a complete Minis-managed environment. It will not be overwritten or removed." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A MinisDev-named directory exists in RootHide Documents, but it is not a complete Minis-managed environment. It will not be overwritten or removed."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RootHide Documents 中存在名为 MinisDev 的目录，但它不是完整的 Minis 管理环境。不会覆盖或删除它。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RootHide Documents 中存在名為 MinisDev 的目錄，但它不是完整的 Minis 管理環境。不會覆蓋或刪除它。"
+          }
+        }
+      }
+    },
+    "A RootHide Documents MinisDev copy or conflict is present. Review or remove it explicitly before deployment." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A RootHide Documents MinisDev copy or conflict is present. Review or remove it explicitly before deployment."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RootHide Documents 中存在 MinisDev 副本或冲突。部署前请先检查或明确移除它。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RootHide Documents 中存在 MinisDev 副本或衝突。部署前請先檢查或明確移除它。"
           }
         }
       }
@@ -300739,6 +301663,44 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "MinisDev 暫存路徑無效或已被占用"
+          }
+        }
+      }
+    },
+    "MinisDev exists in both RootFS and RootHide Documents; manual review required" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MinisDev exists in both RootFS and RootHide Documents; manual review required"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RootFS 和 RootHide Documents 中都存在 MinisDev；需要手动检查"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RootFS 和 RootHide Documents 中都存在 MinisDev；需要手動檢查"
+          }
+        }
+      }
+    },
+    "MinisDev exists in both RootFS and RootHide Documents; neither copy was changed." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RootFS 和 RootHide Documents 中都存在 MinisDev。未更改任何副本。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RootFS 和 RootHide Documents 中都存在 MinisDev。未更改任何副本。"
           }
         }
       }
@@ -301617,6 +302579,28 @@
         }
       }
     },
+    "Already deployed in RootHide Documents · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Already deployed in RootHide Documents · %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已部署在 RootHide Documents · %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已部署在 RootHide Documents · %@"
+          }
+        }
+      }
+    },
     "Already installed: %@. No package was replaced or downgraded. Check the AOJIT status above." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -301797,6 +302781,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法為離線安裝準備已簽署的套件，未安裝任何套件。\n%@"
+          }
+        }
+      }
+    },
+    "Installation failed: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installation failed: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安装失败：%@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安裝失敗：%@"
           }
         }
       }
@@ -302421,7 +303427,50 @@
           }
         }
       }
-    }
+    },
+    "Active Documents does not resolve to a RootHide jbroot." : {"extractionState":"manual","localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"当前 Documents 路径未解析到 RootHide jbroot。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"目前 Documents 路徑未解析至 RootHide jbroot。"}},"en":{"stringUnit":{"state":"translated","value":"Active Documents does not resolve to a RootHide jbroot."}}}},
+    "Archive destination is not a regular file." : {"extractionState":"manual","localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"归档目标不是普通文件。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"封存目標不是一般檔案。"}},"en":{"stringUnit":{"state":"translated","value":"Archive destination is not a regular file."}}}},
+    "Compact Style" : {"extractionState":"manual","localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"紧凑样式"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"緊湊樣式"}}}},
+    "Could not open the selected ZIP archive." : {"extractionState":"manual","localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"无法打开所选 ZIP 压缩包。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"無法開啟所選 ZIP 壓縮檔。"}},"en":{"stringUnit":{"state":"translated","value":"Could not open the selected ZIP archive."}}}},
+    "Documents/MinisDev has an invalid Minis marker." : {"extractionState":"manual","localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"Documents/MinisDev 中的 Minis 标记无效。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"Documents/MinisDev 中的 Minis 標記無效。"}},"en":{"stringUnit":{"state":"translated","value":"Documents/MinisDev has an invalid Minis marker."}}}},
+    "Documents/MinisDev has no recognized MinisDev payload." : {"extractionState":"manual","localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"Documents/MinisDev 中没有可识别的 MinisDev 环境文件。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"Documents/MinisDev 中沒有可辨識的 MinisDev 環境檔案。"}},"en":{"stringUnit":{"state":"translated","value":"Documents/MinisDev has no recognized MinisDev payload."}}}},
+    "Documents/MinisDev is marked but incomplete or has invalid links/files." : {"extractionState":"manual","localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"Documents/MinisDev 有标记，但内容不完整或链接/文件无效。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"Documents/MinisDev 有標記，但內容不完整或連結/檔案無效。"}},"en":{"stringUnit":{"state":"translated","value":"Documents/MinisDev is marked but incomplete or has invalid links/files."}}}},
+    "Documents/MinisDev is not a real directory." : {"extractionState":"manual","localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"Documents/MinisDev 不是实际目录。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"Documents/MinisDev 不是實際目錄。"}},"en":{"stringUnit":{"state":"translated","value":"Documents/MinisDev is not a real directory."}}}},
+    "Documents/MinisDev marker could not be read." : {"extractionState":"manual","localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"无法读取 Documents/MinisDev 标记。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"無法讀取 Documents/MinisDev 標記。"}},"en":{"stringUnit":{"state":"translated","value":"Documents/MinisDev marker could not be read."}}}},
+    "Normal Style" : {"extractionState":"manual","localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"普通样式"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"一般样式"}}}},
+    "Prepared archive is not a regular gzip file." : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Prepared archive is not a regular gzip file."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"准备好的归档不是有效的普通 gzip 文件。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"準備好的封存檔不是有效的一般 gzip 檔案。"}}}},
+    "Selected gzip archive does not match the expected MinisDev kit size or format." : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Selected gzip archive does not match the expected MinisDev kit size or format."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"所选 gzip 归档的大小或格式与预期 MinisDev 工具包不符。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"所選 gzip 封存檔的大小或格式與預期的 MinisDev 工具包不符。"}}}},
+    "Prominent Style" : {"extractionState":"manual","localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"醒目样式"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"醒目樣式"}}}},
+    "Refusing to remove hidden Documents/MinisDev because it is not a complete Minis-managed install." : {"extractionState":"manual","localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"拒绝移除隐藏 Documents/MinisDev：它不是完整且由 Minis 管理的安装。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"拒絕移除隱藏 Documents/MinisDev：它不是完整且由 Minis 管理的安裝。"}},"en":{"stringUnit":{"state":"translated","value":"Refusing to remove hidden Documents/MinisDev because it is not a complete Minis-managed install."}}}},
+    "Select MinisDevOfflineKit.tar.gz or an environment ZIP." : {"extractionState":"manual","localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"请选择 MinisDevOfflineKit.tar.gz 或环境 ZIP。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"請選擇 MinisDevOfflineKit.tar.gz 或環境 ZIP。"}},"en":{"stringUnit":{"state":"translated","value":"Select MinisDevOfflineKit.tar.gz or an environment ZIP."}}}},
+    "Selected archive is not a regular file." : {"extractionState":"manual","localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"所选归档不是普通文件。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"所選封存檔不是一般檔案。"}},"en":{"stringUnit":{"state":"translated","value":"Selected archive is not a regular file."}}}},
+    "ZIP must contain exactly one MinisDevOfflineKit.tar.gz file." : {"extractionState":"manual","localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"ZIP 中必须且只能包含一个 MinisDevOfflineKit.tar.gz 文件。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"ZIP 中必須且只能包含一個 MinisDevOfflineKit.tar.gz 檔案。"}},"en":{"stringUnit":{"state":"translated","value":"ZIP must contain exactly one MinisDevOfflineKit.tar.gz file."}}}},
+    "ZIP payload path or contents are invalid." : {"extractionState":"manual","localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"ZIP 内容路径或文件内容无效。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"ZIP 內容路徑或檔案內容無效。"}},"en":{"stringUnit":{"state":"translated","value":"ZIP payload path or contents are invalid."}}}},
+    "·" : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"·"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"·"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"·"}}}},
+    "Compact Style" : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Compact Style"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"紧凑样式"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"緊湊樣式"}}}},
+    "Normal Style" : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Normal Style"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"普通样式"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"一般樣式"}}}},
+    "Prominent Style" : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Prominent Style"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"醒目样式"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"醒目樣式"}}}},
+    "Could not verify the active RootHide Documents path: %@" : {"extractionState":"manual","localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"无法验证当前 RootHide Documents 路径：%@"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"無法驗證目前 RootHide Documents 路徑：%@"}},"en":{"stringUnit":{"state":"translated","value":"Could not verify the active RootHide Documents path: %@"}}}},
+    "Could not move the backup to persistent storage. The temporary backup may be lost when the app exits." : {"extractionState":"manual","localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"无法将备份移动到持久存储。应用退出时临时备份可能会丢失。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"無法將備份移至永久儲存空間。App 結束時暫存備份可能會遺失。"}},"en":{"stringUnit":{"state":"translated","value":"Could not move the backup to persistent storage. The temporary backup may be lost when the app exits."}}}},
+    "Install Rootfs before running Linux tools or managing a MinisDev RootFS copy." : {"extractionState":"manual","localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"请先安装 Rootfs，再运行 Linux 工具或管理 RootFS 中的 MinisDev 副本。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"請先安裝 Rootfs，再執行 Linux 工具或管理 RootFS 中的 MinisDev 副本。"}},"en":{"stringUnit":{"state":"translated","value":"Install Rootfs before running Linux tools or managing a MinisDev RootFS copy."}}}},
+    "Package %@ is already installed; Fix will not replace it." : {"extractionState":"manual","localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"软件包 %@ 已安装；Fix 不会替换它。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"套件 %@ 已安裝；Fix 不會取代它。"}},"en":{"stringUnit":{"state":"translated","value":"Package %@ is already installed; Fix will not replace it."}}}},
+    "Could not unregister existing /root metadata or restore its directory: %@. The old directory is preserved at %@." : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Could not unregister existing /root metadata or restore its directory: %@. The old directory is preserved at %@."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"无法注销现有 /root 元数据或恢复其目录：%@。旧目录保存在 %@。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"無法註銷現有 /root 中繼資料或還原其目錄：%@。舊目錄保存在 %@。"}}}},
+    "Could not unregister existing /root metadata; restore was stopped." : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Could not unregister existing /root metadata; restore was stopped."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"无法注销现有 /root 元数据，已停止恢复。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"無法註銷現有 /root 中繼資料，已停止還原。"}}}},
+    "Restore failed and the new /root metadata could not be removed; inspect the rootfs before retrying." : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Restore failed and the new /root metadata could not be removed; inspect the rootfs before retrying."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"恢复失败且无法移除新 /root 的元数据；请检查 RootFS 后再重试。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"還原失敗且無法移除新 /root 的中繼資料；請檢查 RootFS 後再重試。"}}}},
+    "Restore failed and the previous /root needs recovery: %@. Recovery data is preserved at %@." : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Restore failed and the previous /root needs recovery: %@. Recovery data is preserved at %@."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"恢复失败，先前的 /root 需要修复：%@。恢复数据保存在 %@。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"還原失敗，先前的 /root 需要復原：%@。復原資料保存在 %@。"}}}},
+    "Could not move the new backup to persistent storage. The previous backup remains available." : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Could not move the new backup to persistent storage. The previous backup remains available."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"无法将新备份移动到持久存储。此前的备份仍可使用。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"無法將新備份移至永久儲存空間。先前的備份仍可使用。"}}}},
+    "RootHide Documents" : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"RootHide Documents"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"RootHide Documents"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"RootHide Documents"}}}},
+    "Could not verify RootHide Documents; deployment is disabled: %@" : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Could not verify RootHide Documents; deployment is disabled: %@"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"无法验证 RootHide Documents，已停用部署：%@"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"無法驗證 RootHide Documents，已停用部署：%@"}}}},
+    "Could not verify RootHide Documents: %@" : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Could not verify RootHide Documents: %@"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"无法验证 RootHide Documents：%@"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"無法驗證 RootHide Documents：%@"}}}},
+    "Not present" : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Not present"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"不存在"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"不存在"}}}},
+    "Managed copy · %@" : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Managed copy · %@"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"受管副本 · %@"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"受管理副本 · %@"}}}},
+    "Legacy copy · verified toolchain" : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Legacy copy · verified toolchain"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"旧版副本 · 工具链校验通过"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"舊版副本 · 工具鏈驗證通過"}}}},
+    "Needs review: %@" : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Needs review: %@"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"需要检查：%@"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"需要檢查：%@"}}}},
+    "Both MinisDev locations are listed separately. Each removal action targets only its labeled location." : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Both MinisDev locations are listed separately. Each removal action targets only its labeled location."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"两个 MinisDev 位置会分别列出。每个移除操作只针对其标明的位置。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"兩個 MinisDev 位置會分別列出。每個移除操作只針對其標示的位置。"}}}},
+    "Use the separate RootFS or RootHide Documents removal action so the intended MinisDev copy is selected." : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Use the separate RootFS or RootHide Documents removal action so the intended MinisDev copy is selected."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"请使用独立的 RootFS 或 RootHide Documents 移除操作，以选择要移除的 MinisDev 副本。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"請使用獨立的 RootFS 或 RootHide Documents 移除操作，以選擇要移除的 MinisDev 副本。"}}}},
+    "RootFS and backup must be real directories and meta.db must be a regular file." : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"RootFS and backup must be real directories and meta.db must be a regular file."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"RootFS 和备份必须是实际目录，meta.db 必须是普通文件。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"RootFS 和備份必須是實際目錄，meta.db 必須是一般檔案。"}}}},
+    "Staged user-data backup is not a real directory." : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Staged user-data backup is not a real directory."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"暂存的用户数据备份不是实际目录。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"暫存的使用者資料備份不是實際目錄。"}}}},
+    "Existing /root is not a real directory; restore was stopped without changing it." : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Existing /root is not a real directory; restore was stopped without changing it."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"现有 /root 不是实际目录；已停止恢复，未做更改。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"現有 /root 不是實際目錄；已停止還原，未做變更。"}}}}
   },
   "version" : "1.0"
 }

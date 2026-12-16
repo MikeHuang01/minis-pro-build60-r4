@@ -274,9 +274,10 @@ guard !src.isEmpty else {
 check("the 8000-char watchdog is unchanged", src.contains("attrStr.length <= 8000"))
 check("the sizeThatFits path is still there", src.contains("measureTextView.sizeThatFits"))
 check("the bare-NSLayoutManager fallback is still there", src.contains("lm.ensureLayout(for: container)"))
-// The precalc pass itself must still seed heights.
-check("the precalc seed adds the text wrapper and copy action outside the cache",
-      src.contains("let cellHeight = AssistantTextCopy.cellHeight(markdownHeight: height, content: block.content)")
+// The precalc pass itself must still seed markdown heights, with no copy row.
+check("the precalc seed adds only the normal text-block vertical padding",
+      src.contains("let cellHeight = block.content.isEmpty ? 0 : height + 4")
+       && !src.contains("AssistantTextCopy")
       && src.contains("layout.setPrecalcHeight(cellHeight, at: i)"))
 
 // The cache must be content-keyed now, and NOT identity-keyed.

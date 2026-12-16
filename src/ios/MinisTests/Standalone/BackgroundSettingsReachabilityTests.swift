@@ -24,8 +24,10 @@ let background = source("Views/Settings/EnhancedBackgroundSettingsView.swift")
 let manager = source("Agent/Background/BackgroundKeepAliveManager.swift")
 
 check("normal Settings list exposes Enhanced Background Execution",
-      settings.contains("Text(AppLocalized(\"Enhanced Background Execution\"))")
+      settings.components(separatedBy: "Text(AppLocalized(\"Enhanced Background Execution\"))").count - 1 == 1
       && settings.contains("EnhancedBackgroundSettingsView()"))
+check("the background Settings destination remains available",
+      settings.contains("case .background:\n                EnhancedBackgroundSettingsView()"))
 check("the visible control toggles the existing master preference",
       background.contains("Toggle(AppLocalized(\"Enhanced Background Execution\"), isOn: $keepAlive.enhancedBackgroundEnabled)"))
 check("background settings do not promise iOS will keep tasks alive",

@@ -51,7 +51,7 @@ struct RootfsResetButton: View {
             }
         }
         .compatAlert(AppLocalized("Reset with Backup?"), isPresented: $showBackupAlert,
-            message: AppLocalized("This copies /root to temporary app storage before resetting. The backup may be lost after force-quit or relaunch; save important data elsewhere first. If iSH has been opened, relaunch Minis and reset before opening a chat or terminal.")) {
+            message: AppLocalized("This copies /root to app storage before resetting. If iSH has been opened, relaunch Minis and reset before opening a chat or terminal.")) {
 
             CompatAlertAction(AppLocalized("Cancel"), role: .cancel) {
 
@@ -125,7 +125,7 @@ struct RootfsResetButton: View {
             if isProcessing {
                 HStack {
                     ProgressView()
-                    Text(statusMessage ?? "Processing...")
+                        Text(statusMessage ?? AppLocalized("Processing..."))
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }
@@ -135,7 +135,7 @@ struct RootfsResetButton: View {
 
     private func performReset(keepBackup: Bool) {
         isProcessing = true
-        statusMessage = keepBackup ? "Backing up and resetting..." : "Resetting rootfs..."
+        statusMessage = keepBackup ? AppLocalized("Backing up and resetting...") : AppLocalized("Resetting rootfs...")
 
         DispatchQueue.global(qos: .userInitiated).async {
             do {
@@ -144,10 +144,10 @@ struct RootfsResetButton: View {
                 DispatchQueue.main.async {
                     self.isProcessing = false
 
-                    if keepBackup, let backup = backup {
-                        self.statusMessage = "✅ Reset complete. Backup at: \(backup.lastPathComponent)"
+                    if keepBackup, backup != nil {
+                        self.statusMessage = "✅ " + AppLocalized("Rootfs reset with backup created")
                     } else {
-                        self.statusMessage = "✅ Reset complete. Restart app to reinstall."
+                        self.statusMessage = "✅ " + AppLocalized("Rootfs reset complete. Restart app to reinstall.")
                     }
 
                     // Clear message after 5 seconds
@@ -158,7 +158,7 @@ struct RootfsResetButton: View {
             } catch {
                 DispatchQueue.main.async {
                     self.isProcessing = false
-                    self.statusMessage = "❌ Error: \(error.localizedDescription)"
+                    self.statusMessage = "❌ " + String(format: AppLocalized("Reset failed: %@"), error.localizedDescription)
                 }
             }
         }
@@ -196,13 +196,13 @@ struct RootfsResetToolbarItem: ToolbarContent {
  RootfsResetButton(style: .normal, showBackupOption: false)
 
  // Example 6: In a Form/List
- Section(header: Text("Danger Zone")) {
+  Section(header: Text(AppLocalized("Danger Zone"))) {
      RootfsResetButton(style: .normal)
  }
 
  // Example 7: Custom layout
  VStack {
-     Text("System Management")
+     Text(AppLocalized("System Management"))
          .font(.headline)
      RootfsResetButton(style: .prominent)
  }

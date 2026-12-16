@@ -47,7 +47,6 @@ struct BridgedAssistantBlockV3: View {
             block: block,
             message: message,
             isActiveMessage: bridge.isActiveMessage,
-            showsTextCopy: true,
             commandStartTime: bridge.isActiveMessage ? bridge.commandStartTime : nil,
             onStop: bridge.isActiveMessage ? bridge.onStop : nil,
             onTapBlank: { _ in

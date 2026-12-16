@@ -366,7 +366,7 @@ extension CollectionViewMessageListV3.Coordinator {
                     b: Double(height), note: "blk=\(blockId.uuidString.prefix(8)) len=\(block.content.count) w=\(Int(textWidth))")
             }
             #endif
-            return AssistantTextCopy.cellHeight(markdownHeight: height, content: block.content)
+            return block.content.isEmpty ? 0 : height + 4
         }
 
         private static let firstSeedMinChars = 200

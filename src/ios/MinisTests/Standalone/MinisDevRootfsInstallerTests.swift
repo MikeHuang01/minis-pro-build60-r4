@@ -123,7 +123,7 @@ check("deployment UI offers Files import and HTTPS download, separately from AOJ
       && view.contains("URLSessionDownloadDelegate")
       && view.contains("AOJITSettingsSection()"))
 check("both transfer sources preflight disk space and require a deploy confirmation",
-      view.contains("guard hasSpaceForArchiveAndDeployment")
+      view.contains("hasSpaceForArchiveAndDeployment(sourceCopies:")
       && view.contains("Deploy MinisDev Environment?")
       && view.contains("Estimated additional space"))
 check("missing host-side RootHide build tools are reported but not auto-installed",
@@ -142,14 +142,44 @@ check("missing host-side RootHide build tools are reported but not auto-installe
        && view.contains("root-mode/sudo is only needed if Run Device Commands as Root is enabled")
        && view.contains("archive’s optional debs were not installed"))
 check("cancel removes temporary archives and the UI warns about RootFS reset",
-      view.contains("discardPendingMinisDevArchiveIfIdle")
-      && view.contains("RootFS Reset deletes this environment"))
+        view.contains("discardPendingMinisDevArchiveIfIdle")
+        && view.contains("RootFS Reset deletes the canonical copy"))
 check("installer archive is not embedded in the app bundle resource phase",
       !xcode.contains("MinisDevOfflineKit.tar.gz in Resources")
       && !xcode.contains("MinisDevOfflineKit.tar.gz"))
 check("device-shell override can force mobile user for safe extraction",
-       shell.contains("useRootPersona: Bool? = nil")
-       && shell.contains("useRootPersona ?? DeviceRootExecution.shouldSpawnAsRoot"))
+        shell.contains("useRootPersona: Bool? = nil")
+        && shell.contains("useRootPersona ?? DeviceRootExecution.shouldSpawnAsRoot"))
+check("RootHide hidden Documents state validates active path, pinned marker and a complete legacy fingerprint",
+       rootfs.contains("enum RootHideDocumentsState")
+       && rootfs.contains("static func rootHideDocumentsState()")
+        && rootfs.contains("activeRootHideDocuments()")
+        && rootfs.contains(".jbroot-")
+        && rootfs.contains("for prefix in [\"/rootfs/private/\", \"/private/\"]")
+        && rootfs.contains("target.lastPathComponent == \"MinisDev\"")
+        && rootfs.contains("? .legacy(path: target)")
+        && rootfs.contains("isCompletePayload(at: target)"))
+check("RootHide uninstall is exact-path and refuses unmanaged/partial trees",
+        rootfs.contains("static func removeRootHideMinisDev(allowLegacy: Bool = false) throws")
+        && rootfs.contains("case .installed(let installedTarget, _): target = installedTarget")
+        && rootfs.contains("case .legacy(let legacyTarget) where allowLegacy: target = legacyTarget")
+        && rootfs.contains("throw InstallError.rootHideNotManaged")
+        && rootfs.contains("try FileManager.default.removeItem(at: target)"))
+check("outer environment ZIP import extracts exactly one MinisDevOfflineKit.tar.gz",
+       rootfs.contains("static func prepareImportedArchive(from sourceURL: URL, to destinationURL: URL)")
+       && rootfs.contains("matches.count == 1")
+       && rootfs.contains("MinisDevOfflineKit.tar.gz")
+       && rootfs.contains("!parts.contains(\"..\")")
+       && rootfs.contains("ZIP payload path or contents are invalid"))
+check("RootfsManager exposes UI-safe compatibility wrappers without changing RootFS removal",
+        rootfs.contains("static func minisDevRootHideDocumentsState()")
+         && rootfs.contains("static func removeMinisDevRootHideDocuments(allowLegacy: Bool = false) throws")
+        && rootfs.contains("static func prepareMinisDevImportedArchive(from sourceURL: URL, to destinationURL: URL)"))
+check("ZIP import streams stored and deflated payloads without allocating the whole kit",
+        rootfs.contains("func extractFile(for entry: Entry, to destination: URL) throws")
+        && rootfs.contains("while remaining > 0")
+        && rootfs.contains("inflateEntry(from: fileHandle, compressedSize: entry.compressedSize,")
+        && rootfs.contains("expectedSize: entry.uncompressedSize, to: sink)"))
 
 func sourceSection(_ text: String, from start: String, until end: String) -> String? {
     guard let startRange = text.range(of: start),

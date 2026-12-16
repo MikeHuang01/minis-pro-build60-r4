@@ -305,23 +305,6 @@ struct SettingsSheet: View {
                     SettingsRowIcon(symbol: HelperAccent.glyph, size: 10.5, color: HelperAccent.color)
                 }
             }
-            // [T-background-settings-reachable] Make the background survival
-            // controls reachable from the normal Settings list. Previously
-            // EnhancedBackgroundSettingsView had a destination and a deep link,
-            // but no ordinary NavigationLink; the only in-app route was the
-            // interruption banner, which is not guaranteed to appear if iOS
-            // kills the process before its finite background task expires.
-            NavigationLink {
-                LazyDestination {
-                    EnhancedBackgroundSettingsView()
-                }
-            } label: {
-                Label {
-                    Text(AppLocalized("Enhanced Background Execution"))
-                } icon: {
-                     SettingsRowIcon(symbol: "moon.fill", size: 10.5, color: Color(UIColor.systemIndigo))
-                }
-            }
             NavigationLink {
                 LazyDestination {
                     SkillsManagementView()

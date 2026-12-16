@@ -41,7 +41,7 @@ for key in ["MinisDev Build Environment", "Not Deployed", "Choose MinisDevOfflin
             "Verifying SHA-256…", "MinisDev environment removed."] {
     precondition(keys.contains(key), "Missing localized MinisDev call site: \(key)")
 }
-for prefix in ["Installs only to Linux", "To deploy or remove this environment", "Environment deployed, but",
+for prefix in ["Imports environment.zip or MinisDevOfflineKit.tar.gz from Files.", "To deploy or remove this environment", "Environment deployed, but",
                "Replace the managed environment with kit", "Deploy kit %@", "Wrong archive size"] {
     precondition(keys.contains(where: { $0.hasPrefix(prefix) }), "Missing message: \(prefix)")
 }
@@ -71,6 +71,16 @@ for key in keys.sorted() {
         }
         if key.hasPrefix("Installs only to Linux") {
             precondition(["SHA-256", "SDK", "MinisDevOfflineKit.tar.gz", "/root/MinisDev", ".deb", "RootFS"].allSatisfy { value.contains($0) })
+        }
+        if key.hasPrefix("Imports environment.zip") {
+            precondition(["SHA-256", "SDK", "MinisDevOfflineKit.tar.gz", "/root/MinisDev", "RootFS"].allSatisfy { value.contains($0) })
+            let privacyWarning: String
+            switch language {
+            case "zh-Hans": privacyWarning = "请勿公开上传"
+            case "zh-Hant": privacyWarning = "請勿公開上傳"
+            default: privacyWarning = "do not upload it publicly"
+            }
+            precondition(value.localizedCaseInsensitiveContains(privacyWarning), "SDK privacy warning must remain: \(language)")
         }
     }
 }

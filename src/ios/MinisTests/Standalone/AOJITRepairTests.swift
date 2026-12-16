@@ -48,6 +48,10 @@ if [ "$1" = cache ]; then
   exit 0
 fi
 if [ "$1" = info ]; then exit 0; fi
+if [ "$state" = unpinned ] && printf '%s' "$args" | grep -q -- "$package=$pinned"; then
+  printf 'ERROR: unable to select packages:\n  %s-%s:\n    not found in repository index\n' "$package" "$pinned"
+  exit 1
+fi
 case "$args" in
   *"$package=$pinned"*)
     printf 'ERROR: unable to select packages:\n  %s-%s:\n    breaks: world[%s=%s]\n' "$package" "$version" "$package" "$pinned"; exit 1;;
@@ -126,8 +130,28 @@ func candidateAndInstall(_ package: String, _ pinned: String, _ available: Strin
 print("▶️ Exact and compatible package scenarios")
 _ = try candidateAndInstall("python3", "3.12.15-r0", "3.12.16-r0")
 _ = try candidateAndInstall("nodejs", "22.23.2-r0", "22.23.5-r0")
+let missingRoot = try freshRoot("missing-exact-root")
+let (missingCode, missingOutput) = try run(root: missingRoot, state: "unpinned", spec: "python3=3.12.15-r0")
+let missingFingerprint = missingOutput.split(whereSeparator: \.isNewline).last?.split(separator: " ").last.map(String.init) ?? ""
+let missingDBBeforeApproval = try String(contentsOf: missingRoot.appendingPathComponent("lib/apk/db/installed"), encoding: .utf8)
+check("missing exact repo version proposes a same-series candidate without modifying the installed DB",
+      missingCode == 26 && missingOutput.contains("AOJIT-CANDIDATE 3.12.16-r0") && missingDBBeforeApproval == "P:apk-tools\nV:2.14.4-r0\n")
+let (missingInstallCode, missingInstallOutput) = try run(root: missingRoot, state: "normal", spec: "python3=3.12.15-r0", candidate: "3.12.16-r0", fingerprint: missingFingerprint)
+check("compatible candidate is installed only after explicit approval and plan fingerprint", missingInstallCode == 0 && missingInstallOutput.contains("AOJIT-INSTALLED python3=3.12.16-r0"))
 
 print("▶️ Constraint, dependency and concurrent-change protection")
+let installedRoot = try freshRoot("installed-root")
+let installedDB = installedRoot.appendingPathComponent("lib/apk/db/installed")
+let installedRecords = "P:apk-tools\nV:2.14.4-r0\n\nP:python3\nV:3.12.16-r0\n"
+try installedRecords.write(to: installedDB, atomically: true, encoding: .utf8)
+let callsBeforeInstalled = try String(contentsOf: callLog, encoding: .utf8)
+let (installedCode, _) = try run(root: installedRoot, state: "normal", spec: "python3=3.12.15-r0")
+let installedDBAfter = try String(contentsOf: installedDB, encoding: .utf8)
+let callsAfterInstalled = try String(contentsOf: callLog, encoding: .utf8)
+check("installed package refuses replacement before invoking apk",
+      installedCode == 21
+      && installedDBAfter == installedRecords
+      && callsAfterInstalled == callsBeforeInstalled)
 let lockedRoot = try freshRoot("locked-root", world: "busybox\npython3<3.12.17\n")
 let (lockedCode, _) = try run(root: lockedRoot, state: "normal", spec: "python3=3.12.15-r0")
 check("pre-existing world range refuses without mutation", lockedCode == 22)
@@ -146,11 +170,31 @@ let driftDB = try String(contentsOf: driftRoot.appendingPathComponent("lib/apk/d
 check("world changed after approval prevents installation", previewCode == 26 && driftCode == 27 && !driftDB.contains("P:python3"))
 
 print("▶️ Wiring and guarantee boundaries")
+let packageName = AOJITPackageProbe.packageName(from: "python3=3.12.15-r0")
+let installedVersions = AOJITPackageProbe.installedVersions(in: "P:apk-tools\nV:2.14.4-r0\n\nP:python3\nV:3.12.16-r0\n\nP:nodejs\nV:22.23.5-r0\n")
+check("installed APK records retain package names and exact versions",
+      packageName == "python3" && installedVersions["python3"] == "3.12.16-r0"
+      && installedVersions["nodejs"] == "22.23.5-r0")
+check("orphaned APK versions do not create installed package state",
+      AOJITPackageProbe.installedVersions(in: "V:unknown\n") == [:])
 let modelStart = source.range(of: "final class AOJITSettingsModel:")!.lowerBound
 let viewStart = source.range(of: "struct AOJITSettingsSection: View {")!.lowerBound
 let view = String(source[viewStart...])
 check("one shared operation gate spans RootFS page instances", source[modelStart...viewStart].contains("static let shared = AOJITSettingsModel()") && view.contains("@StateObject private var model = AOJITSettingsModel.shared"))
 check("candidate confirmation is explicit", view.contains("pendingCandidate = nil") && view.contains("model.fix(image, compatible: candidate)"))
+let eligibilityStart = view.range(of: "private func needsFix(_ image: AOJITImage) -> Bool {")!.lowerBound
+let eligibilityEnd = view.range(of: "    @ViewBuilder", range: eligibilityStart..<view.endIndex)!.lowerBound
+let eligibility = String(view[eligibilityStart..<eligibilityEnd])
+check("installed family/mismatch states do not offer invalid package installs",
+      view.contains("if image.apkSpec != nil, needsFix(image)")
+       && eligibility.contains("case .notInstalled: return true")
+       && eligibility.contains("default: return false")
+       && eligibility.contains("installedPackageVersions[AOJITPackageProbe.packageName(from: spec)] == nil")
+       && !view.contains("Install \\(image.build.package) for full speed")
+      && view.contains("if let candidate = model.candidate, case .notInstalled = state"))
+check("family state retains partial AOJIT semantics",
+      view.contains("case .family: badge(\"Partial\", color: .blue)")
+      && view.contains("code unchanged since \\(image.build.package) runs from the image, the rest is emulated."))
 check("scripts never blindly remove packages or claim full rollback", !script.contains("apk del") && script.contains("Keep the real guest world and installed database in the solver"))
 check("Swift script source contains no legacy bogus escaped assertions", !source.contains("shellSection"))
 if failures > 0 { exit(1) }
