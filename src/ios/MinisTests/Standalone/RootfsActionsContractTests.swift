@@ -210,8 +210,8 @@ check("real-directory check rejects symlinks and non-directories",
         && realDirectory.contains("info.st_mode & mode_t(S_IFMT)")
         && realDirectory.contains("mode_t(S_IFDIR)"))
 
-let restoreFunction = block(after: "func restoreBackup()", in: management)
-let restoreCall = restoreFunction.range(of: "restoreUserData(from: backupURL)")
+let restoreFunction = block(after: "func restoreBackup() {", in: management)
+let restoreCall = restoreFunction.range(of: "restoreUserData(from: stagedRoot)")
 let successMessage = restoreFunction.range(of: "User data restored successfully")
 let cleanup = restoreFunction.range(of: "self.removePersistedBackup()")
 check("successful restore clears its persisted backup after restoring data",

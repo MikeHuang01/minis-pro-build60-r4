@@ -258928,6 +258928,12 @@
             "state" : "translated",
             "value" : "工具"
           }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tools"
+          }
         }
       }
     },
@@ -303459,7 +303465,7 @@
     "Restore failed and the new /root metadata could not be removed; inspect the rootfs before retrying." : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Restore failed and the new /root metadata could not be removed; inspect the rootfs before retrying."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"恢复失败且无法移除新 /root 的元数据；请检查 RootFS 后再重试。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"還原失敗且無法移除新 /root 的中繼資料；請檢查 RootFS 後再重試。"}}}},
     "Restore failed and the previous /root needs recovery: %@. Recovery data is preserved at %@." : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Restore failed and the previous /root needs recovery: %@. Recovery data is preserved at %@."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"恢复失败，先前的 /root 需要修复：%@。恢复数据保存在 %@。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"還原失敗，先前的 /root 需要復原：%@。復原資料保存在 %@。"}}}},
     "Could not move the new backup to persistent storage. The previous backup remains available." : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Could not move the new backup to persistent storage. The previous backup remains available."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"无法将新备份移动到持久存储。此前的备份仍可使用。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"無法將新備份移至永久儲存空間。先前的備份仍可使用。"}}}},
-    "RootHide Documents" : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"RootHide Documents"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"RootHide Documents"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"RootHide Documents"}}}},
+    "RootHide Documents" : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"RootHide Documents"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"RootHide 文档"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"RootHide 文件"}}}},
     "Could not verify RootHide Documents; deployment is disabled: %@" : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Could not verify RootHide Documents; deployment is disabled: %@"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"无法验证 RootHide Documents，已停用部署：%@"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"無法驗證 RootHide Documents，已停用部署：%@"}}}},
     "Could not verify RootHide Documents: %@" : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Could not verify RootHide Documents: %@"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"无法验证 RootHide Documents：%@"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"無法驗證 RootHide Documents：%@"}}}},
     "Not present" : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Not present"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"不存在"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"不存在"}}}},

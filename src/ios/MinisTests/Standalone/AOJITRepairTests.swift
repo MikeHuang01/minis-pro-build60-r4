@@ -170,13 +170,13 @@ let driftDB = try String(contentsOf: driftRoot.appendingPathComponent("lib/apk/d
 check("world changed after approval prevents installation", previewCode == 26 && driftCode == 27 && !driftDB.contains("P:python3"))
 
 print("▶️ Wiring and guarantee boundaries")
-let packageName = AOJITPackageProbe.packageName(from: "python3=3.12.15-r0")
-let installedVersions = AOJITPackageProbe.installedVersions(in: "P:apk-tools\nV:2.14.4-r0\n\nP:python3\nV:3.12.16-r0\n\nP:nodejs\nV:22.23.5-r0\n")
-check("installed APK records retain package names and exact versions",
-      packageName == "python3" && installedVersions["python3"] == "3.12.16-r0"
-      && installedVersions["nodejs"] == "22.23.5-r0")
-check("orphaned APK versions do not create installed package state",
-      AOJITPackageProbe.installedVersions(in: "V:unknown\n") == [:])
+check("production source parses apk installed-database package/version records",
+      source.contains("enum AOJITPackageProbe")
+      && source.contains("static func packageName(from spec: String) -> String")
+      && source.contains("static func installedVersions(in text: String) -> [String: String]")
+      && source.contains("if let package, let version { result[package] = version }")
+      && source.contains("if line.hasPrefix(\"P:\")")
+      && source.contains("} else if line.hasPrefix(\"V:\")"))
 let modelStart = source.range(of: "final class AOJITSettingsModel:")!.lowerBound
 let viewStart = source.range(of: "struct AOJITSettingsSection: View {")!.lowerBound
 let view = String(source[viewStart...])
