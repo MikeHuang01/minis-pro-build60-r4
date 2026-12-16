@@ -350,7 +350,7 @@ class RootfsManager {
         }
 
         var hadOldRoot = false
-        let existingRoot = Self.pathExistsIncludingSymlink(userDataPath)
+        let existingRoot = pathExistsIncludingSymlink(userDataPath)
         if existingRoot {
             guard isRealDirectoryWithoutFollowingSymlinks(userDataPath) else {
                 throw NSError(domain: "RootfsManager", code: 9,
@@ -380,7 +380,7 @@ class RootfsManager {
             // Roll back the filesystem and fakefs index together. If rollback
             // itself fails, preserve the old tree and report both errors rather
             // than deleting user data to make the operation look successful.
-            if Self.pathExistsIncludingSymlink(userDataPath) {
+            if pathExistsIncludingSymlink(userDataPath) {
                 guard removeFakefsPath("/root") else {
                     keepRecoveryStage = true
                     throw NSError(domain: "RootfsManager", code: 12,
@@ -562,6 +562,11 @@ class RootfsManager {
         var info = stat()
         guard lstat(url.path, &info) == 0 else { return false }
         return (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR)
+    }
+
+    private func pathExistsIncludingSymlink(_ url: URL) -> Bool {
+        var info = stat()
+        return lstat(url.path, &info) == 0
     }
 
     private func isRegularFileWithoutFollowingSymlinks(_ url: URL) -> Bool {
