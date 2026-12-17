@@ -144,12 +144,12 @@ check("discovery fails closed when candidates compete",
 check("environment source never bypasses the jbroot shape check",
       rootfs.contains("for key in [\"JBROOT\", \"ROOTHIDE_JBROOT\", \"jbroot\"]")
         && rootfs.contains("guard rootHideJbrootPath(normalized) != nil else {")
-        && rootfs.contains(".notAJbroot)")
+        && rootfs.contains(".notAJbroot)"))
 check("failure reason names each probe and stays bounded for the UI label",
       rootfs.contains("var failureReason: String {")
         && rootfs.contains("for probe in probes.prefix(4) {")
         && rootfs.contains("return joined.count <= 240 ? joined : String(joined.prefix(239)) + \"…\"")
-        && rootfs.contains("record(\"active-documents\", \"/var/mobile/Documents\", resolved.path,"))
+        && rootfs.contains("record(\"active-documents\", \"/var/mobile/Documents\", resolved.path,")
         && rootfs.contains("case activeUnreadable = \"active-documents-unreadable\"")
         && rootfs.contains(".noDocuments)")
         && rootfs.contains("log.error(\"RootHide Documents unresolved: \\(reason)\")"))
