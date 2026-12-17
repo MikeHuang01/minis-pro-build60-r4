@@ -51,6 +51,27 @@ import Foundation
 \(gate)
 \(recovery)
 
+final class ResultBox<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: T?
+    func set(_ value: T) { lock.lock(); stored = value; lock.unlock() }
+    func get() -> T? { lock.lock(); defer { lock.unlock() }; return stored }
+}
+
+func waitWithin<T: Sendable>(_ task: Task<T, Never>, seconds: Double) -> T? {
+    let box = ResultBox<T>()
+    let semaphore = DispatchSemaphore(value: 0)
+    Task.detached {
+        box.set(await task.value)
+        semaphore.signal()
+    }
+    guard semaphore.wait(timeout: .now() + seconds) == .success else {
+        task.cancel()
+        return nil
+    }
+    return box.get()
+}
+
 @main struct Main {
     static func main() async {
         // A task cancelled while parked must resume without external notification.
