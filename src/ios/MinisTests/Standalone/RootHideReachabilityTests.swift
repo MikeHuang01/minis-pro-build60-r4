@@ -249,7 +249,7 @@ check("the discovery scan is cached and only re-derived on an explicit refresh",
         && rootfs.contains("guard force else { return }")
         && view.contains("func refresh(force: Bool = false) {"))
 check("a completed deploy or removal invalidates the cached scan",
-      view.contains("if forceRefresh { RootfsManager.invalidateRootHideDocumentsScan() }")
+      view.contains("if forceRefresh { MinisDevEnvironmentInstaller.invalidateRootHideDocumentsScan() }")
         && view.contains("finishMinisDevOperation(success: true,\n                                                 message: AppLocalized(\"Legacy RootHide Documents environment removed.\"),\n                                                 forceRefresh: true)"))
 check("legacy and managed RootHide copies are still recognised for display",
       view.contains("minisDevHasLegacyRootHideCopy")
