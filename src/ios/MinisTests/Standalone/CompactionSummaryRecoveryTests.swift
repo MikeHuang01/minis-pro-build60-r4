@@ -62,7 +62,10 @@ print("▶ testTimeoutRetryKeepsOverallDeadline")
 check("retry reuses the original overall start", production.contains("overallStartedAt: summaryStartedAt") && production.contains("startedAt: overallStartedAt"))
 check("summary overall limit remains 900 seconds", production.contains("compactSummaryOverallLimit: TimeInterval = 900"))
 check("idle timeout remains bounded at 120 seconds", production.contains("compactSummaryStallLimit: TimeInterval = 120"))
-check("transient errors are not split into more billable requests", production.contains("case .transientError:") && production.contains("a transient stream failure would multiply calls and charges."))
+check("transient errors are not split into more billable requests",
+      production.contains("if error is CompactSummaryStreamFailure { return false }")
+        && production.contains("case .transientError:")
+        && production.contains("Splitting is exactly the WRONG response"))
 
 print("▶ testOnlyUncommittedEmptyStreamsAreRetried")
 check("retry applies only to nil-status transient failures", production.contains("case .transientError(_, let statusCode) = llm") && production.contains("statusCode == nil"))

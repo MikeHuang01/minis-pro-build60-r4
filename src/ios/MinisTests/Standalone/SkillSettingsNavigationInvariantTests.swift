@@ -147,7 +147,7 @@ check("the Settings Skills root is not wrapped in another NavigationStack/View",
       && !skillsRoot.contains("CompatNavigationStack"))
 check("only explicit import/browser actions add presentations to Skills",
       skillsRoot.contains(".sheet(isPresented: $showImportSheet)")
-      && skillsRoot.contains(".fullScreenCover(isPresented: $showSkillsBrowser)"))
+      && skillsRoot.contains(".fullScreenCover(isPresented: $showSkillsBrowser, onDismiss: {"))
 
 print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

@@ -148,8 +148,16 @@ func localizedAssignments(_ source: String, label: String) {
             .trimmingCharacters(in: .whitespaces)
         let isEmptyInitialValue = rhs == "\"\""
         let isCleared = rhs == "nil"
+        // Some status/error values are localized by their producing expression
+        // before assignment (operation.localizedTitle, an AppLocalized outcome
+        // message, or Foundation's localizedDescription). They must not be
+        // wrapped a second time just to satisfy a line-level text check.
+        let localizedSource = line.contains(".localizedTitle")
+            || rhs == "\"✅ \" + message"
+            || rhs == "\"❌ \" + error.localizedDescription"
         check("\(label) state/error text at line \(lineNumber + 1) is localized",
-              isEmptyInitialValue || isCleared || line.contains("AppLocalized(") || line.contains("LKey("))
+              isEmptyInitialValue || isCleared || line.contains("AppLocalized(") || line.contains("LKey(")
+                || localizedSource)
     }
 }
 

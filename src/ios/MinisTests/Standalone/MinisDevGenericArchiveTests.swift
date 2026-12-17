@@ -67,7 +67,9 @@ let probe = section(rootfs, from: "static func environmentDecoderAvailability(",
 check("decoder availability is probed once and cached",
       !probe.isEmpty
         && probe.contains("if let cached = cachedDecoderAvailability, !reset {")
-        && probe.contains("private static var cachedDecoderAvailability: EnvironmentDecoderAvailability?"))
+        // The cache lives beside the other static state immediately before
+        // the function; the function-only excerpt cannot contain its declaration.
+        && rootfs.contains("private static var cachedDecoderAvailability: EnvironmentDecoderAvailability?"))
 check("the probe uses the SPAWNING shell overload, not the in-process builtin",
       probe.contains("handle: handle ?? DeviceShellProcessHandle()")
         && probe.contains("onLine: { _ in }, onPartial: { _ in }")
