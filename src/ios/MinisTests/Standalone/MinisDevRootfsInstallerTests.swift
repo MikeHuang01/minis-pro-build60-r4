@@ -157,7 +157,7 @@ check("RootHide hidden Documents state validates active path, pinned marker and 
         && rootfs.contains("private static func activeRootHideDocuments()")
         && rootfs.contains(".jbroot-")
         && rootfs.contains("for prefix in [\"/rootfs/private/\", \"/private/\"]")
-        && rootfs.contains("target.lastPathComponent == \"MinisDev\"")
+        && rootfs.contains("let target = documents.appendingPathComponent(\"MinisDev\", isDirectory: true)")
         && rootfs.contains("? .legacy(path: target)")
         && rootfs.contains("isCompletePayload(at: target)"))
 check("RootHide Documents copies are read-only and expose no removal API",
