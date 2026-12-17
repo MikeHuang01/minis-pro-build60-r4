@@ -27,7 +27,13 @@ on:
 jobs:
   build:
     if: ${{ inputs.publish_run_id == '' }}
-    runs-on: macos-26
+    # macOS 26 is still a preview runner image and can sit queued until GitHub
+    # cancels the job after 15 minutes without ever assigning a machine. The
+    # stable macOS 15 image carries Xcode 26.3 + the iOS 26 SDK as well; pin
+    # that installed toolchain explicitly so release builds stay reproducible.
+    runs-on: macos-15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     timeout-minutes: 300
     permissions:
       contents: write
