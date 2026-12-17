@@ -9,6 +9,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct RootfsManagementView: View {
+    @ObservedObject private var rootfsMaintenance = RootfsMaintenanceGate.shared
+    @State private var showMaintenanceRestartConfirmation = false
     @StateObject private var viewModel = RootfsManagementViewModel()
     @ObservedObject private var deviceEnvironment = DeviceEnvironmentObserver.shared
     @State private var showFileBrowser = false
@@ -16,6 +18,19 @@ struct RootfsManagementView: View {
 
     var body: some View {
         List {
+            if rootfsMaintenance.isActive {
+                Section {
+                    Label(AppLocalized("RootFS Maintenance Mode"), systemImage: CompatSymbol.resolve("wrench.and.screwdriver.fill"))
+                        .foregroundColor(.green)
+                    Text(AppLocalized("Linux is not running. Reset, backup, restore, or install RootFS now. After Reset & Backup, install RootFS before restoring the saved /root data."))
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    Button(AppLocalized("Exit Maintenance Mode")) {
+                        rootfsMaintenance.exit()
+                        NotificationCenter.default.post(name: .rootfsMaintenanceExited, object: nil)
+                    }
+                }
+            }
             Section(header: Text(LKey("Status"))) {
                 HStack {
                     // The label used to be a hardcoded Text("Installed"), which
@@ -79,6 +94,13 @@ struct RootfsManagementView: View {
                 AOJITSettingsSection()
             }
 
+            // [T-runtime-jit-gating] Runtime JIT — the same section Settings ›
+            // Tools hosts, so both pages edit one stored mode and there is no
+            // second state to keep in sync.
+            if viewModel.isInstalled {
+                RuntimeJITSettingsSection()
+            }
+
             // [T-minisdev-rootfs-install] Independent from AOJIT: this is a
             // personal device-side Theos/SDK environment, not an Alpine package
             // manager and not an AOT switch.
@@ -123,6 +145,10 @@ struct RootfsManagementView: View {
                     Text(AppLocalized("Quit and reopen Minis, then open Rootfs Management before any chat or terminal to reset or restore RootFS data."))
                         .font(.caption)
                         .foregroundColor(.orange)
+                    Button(AppLocalized("Prepare Maintenance Restart")) {
+                        showMaintenanceRestartConfirmation = true
+                    }
+                    .disabled(viewModel.isProcessing || KernelBootThread.isRunning)
                 }
                 if viewModel.hasBackup && !viewModel.isInstalled {
                     Text(AppLocalized("Install Rootfs again before restoring the saved user data."))
@@ -203,6 +229,25 @@ struct RootfsManagementView: View {
 
             }
         }
+        .compatAlert(AppLocalized("Prepare maintenance restart?"),
+                     isPresented: $showMaintenanceRestartConfirmation,
+                     message: AppLocalized("This only affects the next launch and expires in 10 minutes. Stop active sessions and backups, then force-quit Minis from the app switcher and reopen it. The first screen will stay on the session list so RootFS is not mounted.")) {
+            CompatAlertAction(AppLocalized("Cancel"), role: .cancel) {}
+            CompatAlertAction(AppLocalized("Prepare Restart")) {
+                guard SessionActivityTracker.shared.busySessions.isEmpty,
+                      !BackupRunController.shared.isRunning,
+                      !viewModel.isProcessing else {
+                    MinisToast.show(AppLocalized("Stop active sessions, backups, and RootFS operations before entering maintenance mode."))
+                    return
+                }
+                guard !KernelBootThread.isRunning else {
+                    MinisToast.show(AppLocalized("A RootFS boot is in progress. Wait for it to finish, then prepare the maintenance restart."))
+                    return
+                }
+                rootfsMaintenance.requestForNextLaunch()
+                MinisToast.show(AppLocalized("Maintenance restart is ready. Force-quit Minis, then reopen it within 10 minutes."), duration: 4)
+            }
+        }
         .sheet(isPresented: $showFileBrowser) {
             CompatNavigationStack {
                 FileBrowserView(rootPath: RootfsManager.shared.dataPath, rootLabel: "/")
@@ -242,30 +287,14 @@ struct RootfsManagementView: View {
                 viewModel.removeMinisDevEnvironment()
             }
         }
-        .compatAlert(AppLocalized("Remove legacy RootHide MinisDev?"),
-                     isPresented: $viewModel.showLegacyRootHideRemovalConfirmation,
-                     message: AppLocalized("The folder has the expected MinisDev structure and pinned toolchain hash but no Minis ownership marker. This will remove only the exact Documents/MinisDev folder after your confirmation. It will not remove the RootFS copy or other Documents data.")) {
-            CompatAlertAction(AppLocalized("Cancel"), role: .cancel) {}
-            CompatAlertAction(AppLocalized("Remove Legacy Environment"), role: .destructive) {
-                viewModel.removeLegacyRootHideMinisDev()
-            }
-        }
-        .compatAlert(AppLocalized("Remove RootHide Documents MinisDev?"),
-                     isPresented: $viewModel.showHiddenRootHideRemovalConfirmation,
-                     message: AppLocalized("This will remove only the complete Minis-managed directory at the active RootHide Documents/MinisDev path. It will not affect the RootFS copy or any sibling files.")) {
-            CompatAlertAction(AppLocalized("Cancel"), role: .cancel) {}
-            CompatAlertAction(AppLocalized("Remove"), role: .destructive) {
-                viewModel.removeHiddenRootHideMinisDev()
-            }
-        }
     }
 
     private var minisDevSection: some View {
         Section(header: Text(LKey("MinisDev Build Environment")),
                 footer: VStack(alignment: .leading, spacing: 6) {
                      Text(AppLocalized("Imports environment.zip or MinisDevOfflineKit.tar.gz from Files. A ZIP is searched for the unique pinned kit archive; its SHA-256 is verified before deployment. The canonical build environment is Linux /root/MinisDev in this RootFS. A verified legacy RootHide Documents copy is detected to avoid duplicate deployment. RootFS Reset deletes the canonical copy; keep the original archive outside RootFS. The included SDK is for personal use; do not upload it publicly."))
-                    if let reason = viewModel.minisDevUnavailableReason {
-                        Text(reason).foregroundColor(.orange)
+                     if let reason = viewModel.minisDevDeploymentUnavailableReason {
+                         Text(reason).foregroundColor(.orange)
                     }
                 }, content: {
                     if !deviceEnvironment.info.kinds.contains(.roothide) {
@@ -294,10 +323,10 @@ struct RootfsManagementView: View {
                                 .font(.caption).foregroundColor(.secondary)
                         }
                     } else if viewModel.hasBothMinisDevCopies {
-                        Text(AppLocalized("Both a RootFS-managed and RootHide Documents MinisDev environment are present. No copy was changed. Review them manually before removal."))
+                        Text(AppLocalized("Both a RootFS-managed and RootHide Documents MinisDev environment are present. The RootHide Documents copy is read-only. No copy was changed."))
                             .font(.caption).foregroundColor(.orange)
-                    } else if viewModel.minisDevHasHiddenManaged {
-                        Text(AppLocalized("A complete MinisDev environment already exists in RootHide Documents. New deployment is blocked to avoid a duplicate."))
+                    } else if viewModel.minisDevHasHiddenManaged || viewModel.minisDevHasLegacyRootHideCopy {
+                        Text(AppLocalized("A complete or verified legacy MinisDev environment already exists in RootHide Documents. This copy is read-only, and new deployment is blocked to avoid a duplicate."))
                             .font(.caption).foregroundColor(.orange)
                     } else if viewModel.minisDevHasHiddenConflict {
                         Text(AppLocalized("A MinisDev-named directory exists in RootHide Documents, but it is not a complete Minis-managed environment. It will not be overwritten or removed."))
@@ -327,7 +356,8 @@ struct RootfsManagementView: View {
                         .compat14TextInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
-                        .disabled(viewModel.isProcessing)
+                        .disabled(viewModel.isProcessing || !viewModel.canDeployMinisDev || !viewModel.isRootHideTargetResolved
+                                  || viewModel.isBlockedByExistingRootHideCopy)
 
                     Button {
                         viewModel.downloadMinisDevFromURL()
@@ -349,23 +379,8 @@ struct RootfsManagementView: View {
                         .disabled(viewModel.isProcessing || !viewModel.canRemoveMinisDev)
                     }
 
-                    if viewModel.minisDevHasHiddenManaged {
-                        CompatRoleButton(.destructive) {
-                            viewModel.showHiddenRootHideRemovalConfirmation = true
-                        } label: {
-                            Label(AppLocalized("Remove RootHide Documents Copy"), systemImage: CompatSymbol.resolve("trash"))
-                        }
-                        .disabled(viewModel.isProcessing || !viewModel.canRemoveMinisDev)
-                    } else if viewModel.minisDevHasLegacyRootHideCopy {
-                        CompatRoleButton(.destructive) {
-                            viewModel.showLegacyRootHideRemovalConfirmation = true
-                        } label: {
-                            Label(AppLocalized("Remove Legacy RootHide Documents Copy"), systemImage: CompatSymbol.resolve("trash"))
-                        }
-                        .disabled(viewModel.isProcessing || !viewModel.canRemoveMinisDev)
-                    }
                     if viewModel.hasBothMinisDevCopies {
-                        Text(AppLocalized("Both MinisDev locations are listed separately. Each removal action targets only its labeled location."))
+                        Text(AppLocalized("The RootHide Documents copy is read-only. Only the canonical RootFS copy can be managed here."))
                             .font(.caption).foregroundColor(.orange)
                     }
 
@@ -491,8 +506,6 @@ class RootfsManagementViewModel: ObservableObject {
     @Published var showResetWithBackupConfirmation = false
     @Published var showMinisDevDeployConfirmation = false
     @Published var showMinisDevRemoveConfirmation = false
-    @Published var showHiddenRootHideRemovalConfirmation = false
-    @Published var showLegacyRootHideRemovalConfirmation = false
     @Published var minisDevDownloadURL = ""
     @Published private(set) var minisDevState: MinisDevEnvironmentInstaller.State = .absent
     @Published private(set) var minisDevArchiveName: String?
@@ -566,7 +579,24 @@ class RootfsManagementViewModel: ObservableObject {
 
     @MainActor
     var canDeployMinisDev: Bool {
-        isInstalled && minisDevUnavailableReason == nil
+        minisDevDeploymentUnavailableReason == nil
+    }
+
+    @MainActor
+    var minisDevDeploymentUnavailableReason: String? {
+        if isProcessing { return AppLocalized("Another RootFS operation is in progress. Wait for it to finish before importing or downloading an environment.") }
+        if let reason = minisDevUnavailableReason { return reason }
+        guard isInstalled else { return AppLocalized("RootFS is not installed. Install it first.") }
+        if isCheckingMinisDevState { return AppLocalized("Checking RootHide Documents for an existing build environment…") }
+        switch minisDevRootHideState {
+        case .unavailable(let reason):
+            return String(format: AppLocalized("Could not verify RootHide Documents; deployment is disabled: %@"), reason)
+        case .installed, .legacy:
+            return AppLocalized("A complete MinisDev environment already exists in RootHide Documents. New deployment is blocked to avoid a duplicate.")
+        case .conflict(_, let reason):
+            return String(format: AppLocalized("RootHide Documents copy needs manual review: %@"), reason)
+        case .absent: return nil
+        }
     }
 
     @MainActor
@@ -700,8 +730,12 @@ class RootfsManagementViewModel: ObservableObject {
     /// Local import accepts the outer environment ZIP or the inner gzip payload.
     /// File coordination stays around the provider read; ZIP member extraction
     /// is staged on disk before the installer validates the pinned digest.
+    @MainActor
     func importMinisDevArchive(from url: URL) {
-        guard !isProcessing else { return }
+        if let reason = minisDevDeploymentUnavailableReason {
+            showMinisDevError(reason)
+            return
+        }
         let suffix = url.pathExtension.lowercased()
         guard ["gz", "zip"].contains(suffix) else {
             showMinisDevError(AppLocalized("Choose environment.zip or the inner MinisDevOfflineKit.tar.gz file."))
@@ -799,8 +833,12 @@ class RootfsManagementViewModel: ObservableObject {
     /// a GitHub PAT in this field; a public direct release URL or an authorized
     /// short-lived HTTPS URL is required. The pinned digest below is still the
     /// authority, not the host or its `.sha256` sidecar.
+    @MainActor
     func downloadMinisDevFromURL() {
-        guard !isProcessing else { return }
+        if let reason = minisDevDeploymentUnavailableReason {
+            showMinisDevError(reason)
+            return
+        }
         guard hasSpaceForArchiveAndDeployment(sourceCopies: 0, sourceBytes: 0) else {
             showMinisDevError(minisDevSpaceErrorText(sourceCopies: 0, sourceBytes: 0))
             return
@@ -954,54 +992,6 @@ class RootfsManagementViewModel: ObservableObject {
         DispatchQueue.global(qos: .userInitiated).async {
             do {
                 try MinisDevEnvironmentInstaller.remove()
-                DispatchQueue.main.async {
-                    self.finishMinisDevOperation(success: true, message: AppLocalized("MinisDev environment removed."))
-                }
-            } catch {
-                DispatchQueue.main.async {
-                    self.finishMinisDevOperation(success: false, message: error.localizedDescription)
-                }
-            }
-        }
-    }
-
-    @MainActor
-    func removeLegacyRootHideMinisDev() {
-        guard !isProcessing, canRemoveMinisDev, minisDevHasLegacyRootHideCopy else {
-            showMinisDevError(AppLocalized("The legacy RootHide Documents copy is no longer available for removal."))
-            return
-        }
-        isProcessing = true
-        isMinisDevOperation = true
-        minisDevOperationSucceeded = false
-        minisDevStatusMessage = AppLocalized("Removing verified legacy RootHide Documents environment…")
-        DispatchQueue.global(qos: .userInitiated).async {
-            do {
-                try RootfsManager.removeMinisDevRootHideDocuments(allowLegacy: true)
-                DispatchQueue.main.async {
-                    self.finishMinisDevOperation(success: true, message: AppLocalized("Legacy RootHide Documents environment removed."))
-                }
-            } catch {
-                DispatchQueue.main.async {
-                    self.finishMinisDevOperation(success: false, message: error.localizedDescription)
-                }
-            }
-        }
-    }
-
-    @MainActor
-    func removeHiddenRootHideMinisDev() {
-        guard !isProcessing, canRemoveMinisDev, minisDevHasHiddenManaged else {
-            showMinisDevError(AppLocalized("The managed RootHide Documents copy is no longer available for removal."))
-            return
-        }
-        isProcessing = true
-        isMinisDevOperation = true
-        minisDevOperationSucceeded = false
-        minisDevStatusMessage = AppLocalized("Removing managed RootHide Documents environment…")
-        DispatchQueue.global(qos: .userInitiated).async {
-            do {
-                try RootfsManager.removeMinisDevRootHideDocuments()
                 DispatchQueue.main.async {
                     self.finishMinisDevOperation(success: true, message: AppLocalized("MinisDev environment removed."))
                 }
@@ -1185,14 +1175,9 @@ class RootfsManagementViewModel: ObservableObject {
         resultMessage = nil
 
         DispatchQueue.global(qos: .userInitiated).async {
-            let restoreStage = FileManager.default.temporaryDirectory
-                .appendingPathComponent("Rootfs-restore-\(UUID().uuidString)", isDirectory: true)
             do {
-                try FileManager.default.createDirectory(at: restoreStage, withIntermediateDirectories: false)
-                let stagedRoot = restoreStage.appendingPathComponent("root", isDirectory: true)
-                try FileManager.default.copyItem(at: backupURL, to: stagedRoot)
+                let stagedRoot = backupURL
                 try RootfsManager.shared.restoreUserData(from: stagedRoot)
-                try? FileManager.default.removeItem(at: restoreStage)
 
                 DispatchQueue.main.async {
                     self.isProcessing = false
@@ -1202,7 +1187,6 @@ class RootfsManagementViewModel: ObservableObject {
                     self.refresh()
                 }
             } catch {
-                try? FileManager.default.removeItem(at: restoreStage)
                 DispatchQueue.main.async {
                     self.isProcessing = false
                     self.lastOperationSuccess = false

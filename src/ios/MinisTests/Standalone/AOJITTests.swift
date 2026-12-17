@@ -308,15 +308,22 @@ check("source: probe applies build-id, then family, on the resolved file name",
 
 // MARK: - [3b] Fix asks first
 
-print("\n▶️  3b. Fix is confirmed before apk runs")
+print("\n▶️  3b. Fix is additions-only and confirmed before apk runs")
 let sectionSrc = view.components(separatedBy: "struct AOJITSettingsSection: View {").last ?? ""
-check("the Fix button only stages the request", sectionSrc.contains("Button {\n                    pendingFix = image\n                }"))
-check("apk runs only from the dialog's confirm button",
-      sectionSrc.components(separatedBy: "model.fix(").count - 1 == 1
-      && sectionSrc.contains("Button(\"Install \\(image.build.package)\") { model.fix(image) }"))
-check("the dialog names the exact apk spec",
-      sectionSrc.contains(".confirmationDialog(") && sectionSrc.contains("Text(\"Runs “apk add \\(image.apkSpec ?? \"\")” in the Shell Container."))
-check("the dialog can be cancelled", sectionSrc.contains("Button(\"Cancel\", role: .cancel) {}"))
+check("the Fix button stages a request for the compatibility confirmation dialog",
+      sectionSrc.contains("pendingFix = image") && sectionSrc.contains(".compatConfirmationDialog(")
+        && sectionSrc.contains("presenting: pendingFix"))
+check("apk fix runs only from the confirmed action and compatible candidates recheck approval",
+      sectionSrc.components(separatedBy: "model.fix(").count - 1 == 2
+        && sectionSrc.contains("model.fix(image, compatible: candidate)")
+        && sectionSrc.contains("model.fix(image)"))
+check("the confirmation explains additions-only behavior and pinning the request",
+      sectionSrc.contains("Only new packages and dependencies are allowed.")
+        && sectionSrc.contains("The requested version will be pinned in /etc/apk/world.")
+        && sectionSrc.contains("Existing packages and constraints will not be replaced."))
+check("compatible version has separate explicit confirmation",
+      sectionSrc.contains("Install compatible version \\(candidate.version)")
+        && sectionSrc.contains("AOJIT coverage may be partial or absent."))
 
 // MARK: - [3c] plan B: restore a core package to the bundled build
 
@@ -436,9 +443,12 @@ check("the row names the recorded build and shows real coverage (incl. blocks re
       sectionSrc.contains("Text(\"Image recorded from \\(image.build.package)\")")
       && sectionSrc.contains("Text(\"AOT coverage: \\(Self.percent(c.hits, of: c.blocks)) of \\(c.blocks) blocks\")")
       && sectionSrc.contains("Text(\"\\(c.moved) of them reused from another version by content\")"))
-check("in the family state the Fix is offered as the way to full speed",
-      sectionSrc.contains("case .notInstalled, .mismatch, .family: return true")
-      && sectionSrc.contains("Text(\"Install \\(image.build.package) for full speed\")"))
+check("Fix is hidden for already installed packages; a repository candidate needs its own confirmation",
+       sectionSrc.contains("if image.apkSpec != nil, needsFix(image)")
+       && sectionSrc.contains("case .notInstalled: return true")
+       && sectionSrc.contains("model.installedPackageVersions[packageName]")
+       && sectionSrc.contains("Package %@ is already installed; Fix will not replace it.")
+       && sectionSrc.contains("Review compatible version \\(candidate.version)…"))
 check("footer explains one image per library and partial gain for other versions",
       sectionSrc.contains("Each library has one image, recorded from the build listed: that build runs at full speed.")
       && !sectionSrc.contains("only the exact builds listed benefit"))

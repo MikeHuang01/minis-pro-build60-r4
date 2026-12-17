@@ -139,6 +139,11 @@ extension SelectableMarkdownTextView {
         let widthDelta = abs(currentWidth - lastLayoutWidth)
         if currentWidth > 0 && widthDelta > 0.5 {
             lastLayoutWidth = currentWidth
+            // Quote copy controls follow the column width, and a rotation
+            // re-wraps every quote, so both the geometry and the controls are
+            // rebuilt here. Done before the early `return` below so a width
+            // change never leaves a button at its old x.
+            positionBlockquoteAccessories()
             // [RotationFix] On a real width change (rotation / size class), the
             // Coordinator's per-width size cache may hold a stale entry for
             // this width that was written before content settled (e.g. while
@@ -178,6 +183,11 @@ extension SelectableMarkdownTextView {
             }
             return
         }
+
+        // Same width: quotes can still have moved (streaming text ahead of this
+        // block, a new quote, a deleted one), so reposition before the
+        // attachment-only guard below returns early.
+        positionBlockquoteAccessories()
 
         // Width unchanged — just re-position attachment views so their origins
         // match the freshly computed glyph bounding rects.  This corrects the

@@ -171,6 +171,10 @@ extension ContentView {
     ///      so voice / camera fires *inside* the new chat — never inside
     ///      the previous one.
     func handleNewChatRequest() {
+        guard !RootfsMaintenanceGate.shared.isActive else {
+            MinisToast.show(AppLocalized("RootFS maintenance mode is active. Exit it before opening a chat."))
+            return
+        }
         let newId = Self.makeNewSessionId()
         // Clear any stale flags left over from a prior quick-action
         // request that didn't run to completion (user backgrounded the
@@ -401,6 +405,10 @@ extension ContentView {
     /// every other caller is unchanged.
     func switchToSession(_ id: String, animated: Bool = false,
                          file: String = #fileID, line: Int = #line) {
+        guard !RootfsMaintenanceGate.shared.isActive else {
+            MinisToast.show(AppLocalized("RootFS maintenance mode is active. Exit it before opening a chat."))
+            return
+        }
         if isWideLayout {
             openSession(id)
             return
@@ -417,6 +425,10 @@ extension ContentView {
 
     /// Opens a session in the appropriate layout mode.
     func openSession(_ id: String, file: String = #fileID, line: Int = #line) {
+        guard !RootfsMaintenanceGate.shared.isActive else {
+            MinisToast.show(AppLocalized("RootFS maintenance mode is active. Exit it before opening a chat."))
+            return
+        }
         draftLog.info("🔑DRAFT openSession id=\(id) isWide=\(isWideLayout) prevSel=\(selectedSessionId ?? "nil") prevReal=\(newSessionRealId ?? "nil") prevDraft=\(activeDraftId ?? "nil")")
         // Dismiss keyboard when navigating to a session
         searchFocused = false

@@ -28,6 +28,16 @@ private final class StreamIteratorBox<T: Sendable>: @unchecked Sendable {
     }
 }
 
+/// Request ID arrives as the first stream event while the one-second watchdog
+/// task is already live. This tiny locked cell keeps that cross-task hand-off
+/// Swift-6-safe; no request payload or session content enters it.
+private final class StreamDiagnosticRequestID: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored = "opening"
+    var value: String { lock.lock(); defer { lock.unlock() }; return stored }
+    func set(_ value: String) { lock.lock(); stored = value; lock.unlock() }
+}
+
 /// [T-stream-watchdog-single-timer] The stream's stall watchdog: ONE ticking
 /// task per stream instead of a fresh 120s `Task.sleep` raced against every
 /// event.
@@ -140,6 +150,7 @@ extension AIChatViewModel {
     /// content.
     nonisolated static func diagEventName(_ event: AgentStreamEvent) -> String {
         switch event {
+        case .streamTrace: return "streamTrace"
         case .contentBlockStart(let s):
             switch s {
             case .text: return "contentBlockStart(text)"
@@ -465,7 +476,7 @@ extension AIChatViewModel {
         //      watchdog is still a plain Task.sleep).
         // Both timestamps below are wall-clock, so comparing the measured gap
         // against `stallTimeoutSeconds` settles (3) on its own.
-        let streamDiagSession = await MainActor.run { self.sessionId ?? "nil" }
+        let streamDiagSession = await MainActor.run { self.sessionId.map(CrashBreadcrumbs.hash8) ?? "nil" }
         // [T-ios-streamdiag-phantom-model] Read the model from the PROVIDER —
         // the object this stream actually belongs to. This used to read
         // `self.selectedModel.id`, which is a never-written legacy property
@@ -476,7 +487,8 @@ extension AIChatViewModel {
         let streamDiagModel = provider.model.id
         var lastEventAt = Date()
         var eventSeq = 0
-        logger.info("[StreamDiag] stream open session=\(streamDiagSession) provider=\(provider.name) model=\(streamDiagModel) at=\(Self.diagTimestamp(Date()))")
+        let streamRequestID = StreamDiagnosticRequestID()
+        logger.info("[StreamDiag] stream open sessionHash=\(streamDiagSession) provider=\(provider.name) model=\(streamDiagModel) at=\(Self.diagTimestamp(Date()))")
         // [T-crash-breadcrumbs] Request start/end, model name only. Once per
         // request - nothing per streamed event.
         CrashBreadcrumbs.record("req.start", detail: streamDiagModel)
@@ -497,7 +509,7 @@ extension AIChatViewModel {
                 // close to 120s points at a genuinely silent stream (candidate 2).
                 let appState = await MainActor.run { Self.diagAppStateName() }
                 logger.error(
-                    "[StreamDiag][STALL] watchdog fired session=\(streamDiagSession) provider=\(provider.name) model=\(streamDiagModel) "
+                    "[StreamDiag][STALL] watchdog fired request=\(streamRequestID.value) sessionHash=\(streamDiagSession) provider=\(provider.name) model=\(streamDiagModel) "
                     + "nominal=\(Int(stallTimeoutSeconds))s measured=\(String(format: "%.1f", measured))s "
                     + "appState=\(appState) iterStart=\(Self.diagTimestamp(waitStart)) firedAt=\(Self.diagTimestamp(firedAt))"
                 )
@@ -536,12 +548,16 @@ extension AIChatViewModel {
                 let gap = now.timeIntervalSince(lastEventAt)
                 eventSeq += 1
                 if eventSeq <= 5 || gap >= 5 {
-                    logger.info("[StreamDiag] event #\(eventSeq) \(Self.diagEventName(event)) gap=\(String(format: "%.2f", gap))s at=\(Self.diagTimestamp(now)) session=\(streamDiagSession)")
+                    logger.info("[StreamDiag] event #\(eventSeq) \(Self.diagEventName(event)) gap=\(String(format: "%.2f", gap))s at=\(Self.diagTimestamp(now)) request=\(streamRequestID.value) sessionHash=\(streamDiagSession)")
                 }
                 lastEventAt = now
             }
 
             switch event {
+            case .streamTrace(let requestID):
+                streamRequestID.set(requestID)
+                logger.info("[StreamDiag] first stream event request=\(requestID) provider=\(provider.name) model=\(streamDiagModel) wait=\(String(format: "%.2f", Date().timeIntervalSince(lastEventAt)))s")
+
             case .contentBlockStart(let start):
                 // Model started producing output — clear the "thinking" indicator
                 await MainActor.run {

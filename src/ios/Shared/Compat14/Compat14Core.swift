@@ -679,7 +679,24 @@ extension Locale {
 // complete lines through an `AsyncThrowingStream`. The stream is single-pass,
 // exactly like `AsyncBytes`, and cancelling the consumer (breaking out of the
 // `for try await`) cancels the task via `onTermination`.
+//
+// [T-stream-open-timeout] Two hangs used to live in this file, both BEFORE the
+// first byte of the body — the window the Chat side's stall watchdog cannot
+// cover, because that watchdog is only armed once a provider has RETURNED a
+// stream object, and every provider builds that object by awaiting
+// `compat14Bytes(for:)` right here:
+//   1. `start()`'s head continuation had no cancellation handler, so
+//      cancelling the surrounding Task (Stop button, model switch, fallback)
+//      left the await suspended for ever;
+//   2. `didCompleteWithError` before the head only finished the line stream
+//      and never resumed that continuation, so a connection that died while
+//      the server was still thinking hung the turn the same way.
+// Both are fixed here. `compat14Bytes(for:requestTimeout:)` closes the third
+// hole: a server that accepts the request and then never sends a response
+// head is now bounded by the same idle timeout the agent loop applies to the
+// body afterwards (its `responseIdleTimeout`), instead of by nothing at all.
 
+// BEGIN Compat14BytesStream
 struct Compat14AsyncBytes {
     fileprivate let loader: Compat14BytesLoader
 
@@ -699,10 +716,35 @@ struct Compat14LineSequence: AsyncSequence {
 final class Compat14BytesLoader: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let request: URLRequest
     private let configuration: URLSessionConfiguration
+    /// [T-stream-open-timeout] Deadline for the response HEAD, measured from
+    /// the moment the task goes on the wire. nil, or anything <= 0, means no
+    /// deadline of our own: the wait is then bounded only by the session's
+    /// `timeoutIntervalForRequest`, as it always was.
+    private let requestOpenTimeout: TimeInterval?
+
+    /// Guards every mutable field below. The paths that touch them run on
+    /// different threads: the URLSession delegate callbacks (their own
+    /// OperationQueue), the deadline (its own DispatchQueue), the cancellation
+    /// handler (whichever thread cancels the Task), and the stream's
+    /// `onTermination`.
+    private let lock = NSLock()
     private var session: URLSession?
     private var task: URLSessionDataTask?
     private var lineBuffer = Data()
     private var responseContinuation: CheckedContinuation<URLResponse, Error>?
+    /// True once the head has been handed to the awaiter. Success, the
+    /// transport's own error, the deadline and cancellation all funnel through
+    /// `resolveHead`, and exactly one of them may win: resuming a
+    /// CheckedContinuation twice traps.
+    private var headResolved = false
+    /// Set by the cancellation handler and re-checked after `start()` has put
+    /// the task on the wire — cancellation can land between the two.
+    private var cancelRequested = false
+    /// True once the transport has been handed to a teardown path, so the
+    /// termination callback can never cancel a second time (or cancel a task
+    /// that a later request could have reused).
+    private var teardownStarted = false
+    private var openTimer: DispatchSourceTimer?
 
     let lineStream: AsyncThrowingStream<String, Error>
     private let continuation: AsyncThrowingStream<String, Error>.Continuation
@@ -712,9 +754,12 @@ final class Compat14BytesLoader: NSObject, URLSessionDataDelegate, @unchecked Se
     /// lost. `self` cannot be captured inside a stored-property initialiser
     /// expression, so the termination handler is attached right after
     /// `super.init()`.
-    init(request: URLRequest, configuration: URLSessionConfiguration) {
+    init(request: URLRequest,
+         configuration: URLSessionConfiguration,
+         requestOpenTimeout: TimeInterval? = nil) {
         self.request = request
         self.configuration = configuration
+        self.requestOpenTimeout = requestOpenTimeout
         var captured: AsyncThrowingStream<String, Error>.Continuation?
         self.lineStream = AsyncThrowingStream<String, Error> { continuation in
             captured = continuation
@@ -732,16 +777,68 @@ final class Compat14BytesLoader: NSObject, URLSessionDataDelegate, @unchecked Se
     /// Starts the task and suspends until the response head arrives, so the
     /// caller can inspect the status code before consuming the body — the same
     /// contract as `URLSession.bytes(for:)`.
+    ///
+    /// [T-stream-open-timeout] Cancelling the surrounding Task cancels the
+    /// transport and settles this await with `URLError(.cancelled)`; a
+    /// transport that ends before the head settles it with the transport's own
+    /// error; and, when `requestOpenTimeout` is positive, a head that never
+    /// arrives settles it with `URLError(.timedOut)`.
     func start() async throws -> URLResponse {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<URLResponse, Error>) in
-            responseContinuation = continuation
-            let queue = OperationQueue()
-            queue.maxConcurrentOperationCount = 1
-            let session = URLSession(configuration: configuration, delegate: self, delegateQueue: queue)
-            self.session = session
-            let task = session.dataTask(with: request)
-            self.task = task
-            task.resume()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<URLResponse, Error>) in
+                // The continuation is published, the session built and the task
+                // registered inside ONE critical section. Publishing it
+                // separately leaves a window in which `cancelOpen`/the deadline
+                // resolve the head while it is still unset (the resume would
+                // then never happen) and, worse, tear down a transport that did
+                // not exist yet — leaking the session and leaving a live task
+                // behind a finished await.
+                lock.lock()
+                if cancelRequested || Task.isCancelled || headResolved {
+                    // Cancelled before the transport even existed: nothing to
+                    // tear down, just do not start it. Marking the head settled
+                    // keeps every later path (deadline, delegate, termination)
+                    // from resuming this continuation a second time.
+                    //
+                    // `headResolved` can only be set here by cancellation: no
+                    // delegate callback exists before the task is created. The
+                    // `headResolved` arm is therefore the "start() called
+                    // twice" guard — the stream is single-pass, exactly like
+                    // `AsyncBytes`, and a second start must not open a second
+                    // task against an already-delivered head.
+                    headResolved = true
+                    lock.unlock()
+                    continuation.resume(throwing: URLError(.cancelled))
+                    return
+                }
+                responseContinuation = continuation
+                let queue = OperationQueue()
+                queue.maxConcurrentOperationCount = 1
+                let session = URLSession(configuration: configuration, delegate: self, delegateQueue: queue)
+                let task = session.dataTask(with: request)
+                self.session = session
+                self.task = task
+                lock.unlock()
+
+                task.resume()
+
+                // Armed after the task is on the wire, so the deadline measures
+                // request start → response head and can never fire against a
+                // task that has not started yet. Installing it under the lock
+                // races cleanly with `resolveHead`, which takes the same lock
+                // before it decides: either the head is recorded as settled
+                // first (we then drop the timer) or the timer is installed
+                // first (resolveHead cancels it).
+                guard let timeout = requestOpenTimeout, timeout > 0 else { return }
+                let timer = makeOpenTimer(after: timeout)
+                lock.lock()
+                let headAlreadySettled = headResolved || cancelRequested
+                if !headAlreadySettled { openTimer = timer }
+                lock.unlock()
+                if headAlreadySettled { timer.cancel() }
+            }
+        } onCancel: {
+            cancelOpen(with: URLError(.cancelled))
         }
     }
 
@@ -751,9 +848,12 @@ final class Compat14BytesLoader: NSObject, URLSessionDataDelegate, @unchecked Se
                     dataTask: URLSessionDataTask,
                     didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-        responseContinuation?.resume(returning: response)
-        responseContinuation = nil
-        completionHandler(.allow)
+        // [T-stream-open-timeout] The head is exactly what the deadline was
+        // for, so it is disarmed the moment it arrives: the body may then idle
+        // for as long as the agent loop's own watchdog allows. `.cancel` when
+        // another path (deadline / cancellation) already settled the open means
+        // no body should be delivered at all.
+        completionHandler(resolveHead(.success(response)) ? .allow : .cancel)
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
@@ -762,6 +862,13 @@ final class Compat14BytesLoader: NSObject, URLSessionDataDelegate, @unchecked Se
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        // [T-stream-open-timeout] A task that ends before the response head HAS
+        // to settle the open: its error (connection dropped while the server
+        // was still thinking, TLS failure, ...) is the outcome the caller is
+        // waiting for. Before this, the callback only finished the line stream
+        // and left the head continuation suspended for ever. No-op once the
+        // head is in.
+        _ = resolveHead(.failure(error ?? URLError(.badServerResponse)))
         // A final line without a trailing newline still counts.
         if !lineBuffer.isEmpty, let line = String(data: lineBuffer, encoding: .utf8) {
             self.continuation.yield(line)
@@ -772,9 +879,8 @@ final class Compat14BytesLoader: NSObject, URLSessionDataDelegate, @unchecked Se
         } else {
             self.continuation.finish()
         }
-        session.finishTasksAndInvalidate()
-        self.task = nil
-        self.session = nil
+        let (_, liveSession) = takeTransport()
+        (liveSession ?? session).finishTasksAndInvalidate()
     }
 
     // MARK: Internals
@@ -791,10 +897,99 @@ final class Compat14BytesLoader: NSObject, URLSessionDataDelegate, @unchecked Se
     }
 
     private func cancel() {
+        cancelOpen(with: URLError(.cancelled))
+    }
+
+    // MARK: - Response-head resolution & teardown
+
+    /// Hand the outcome of the response-head wait to the awaiter. Exactly once:
+    /// the deadline, the delegate, the completion callback, the cancellation
+    /// handler and the stream's termination all call this, and only the first
+    /// caller resumes the continuation. `false` means somebody else already
+    /// settled the open, so the caller must not tear anything down.
+    @discardableResult
+    private func resolveHead(_ result: Result<URLResponse, Error>) -> Bool {
+        lock.lock()
+        guard !headResolved else { lock.unlock(); return false }
+        headResolved = true
+        let continuation = responseContinuation
+        responseContinuation = nil
+        let timer = openTimer
+        openTimer = nil
+        lock.unlock()
+        // One-shot deadline: it covers the head only, never the body.
+        timer?.cancel()
+        guard let continuation else { return true }
+        switch result {
+        case .success(let response):
+            continuation.resume(returning: response)
+        case .failure(let error):
+            continuation.resume(throwing: error)
+        }
+        return true
+    }
+
+    /// Detach the transport so it can be torn down outside the lock.
+    /// Exactly once: a second caller gets nothing, which is what makes the
+    /// cancellation → `onTermination` → cancellation chain harmless.
+    private func takeTransport() -> (task: URLSessionDataTask?, session: URLSession?) {
+        lock.lock()
+        guard !teardownStarted else {
+            lock.unlock()
+            return (nil, nil)
+        }
+        teardownStarted = true
+        let task = self.task
+        let session = self.session
+        self.task = nil
+        self.session = nil
+        lock.unlock()
+        return (task, session)
+    }
+
+    /// The server accepted the request and then never answered with a response
+    /// head. Single shot, so the task is cancelled and the session invalidated
+    /// exactly once whatever the delegate does afterwards.
+    private func streamOpenTimedOut() {
+        guard resolveHead(.failure(URLError(.timedOut))) else { return }
+        let (task, session) = takeTransport()
         task?.cancel()
         session?.invalidateAndCancel()
-        task = nil
-        session = nil
+        // Nothing will ever read a body; end the line sequence too so a
+        // consumer that started iterating cannot park on it.
+        continuation.finish(throwing: URLError(.timedOut))
+    }
+
+    /// The surrounding Task was cancelled (Stop, model switch, fallback) while
+    /// the head was still pending, or the consumer stopped iterating. Before
+    /// the cancellation hook existed the await in `start()` had no handler at
+    /// all, so the turn hung: the Chat watchdog is only armed once `start()`
+    /// has RETURNED a stream object.
+    private func cancelOpen(with error: Error) {
+        lock.lock()
+        cancelRequested = true
+        lock.unlock()
+        // Not guarded on the head: a cancellation that arrives AFTER the head
+        // (Stop while the body is streaming, or a consumer that stopped
+        // iterating, which also lands here through `onTermination`) must still
+        // tear the transport down — that is what this call has always done.
+        // Only the continuation resume inside `resolveHead` is once-only.
+        _ = resolveHead(.failure(error))
+        let (task, session) = takeTransport()
+        task?.cancel()
+        session?.invalidateAndCancel()
+        continuation.finish(throwing: error)
+    }
+
+    /// One-shot deadline source, created already resumed so it can never be
+    /// released while suspended (libdispatch traps on that).
+    private func makeOpenTimer(after timeout: TimeInterval) -> DispatchSourceTimer {
+        let queue = DispatchQueue(label: "minis.compat14.bytes.open-timeout")
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + timeout, leeway: .milliseconds(20))
+        timer.setEventHandler { [weak self] in self?.streamOpenTimedOut() }
+        timer.resume()
+        return timer
     }
 }
 
@@ -803,11 +998,38 @@ extension URLSession {
     /// intentionally absent: no call site passes one and `URLSessionTaskDelegate`
     /// is itself an iOS 15 type.
     func compat14Bytes(for request: URLRequest) async throws -> (Compat14AsyncBytes, URLResponse) {
-        let loader = Compat14BytesLoader(request: request, configuration: configuration)
+        try await compat14OpenedBytes(for: request, openTimeout: nil)
+    }
+
+    /// [T-stream-open-timeout] `compat14Bytes(for:)` with a deadline on the wait
+    /// for the response HEAD (request start → headers); the plain form leaves
+    /// that wait to `timeoutIntervalForRequest`.
+    ///
+    /// This is the window the agent loop could not bound: its stall watchdog
+    /// only starts once a provider has RETURNED a stream object, and every
+    /// provider builds that object by awaiting this call. A relay that accepted
+    /// the connection and then never answered hung the whole turn, with no
+    /// watchdog, no retry and no error.
+    ///
+    /// A non-positive value means "no deadline" (the plain form), so a caller
+    /// may pass a setting through unconditionally.
+    func compat14Bytes(for request: URLRequest,
+                       requestTimeout: TimeInterval) async throws -> (Compat14AsyncBytes, URLResponse) {
+        try await compat14OpenedBytes(for: request, openTimeout: requestTimeout)
+    }
+
+    /// Shared implementation: a nil (or non-positive) deadline arms no timer.
+    private func compat14OpenedBytes(for request: URLRequest,
+                                     openTimeout: TimeInterval?) async throws -> (Compat14AsyncBytes, URLResponse) {
+        let deadline: TimeInterval? = (openTimeout ?? 0) > 0 ? openTimeout : nil
+        let loader = Compat14BytesLoader(request: request,
+                                         configuration: configuration,
+                                         requestOpenTimeout: deadline)
         let response = try await loader.start()
         return (Compat14AsyncBytes(loader: loader), response)
     }
 }
+// END Compat14BytesStream
 
 // MARK: - NotificationCenter.notifications(named:) — iOS 15
 //

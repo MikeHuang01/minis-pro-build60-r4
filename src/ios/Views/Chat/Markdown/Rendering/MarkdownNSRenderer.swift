@@ -356,6 +356,33 @@ final class MarkdownNSRenderer {
             }
             // minisChat blockquote uses secondaryText color
             result.addAttribute(.foregroundColor, value: theme.secondaryLabelColor, range: fullRange)
+            // [T-blockquote-copy-accessory] Reserve the top-right corner for the
+            // quote's own copy control (SelectableMarkdownTextView
+            // +BlockquoteAccessory places it there).
+            //
+            // A paragraph's `tailIndent` truncates the RIGHT edge of all its
+            // lines in the text view, which is exactly the room the button
+            // needs: the quote's text wraps short of the icon instead of
+            // running underneath it. Applied to the OUTERMOST quote only
+            // (`newDepth == 1`) — an inner quote is indented past the outer
+            // button, and reserving again would steal a second strip of an
+            // already narrow column.
+            //
+            // Only the quote's FIRST paragraph takes the gutter. Later
+            // paragraphs sit below the button, so reserving there would shorten
+            // lines for no reason; a quote taller than a few lines keeps full
+            // width on everything but its first line.
+            if newDepth == 1 {
+                applyBlockquoteCopyGutter(to: result, in: fullRange)
+                // Record WHICH range is a whole top-level quote. The text view
+                // needs this to place one control per quote and to copy exactly
+                // that quote: deriving the grouping from line geometry cannot
+                // tell two adjacent multi-paragraph quotes (or a quote that
+                // wraps only a code block) apart from one quote.
+                result.addAttribute(.blockquoteQuoteRange,
+                                    value: NSValue(range: fullRange),
+                                    range: fullRange)
+            }
         }
         // Blockquote inherits margins from children (no explicit markdownMargin in minisChat)
         return RenderedBlock(
@@ -363,6 +390,46 @@ final class MarkdownNSRenderer {
             topMargin: renderedChildren.topMargin,
             bottomMargin: renderedChildren.bottomMargin
         )
+    }
+
+    /// [T-blockquote-copy-accessory] Reserve the quote's top-right corner for
+    /// its copy control, on the FIRST paragraph only.
+    ///
+    /// `tailIndent` is NEGATIVE for a right-margin inset (Apple: "If 0 or
+    /// negative, it's the distance from the trailing margin"), so `-gutter`
+    /// pulls every line of that paragraph `gutter` points in from the right.
+    /// The button is `gutter`-wide and sits at the container's trailing edge,
+    /// so the two agree by construction.
+    ///
+    /// A quote whose first block is not a paragraph (a code block, a nested
+    /// list, an image) takes no gutter: there is no line of quote text under
+    /// the button to protect, and shortening a code card's width would drop
+    /// its horizontal scroll for no benefit.
+    private func applyBlockquoteCopyGutter(to result: NSMutableAttributedString, in range: NSRange) {
+        guard range.length > 0 else { return }
+        let text = result.string as NSString
+        let firstParagraph = text.paragraphRange(for: NSRange(location: range.location, length: 0))
+        let target = NSIntersectionRange(firstParagraph, range)
+        guard target.length > 0 else { return }
+        // A block attachment (code card, table, image) owns its own width; a
+        // gutter would only shorten it. And a paragraph of pure whitespace has
+        // no line to protect.
+        var hasAttachment = false
+        result.enumerateAttribute(.attachment, in: target, options: []) { value, _, stop in
+            if value != nil { hasAttachment = true; stop.pointee = true }
+        }
+        guard !hasAttachment else { return }
+        guard text.substring(with: target).unicodeScalars.contains(where: {
+            !CharacterSet.whitespacesAndNewlines.contains($0)
+        }) else { return }
+        let style: NSMutableParagraphStyle
+        if let existing = result.attribute(.paragraphStyle, at: target.location, effectiveRange: nil) as? NSParagraphStyle {
+            style = existing.mutableCopy() as! NSMutableParagraphStyle
+        } else {
+            style = NSMutableParagraphStyle()
+        }
+        style.tailIndent = -BlockquoteAccessoryMetrics.gutter
+        result.addAttribute(.paragraphStyle, value: style, range: target)
     }
 
     // MARK: Bulleted List

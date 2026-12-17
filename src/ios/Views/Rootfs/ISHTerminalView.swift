@@ -285,6 +285,13 @@ class ISHTerminalViewModel: ObservableObject {
         guard !isShellStarted else { return }
         isShellStarted = true
 
+        guard !RootfsMaintenanceState.shared.isActive else {
+            isShellStarted = false
+            let message = "\r\n" + AppLocalized("Linux is not started in RootFS maintenance mode. Open Rootfs Management to finish maintenance or exit the mode.") + "\r\n"
+            if let data = message.data(using: .utf8) { emulator.feed(data) }
+            return
+        }
+
         let totalStart = CFAbsoluteTimeGetCurrent()
 
         // [T-rootfs-reset-terminal-crash] If the rootfs was reset while the
@@ -322,6 +329,9 @@ class ISHTerminalViewModel: ObservableObject {
             let bootLog = logger
             KernelBootThread.perform(work: {
                 return RootfsManager.shared.withLifecycleLock {
+                    guard !RootfsMaintenanceState.shared.isActive else {
+                        return .failed(AppLocalized("Linux is not started in RootFS maintenance mode. Open Rootfs Management to finish maintenance or exit the mode."))
+                    }
                     // Recheck under the shared gate: another terminal/chat may
                     // have won the boot race after the UI's earlier check.
                     if ISHKernel.shared.isBooted { return .booted }

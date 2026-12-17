@@ -1069,6 +1069,18 @@ final class OpenAIProvider: LLMProvider {
                forIdleSeconds: ResponseIdleTimeoutSetting.seconds(forInstanceId: providerInstanceId)) {
             request.timeoutInterval = longer
         }
+        // [T-stream-open-timeout] `timeoutIntervalForRequest` is NOT a bound on
+        // the wait for the response head here: that interval is reset by any
+        // byte, including a response head the relay never sends, and a task
+        // that is accepted but never answered can sit past it. The agent loop's
+        // stall watchdog cannot cover this window either — it is only armed
+        // once this method has RETURNED a stream object. So the open gets the
+        // same idle budget the watchdog applies to the body: the provider's
+        // response idle timeout (120 s unless the user raised it), never more.
+        // Responses API has no setting of its own, so it keeps the default.
+        let streamOpenTimeout: TimeInterval = isResponsesAPI
+            ? TimeInterval(ResponseIdleTimeoutSetting.defaultSeconds)
+            : TimeInterval(ResponseIdleTimeoutSetting.seconds(forInstanceId: providerInstanceId))
         // [T-ios-stream-connection-reuse] Own session for this stream; see
         // `makeStreamingSession()`. This is the agent loop's request path — the
         // one the 22:11 stall happened on.
@@ -1076,7 +1088,8 @@ final class OpenAIProvider: LLMProvider {
         let byteStream: Compat14AsyncBytes
         let response: URLResponse
         do {
-            (byteStream, response) = try await session.compat14Bytes(for: request)
+            (byteStream, response) = try await session.compat14Bytes(for: request,
+                                                                    requestTimeout: streamOpenTimeout)
         } catch {
             session.finishTasksAndInvalidate()
             throw error

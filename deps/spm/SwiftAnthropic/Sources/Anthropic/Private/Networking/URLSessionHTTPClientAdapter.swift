@@ -133,13 +133,27 @@ public class URLSessionHTTPClientAdapter: HTTPClient {
 /// Lines are split on `\n` and the trailing `\r` of a CRLF pair is dropped, which
 /// is what `AsyncLineSequence` does. A final line without a newline is flushed on
 /// completion.
+///
+/// [T-stream-open-timeout] `waitForResponse()` is made cancellation-aware here
+/// for the same reason `Compat14BytesLoader.start()` is: the wait for the
+/// response head happens BEFORE the caller owns a stream, so it is the one
+/// window no watchdog in the app covers. Cancelling the surrounding Task (Stop,
+/// model switch, provider fallback) used to leave this await — and the
+/// URLSession behind it — alive until the session's own 600 s timeout.
 private final class Compat14LineStreamDelegate: NSObject, URLSessionDataDelegate {
   private var buffer = Data()
-  private var response: HTTPURLResponse?
   private var responseContinuation: CheckedContinuation<HTTPURLResponse, Error>?
   private var streamContinuation: AsyncThrowingStream<String, Error>.Continuation?
   private weak var task: URLSessionDataTask?
   private var session: URLSession?
+  /// Guards the head handshake. The delegate callbacks arrive on the session's
+  /// own queue while `waitForResponse()` is resumed from the caller's task and
+  /// from the cancellation handler, so this state cannot live unprotected.
+  private let stateLock = NSLock()
+  /// The already-decided outcome of the head wait. Set exactly once, by
+  /// `resolveHead`; a later `waitForResponse()` replays it instead of parking.
+  private var headOutcome: Result<HTTPURLResponse, Error>?
+  private var cancelRequested = false
 
   func attach(continuation: AsyncThrowingStream<String, Error>.Continuation,
               task: URLSessionDataTask,
@@ -149,11 +163,57 @@ private final class Compat14LineStreamDelegate: NSObject, URLSessionDataDelegate
     self.session = session
   }
 
+  /// [T-stream-open-timeout] Cancelling the awaiting Task cancels the request
+  /// and settles this with `URLError(.cancelled)` instead of parking for ever.
   func waitForResponse() async throws -> HTTPURLResponse {
-    if let response = response { return response }
-    return try await withCheckedThrowingContinuation { continuation in
-      self.responseContinuation = continuation
+    try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { continuation in
+        stateLock.lock()
+        if let settled = headOutcome {
+          stateLock.unlock()
+          return continuation.resume(with: settled)
+        }
+        if cancelRequested {
+          stateLock.unlock()
+          continuation.resume(throwing: URLError(.cancelled))
+          return
+        }
+        responseContinuation = continuation
+        stateLock.unlock()
+      }
+    } onCancel: {
+      self.cancelHeadWait()
     }
+  }
+
+  /// Exactly one resume: the head, a transport error, and cancellation all
+  /// funnel through here (a second resume of a CheckedContinuation traps).
+  /// The outcome is remembered so a repeat `waitForResponse()` gets the same
+  /// answer rather than waiting for a head that has already been decided.
+  @discardableResult
+  private func resolveHead(_ result: Result<HTTPURLResponse, Error>) -> Bool {
+    stateLock.lock()
+    guard headOutcome == nil else { stateLock.unlock(); return false }
+    headOutcome = result
+    let continuation = responseContinuation
+    responseContinuation = nil
+    stateLock.unlock()
+    guard let continuation else { return true }
+    continuation.resume(with: result)
+    return true
+  }
+
+  private func cancelHeadWait() {
+    stateLock.lock()
+    cancelRequested = true
+    let session = self.session
+    self.session = nil
+    let task = self.task
+    self.task = nil
+    stateLock.unlock()
+    task?.cancel()
+    session?.invalidateAndCancel()
+    _ = resolveHead(.failure(URLError(.cancelled)))
   }
 
   func urlSession(_ session: URLSession,
@@ -161,14 +221,11 @@ private final class Compat14LineStreamDelegate: NSObject, URLSessionDataDelegate
                   didReceive response: URLResponse,
                   completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
     if let http = response as? HTTPURLResponse {
-      self.response = http
-      responseContinuation?.resume(returning: http)
-      responseContinuation = nil
+      completionHandler(resolveHead(.success(http)) ? .allow : .cancel)
     } else {
-      responseContinuation?.resume(throwing: URLError(.badServerResponse))
-      responseContinuation = nil
+      _ = resolveHead(.failure(URLError(.badServerResponse)))
+      completionHandler(.cancel)
     }
-    completionHandler(.allow)
   }
 
   func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
@@ -187,10 +244,8 @@ private final class Compat14LineStreamDelegate: NSObject, URLSessionDataDelegate
       streamContinuation?.finish()
     }
     streamContinuation = nil
-    if let pending = responseContinuation {
-      responseContinuation = nil
-      pending.resume(throwing: error ?? URLError(.badServerResponse))
-    }
+    // Settles the open when the connection died before the head.
+    _ = resolveHead(.failure(error ?? URLError(.badServerResponse)))
     session.finishTasksAndInvalidate()
   }
 

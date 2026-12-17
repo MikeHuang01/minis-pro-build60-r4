@@ -36,10 +36,10 @@ struct EnhancedBackgroundSettingsView: View {
             // off, so the switch must be reachable then too.
             if #available(iOS 26.0, *) {
                 Section {
-                    Toggle("Prefer Continued Background Processing (iOS 26+)", isOn: $keepAlive.continuedProcessingPreferred)
+                    Toggle(AppLocalized("Prefer Continued Background Processing (iOS 26+)"), isOn: $keepAlive.continuedProcessingPreferred)
                         .focusHighlight(shouldFocus("continuedProcessingPreferred", current: keepAlive.continuedProcessingPreferred))
                 } footer: {
-                    Text("Requests continued background processing and shows a Minis task status; iOS still decides whether and how long the task may continue.")
+                    Text(AppLocalized("Requests continued background processing and shows a Minis task status; iOS still decides whether and how long the task may continue."))
                 }
             }
 

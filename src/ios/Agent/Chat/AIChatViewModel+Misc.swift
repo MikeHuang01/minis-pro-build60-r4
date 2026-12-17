@@ -34,15 +34,30 @@ extension AIChatViewModel {
     /// cooperative/GCD thread would be wrong), and only the result is published
     /// back here on the main actor.
     func ensureKernelBooted() {
+        // Never consume KernelBootThread's one-shot outcome in maintenance
+        // mode. The launch gate is immutable until the process exits this mode;
+        // rejecting here keeps the dedicated boot thread available after the
+        // user explicitly exits maintenance.
+        guard !RootfsMaintenanceState.shared.isActive else {
+            kernelStatus = .failed(AppLocalized("RootFS maintenance mode is active. Exit it before opening a chat."))
+            return
+        }
         guard kernelStatus == .notBooted else { return }
         kernelStatus = .booting
 
         KernelBootThread.perform(work: {
             return RootfsManager.shared.withLifecycleLock {
+                // Close the race where a restart request is armed after the
+                // entry check but before this queued boot acquired the disk
+                // lifecycle lock.
+                    guard !RootfsMaintenanceState.shared.isActive else {
+                        return .failed(AppLocalized("RootFS maintenance mode is active. Exit it before opening a chat."))
+                    }
                 let bootStart = CFAbsoluteTimeGetCurrent()
                 do {
                     // Another terminal may have booted the singleton while
-                    // this request waited for the lifecycle gate.
+                    // this request waited for the lifecycle gate. Maintenance
+                    // is checked before acquiring this same gate above.
                     if !ISHKernel.shared.isBooted {
                         let installStart = CFAbsoluteTimeGetCurrent()
                         try RootfsManager.shared.installIfNeeded()

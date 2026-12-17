@@ -109,6 +109,10 @@ extension AIChatView {
                 modelCapsuleButton
             } else {
                 slashMenuButton
+                // [T-composer-thinking-strength] Right where the user asked for
+                // it: beside the "/" button, always visible, one tap from any
+                // level.
+                thinkingStrengthButton
             }
             if vm.editingMessageIndex != nil { editExitButton }
             Spacer()
@@ -123,6 +127,37 @@ extension AIChatView {
             sendButton
         }
         return AnyView(row)
+    }
+
+    /// [T-composer-thinking-strength] The thinking-strength capsule beside "/".
+    ///
+    /// Classic appearance only. In the Claude appearance the model capsule
+    /// already carries the level and its sheet edits it, and that row is full
+    /// (attachment + capsule + mic + send) — a second capsule there would push
+    /// a 320pt phone past its width.
+    ///
+    /// Hidden in the two rows that already own their width:
+    ///
+    ///  * dictating — the row belongs to the read-aloud toggle, whose budget
+    ///    (`readAloudRowFixedWidth`) counts the fixed controls exactly, so a
+    ///    variable-width capsule there would silently starve its label;
+    ///  * editing a past message — the "Exit Edit Mode" capsule plus the
+    ///    composer's four fixed buttons already fill a 320pt row, and clipping
+    ///    is worse than hiding. `/thinking` stays available in both states.
+    ///
+    /// The closure captures only `vm` (a class reference), never this view: the
+    /// same rule the composer's other callbacks follow, for
+    /// [T-ios-crash-objectdestroy-composer-uaf] reasons.
+    @ViewBuilder
+    var thinkingStrengthButton: some View {
+        if !voiceInputActive, vm.editingMessageIndex == nil {
+            ThinkingStrengthButton(
+                levels: vm.availableThinkingLevels,
+                current: vm.currentThinkingLevel,
+                supported: vm.currentModelSupportsReasoning,
+                onSelect: { [vm] level in vm.setThinkingLevel(level) }
+            )
+        }
     }
 
     /// [T-ios-de-voice-toolbar] Fixed controls in `inputBottomRow`: two 34pt

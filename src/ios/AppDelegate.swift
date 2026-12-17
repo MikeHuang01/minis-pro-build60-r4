@@ -186,6 +186,11 @@ final class SceneDelegate: NSObject, UIWindowSceneDelegate {
             logger.info("[Share] scene \(phase) URL: \(url.absoluteString)")
             Task { @MainActor in
                 let coordinator = ShareCoordinator.shared
+                guard !RootfsMaintenanceState.shared.isActive else {
+                    logger.info("[RootFS Maintenance] cold/warm URL deferred until maintenance is exited")
+                    RootfsMaintenanceState.shared.deferExternalURL(url)
+                    return
+                }
                 // A .minisbak must reach the restore flow, not the attachment
                 // pipeline — canIngest() accepts any file URL, so this has to
                 // be checked first.

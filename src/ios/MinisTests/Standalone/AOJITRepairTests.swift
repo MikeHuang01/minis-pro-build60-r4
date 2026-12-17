@@ -85,7 +85,8 @@ func writeExecutable(_ name: String, _ content: String) throws {
 try writeExecutable("apk", apk)
 try writeExecutable("sha256sum", "#!/bin/sh\nexec /usr/bin/shasum -a 256 \"$@\"\n")
 
-func run(root: URL, state value: String, spec: String, candidate: String = "", fingerprint: String = "") throws -> (Int32, String) {
+func run(root: URL, state value: String, spec: String, candidate: String = "", fingerprint: String = "",
+         versionOverride: String? = nil) throws -> (Int32, String) {
     try value.write(to: mode, atomically: true, encoding: .utf8)
     let wrapper = scratch.appendingPathComponent("run.sh")
     let arguments = "set -- '\(spec)' '\(candidate)' '\(fingerprint)' '\(root.path)'\n"
@@ -97,8 +98,13 @@ func run(root: URL, state value: String, spec: String, candidate: String = "", f
     let parts = spec.split(separator: "=", maxSplits: 1).map(String.init)
     env["AOJIT_TEST_PACKAGE"] = parts.first ?? "python3"
     env["AOJIT_TEST_PINNED"] = parts.count > 1 ? parts[1] : ""
-    let defaultVersion = (parts.first == "nodejs") ? "22.23.5-r0" : "3.12.16-r0"
-    env["AOJIT_TEST_VERSION"] = candidate.isEmpty ? defaultVersion : candidate
+    let defaultVersion: String
+    switch parts.first {
+    case "nodejs": defaultVersion = "22.23.5-r0"
+    case "openssh-client-default", "openssh-client-common": defaultVersion = "9.9_p2-r1"
+    default: defaultVersion = "3.12.16-r0"
+    }
+    env["AOJIT_TEST_VERSION"] = candidate.isEmpty ? (versionOverride ?? defaultVersion) : candidate
     env["AOJIT_TEST_DEPENDENCY"] = "ca-certificates"
     env["AOJIT_TEST_DEP_VERSION"] = "20241121-r0"
     task.environment = env
@@ -130,6 +136,17 @@ func candidateAndInstall(_ package: String, _ pinned: String, _ available: Strin
 print("▶️ Exact and compatible package scenarios")
 _ = try candidateAndInstall("python3", "3.12.15-r0", "3.12.16-r0")
 _ = try candidateAndInstall("nodejs", "22.23.2-r0", "22.23.5-r0")
+_ = try candidateAndInstall("openssh-client-default", "9.9_p2-r0", "9.9_p2-r1")
+_ = try candidateAndInstall("openssh-client-common", "9.9_p2-r0", "9.9_p2-r1")
+for package in ["openssh-client-default", "openssh-client-common"] {
+    let crossSeriesRoot = try freshRoot("\(package)-cross-series-root")
+    let (crossCode, crossOutput) = try run(root: crossSeriesRoot, state: "normal",
+                                           spec: "\(package)=9.9_p2-r0", versionOverride: "9.10.0-r0")
+    let crossDB = try String(contentsOf: crossSeriesRoot.appendingPathComponent("lib/apk/db/installed"), encoding: .utf8)
+    check("\(package) rejects 9.10.0-r0 as outside 9.9 series without changing installed DB",
+          crossCode == 25 && crossOutput.contains("\(package)=9.10.0-r0")
+            && crossDB == "P:apk-tools\nV:2.14.4-r0\n")
+}
 let missingRoot = try freshRoot("missing-exact-root")
 let (missingCode, missingOutput) = try run(root: missingRoot, state: "unpinned", spec: "python3=3.12.15-r0")
 let missingFingerprint = missingOutput.split(whereSeparator: \.isNewline).last?.split(separator: " ").last.map(String.init) ?? ""
@@ -191,11 +208,16 @@ check("installed family/mismatch states do not offer invalid package installs",
        && eligibility.contains("default: return false")
        && eligibility.contains("installedPackageVersions[AOJITPackageProbe.packageName(from: spec)] == nil")
        && !view.contains("Install \\(image.build.package) for full speed")
-      && view.contains("if let candidate = model.candidate, case .notInstalled = state"))
+       && view.contains("if let candidate = model.candidate, case .notInstalled = state"))
 check("family state retains partial AOJIT semantics",
       view.contains("case .family: badge(\"Partial\", color: .blue)")
       && view.contains("code unchanged since \\(image.build.package) runs from the image, the rest is emulated."))
 check("scripts never blindly remove packages or claim full rollback", !script.contains("apk del") && script.contains("Keep the real guest world and installed database in the solver"))
 check("Swift script source contains no legacy bogus escaped assertions", !source.contains("shellSection"))
+check("same numeric major/minor accepts underscore patch-series updates and rejects cross-series",
+      source.contains("match($0, /^[0-9]+\\.[0-9]+/)")
+        && source.contains("case \"$version\" in \"$minor\".*|\"$minor\"_*|\"$minor\"-*)"))
+check("installed package version reports additions-only replacement refusal",
+      source.contains("case 21: self.fixError = AppLocalized(\"Already installed: \\(detail). No package was replaced or downgraded."))
 if failures > 0 { exit(1) }
 print("AOJITRepairTests passed")

@@ -201,7 +201,15 @@ final class GeminiProvider: LLMProvider {
         logFullRequest(request)
         #endif
 
-        let (bytes, response) = try await geminiStreamingSession.compat14Bytes(for: request)
+        // [T-stream-open-timeout] The agent loop's stall watchdog only starts
+        // after this method has RETURNED a stream object, so a server that
+        // accepts the request and then never sends a response head used to hang
+        // the turn with no watchdog at all. Bound the open by the same idle
+        // budget the watchdog applies to the body afterwards. Gemini has no
+        // per-provider override, so this is the shipped default (120 s).
+        let (bytes, response) = try await geminiStreamingSession.compat14Bytes(
+            for: request,
+            requestTimeout: TimeInterval(ResponseIdleTimeoutSetting.defaultSeconds))
         try await checkStreamHTTPResponse(response, bytes: bytes)
 
         return AsyncThrowingStream { continuation in

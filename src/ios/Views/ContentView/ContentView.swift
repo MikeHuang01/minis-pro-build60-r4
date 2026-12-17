@@ -67,6 +67,10 @@
 
 import SwiftUI
 
+extension Notification.Name {
+    static let rootfsMaintenanceExited = Notification.Name("rootfsMaintenanceExited")
+}
+
 private let shareLog = AppLogger(category: "Share")
 private let draftLog = AppLogger(category: "DraftSession")
 
@@ -83,6 +87,7 @@ enum ToolSheet: String, Identifiable {
 }
 
 struct ContentView: View {
+    @ObservedObject private var rootfsMaintenance = RootfsMaintenanceGate.shared
     /// Prefix for draft session IDs. Each new chat gets a unique suffix
     /// so SwiftUI's `.id()` correctly destroys old views and creates new ones.
     private static let newSessionPrefix = "__new__"
@@ -688,11 +693,46 @@ struct ContentView: View {
         }
     }
 
+    /// The one-shot RootFS maintenance landing screen deliberately offers no
+    /// chat list navigation: opening a session mounts the irreversible iSH
+    /// kernel and would disable the very actions the user rebooted to reach.
+    private var rootfsMaintenanceHome: some View {
+        CompatNavigationStack {
+            VStack(spacing: 20) {
+                Image(systemName: CompatSymbol.resolve("wrench.and.screwdriver.fill"))
+                    .font(.system(size: 40))
+                    .foregroundColor(.accentColor)
+                Text(AppLocalized("RootFS Maintenance Mode"))
+                    .font(.title2.weight(.semibold))
+                Text(AppLocalized("Linux has not been started in this process. Open Rootfs Management to reset, back up, restore, or install RootFS. After Reset & Backup, install RootFS before restoring /root. You can exit maintenance mode here or from the Rootfs page."))
+                    .font(.body)
+                    .foregroundColor(.secondary)
+                    .multilineTextAlignment(.center)
+                Button {
+                    activeToolSheet = .rootfsManagement
+                } label: {
+                    Label(AppLocalized("Open Rootfs Management"), systemImage: CompatSymbol.resolve("externaldrive"))
+                }
+                .buttonStyle(Compat14BorderedProminentButtonStyle())
+                Button(AppLocalized("Exit Maintenance Mode")) {
+                    rootfsMaintenance.exit()
+                }
+                .buttonStyle(Compat14BorderedButtonStyle())
+            }
+            .padding(28)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(ChatColors.background.ignoresSafeArea())
+            .navigationTitle(AppLocalized("Maintenance"))
+        }
+    }
+
     var body: some View {
         GeometryReader { geo in
             let wide = isIPad && geo.size.width >= compactThreshold
             Group {
-                if wide {
+                if rootfsMaintenance.isActive {
+                    rootfsMaintenanceHome
+                } else if wide {
                     splitLayout
                 } else {
                     stackLayout
@@ -727,6 +767,10 @@ struct ContentView: View {
             perform: handleSessionCreatedForPendingFolder
         )
         .onReceive(NotificationCenter.default.publisher(for: .newChatRequested)) { _ in
+            guard !rootfsMaintenance.isActive else {
+                MinisToast.show(AppLocalized("RootFS maintenance mode is active. Exit it before opening a chat."))
+                return
+            }
             handleNewChatRequest()
         }
         // Cold-launch belt-and-braces: a Home Screen Quick Action that
@@ -743,11 +787,16 @@ struct ContentView: View {
         // we therefore also check the initial value on appear and route
         // any unconsumed bumps then.
         .onChange(of: quickActionRouter.newChatTrigger) { newValue in
+            guard !rootfsMaintenance.isActive else {
+                consumedQuickActionTrigger = newValue
+                return
+            }
             guard newValue != consumedQuickActionTrigger else { return }
             consumedQuickActionTrigger = newValue
             handleNewChatRequest()
         }
         .onReceive(QuickActionWorkflow.shared.$state) { newState in
+            guard !rootfsMaintenance.isActive else { return }
             // Workflow advanced to pendingDispatch (either same-runloop
             // because we were already home, or after markHome fired
             // from a navigation change). Open the new session now.
@@ -756,7 +805,8 @@ struct ContentView: View {
             }
         }
         .onAppear {
-            if quickActionRouter.newChatTrigger != consumedQuickActionTrigger {
+            if !rootfsMaintenance.isActive,
+               quickActionRouter.newChatTrigger != consumedQuickActionTrigger {
                 consumedQuickActionTrigger = quickActionRouter.newChatTrigger
                 // Defer one runloop so the NavigationStack body has a
                 // chance to attach `$navigationPath` before we append to
@@ -772,7 +822,8 @@ struct ContentView: View {
             // Reopen the Settings sheet so the user lands back where they
             // were instead of stranded on the chat list. SettingsSheet's
             // own onAppear pushes the saved destination onto its navPath.
-            if UserDefaults.standard.string(forKey: "pendingSettingsReopen") != nil {
+            if !rootfsMaintenance.isActive,
+               UserDefaults.standard.string(forKey: "pendingSettingsReopen") != nil {
                 DispatchQueue.main.async {
                     activeToolSheet = .settings
                 }
@@ -785,8 +836,8 @@ struct ContentView: View {
             // with no later transition to release it. Deferred one runloop for
             // the same reason the quick-action path above is: the
             // NavigationStack must have attached `$navigationPath` first.
-            DispatchQueue.main.async {
-                flushPendingBackgroundNavigation()
+            if !rootfsMaintenance.isActive {
+                DispatchQueue.main.async { flushPendingBackgroundNavigation() }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .sessionDidCreate)) { note in
@@ -880,6 +931,11 @@ struct ContentView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .openSessionFromIntent)) { note in
+            guard !rootfsMaintenance.isActive else {
+                NotificationNavigationStore.shared.takePending()
+                MinisToast.show(AppLocalized("RootFS maintenance mode is active. Exit it before opening a chat."))
+                return
+            }
             guard let sessionId = (note.userInfo as? [String: String])?["sessionId"] else { return }
             // [T-notification-tap-vs-launch-session] Warm path owns this
             // navigation: drop the cold-launch buffer copy and stamp the
@@ -897,6 +953,31 @@ struct ContentView: View {
                 // same swallowed-push failure mode here.
                 guard currentStackSessionId != sessionId else { return }
                 switchToSession(sessionId)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .rootfsMaintenanceExited)) { _ in
+            activeToolSheet = nil
+        }
+        .onChange(of: rootfsMaintenance.isActive) { active in
+            guard !active else { return }
+            // The initial launch task deliberately skipped session restore in
+            // maintenance mode. Load the list on exit, but never auto-open a
+            // chat: the user must explicitly choose one, which is when iSH
+            // may be booted again.
+            if isWideLayout {
+                selectedSessionId = nil
+            } else {
+                navigationPath = []
+                currentStackSessionId = nil
+            }
+            activeToolSheet = nil
+            Task { @MainActor in
+                sessions = await ChatStore.shared.listSessions().filter { !$0.isChild }
+                folders = await ChatStore.shared.listFolders()
+                ViewModelCache.noteSessionsLoaded(sessions)
+                didInitialLoad = true
+                shareCoordinator.checkForPendingShare()
+                AgentJobRegistry.shared.rearmEnabledJobsAfterMaintenance()
             }
         }
         .fullScreenCover(isPresented: $showTerminal) {
@@ -1027,6 +1108,11 @@ struct ContentView: View {
             }
         }
         .compatTask {
+            guard !rootfsMaintenance.isActive else {
+                shareLog.info("[RootFS Maintenance] skipping launch-session selection")
+                didInitialLoad = true
+                return
+            }
             // [T-p1-delegate-task] Hidden child sessions never reach the
             // sidebar; they are entered from their parent's helper block.
             sessions = await ChatStore.shared.listSessions().filter { !$0.isChild }
@@ -1366,6 +1452,10 @@ struct ContentView: View {
         }
         .onChange(of: shareCoordinator.hasPendingShare) { hasPending in
             if hasPending {
+                guard !rootfsMaintenance.isActive else {
+                    shareLog.info("[RootFS Maintenance] leaving pending share staged without opening a chat")
+                    return
+                }
                 let hadRecord = SharedContainerStore.loadPendingShare() != nil
                 processPendingShare()
                 // [T-share-double-raise] Only navigate when this raise actually
@@ -1440,6 +1530,11 @@ struct ContentView: View {
             }
         }
         .onChange(of: deepLink.pendingSessionId) { sid in
+            guard !rootfsMaintenance.isActive else {
+                deepLink.pendingSessionId = nil
+                MinisToast.show(AppLocalized("RootFS maintenance mode is active. Exit it before opening a chat."))
+                return
+            }
             guard let sid, !sid.isEmpty else { return }
             // Switch to the requested session if it exists in the loaded
             // list. If not loaded yet (cold launch with deep link), set

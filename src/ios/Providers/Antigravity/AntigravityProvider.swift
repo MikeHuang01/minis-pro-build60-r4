@@ -144,7 +144,14 @@ final class AntigravityProvider: LLMProvider {
         logFullRequest(request)
         #endif
 
-        let (bytes, response) = try await URLSession.shared.compat14Bytes(for: request)
+        // [T-stream-open-timeout] Agent-loop stream open: the Chat watchdog is
+        // only armed once this method has RETURNED a stream object, so a server
+        // that accepts the request and then never sends a response head hung
+        // the turn. Bound it by the same idle budget the watchdog uses on the
+        // body. Antigravity has no per-provider override → the shipped default.
+        let (bytes, response) = try await URLSession.shared.compat14Bytes(
+            for: request,
+            requestTimeout: TimeInterval(ResponseIdleTimeoutSetting.defaultSeconds))
         try await checkStreamHTTPResponse(response, bytes: bytes)
 
         return AsyncThrowingStream { continuation in

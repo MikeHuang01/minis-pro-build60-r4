@@ -95,6 +95,9 @@ extension AIChatViewModel {
                                   silent: Bool = true,
                                   presetToolCall: ScheduledPresetToolCallRequest? = nil,
                                   bypassContextPrompt: Bool = false) -> ProgrammaticSubmitOutcome {
+        guard !RootfsMaintenanceState.shared.isActive else {
+            return .rejected(reason: "rootfs_maintenance_mode")
+        }
         let tag = "📨[Programmatic] origin=\(origin.logLabel) vm=\(vmInstanceId) sid=\(sessionId?.prefix(8) ?? "nil")"
 
         guard remoteDeviceId == nil else {

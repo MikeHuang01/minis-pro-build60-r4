@@ -73,10 +73,31 @@ jobs:
       - name: Test background keep-alive crash classification
         run: swift src/ios/MinisTests/Standalone/KeepAliveAudioLostTests.swift
 
+      # [T-stream-open-timeout] The request → response-headers window, which the
+      # Chat-side stall watchdog cannot see (it is only armed once a provider has
+      # returned a stream object). Compiles the shipping Compat14BytesStream
+      # block and drives it over a scripted URLProtocol, so it is a live check
+      # rather than a source grep, and it fails fast instead of hanging.
+      - name: Test stream-open timeout and cancellation
+        run: swift src/ios/MinisTests/Standalone/Compat14StreamOpenTests.swift
+
+      - name: Test runtime JIT gating, session telemetry and composer thinking control
+        run: |
+          failed=0
+          for test in RuntimeJITCapability SessionTelemetry ComposerThinkingControl; do
+            echo "::group::${test}Tests"
+            if ! swift "src/ios/MinisTests/Standalone/${test}Tests.swift"; then
+              echo "::error::${test}Tests failed"
+              failed=1
+            fi
+            echo "::endgroup::"
+          done
+          exit "$failed"
+
       - name: Test RootFS, personalities, per-block copy and streaming regressions
         run: |
           failed=0
-          for test in MinisDevLocalization RootfsActionsContract SoulRestore AOJITRepair SummaryCopy FirstDisplaySeed HeightCacheKey MarkdownPerf SessionDiffPerf StreamPacing ComposerRecovery BackgroundOwnership; do
+          for test in MinisDevLocalization RootfsActionsContract RootHideReachability MinisDevRootfsInstaller RootfsMaintenanceMode SkillSettingsNavigationInvariant SoulRestore AOJITRepair SummaryCopy BlockquoteCopyAccessory FirstDisplaySeed HeightCacheKey MarkdownPerf SessionDiffPerf StreamPacing ComposerRecovery BackgroundOwnership; do
             echo "::group::${test}Tests"
             if ! swift "src/ios/MinisTests/Standalone/${test}Tests.swift"; then
               echo "::error::${test}Tests failed"

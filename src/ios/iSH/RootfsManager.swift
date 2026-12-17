@@ -11,6 +11,109 @@ import SQLite3
 import Darwin
 import CryptoKit
 import zlib
+import Combine
+
+/// Lock-backed launch gate read safely from `KernelBootThread` and other
+/// non-main callers. A maintenance session never mounts or boots iSH.
+final class RootfsMaintenanceState: @unchecked Sendable {
+    static let shared = RootfsMaintenanceState()
+    static let requestKey = "rootfs.maintenance.nextLaunchAt"
+    static let requestTTL: TimeInterval = 10 * 60
+
+    private let lock = NSLock()
+    private var active = false
+    private var launchRequestConsumed = false
+    private var deferredExternalURLs: [URL] = []
+
+    var isActive: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return active
+    }
+
+    func setActive(_ active: Bool) {
+        lock.lock(); defer { lock.unlock() }
+        self.active = active
+    }
+
+    /// Keep explicit Files/open-in URLs received during a maintenance launch
+    /// in memory. Do not silently discard a user-selected backup, provider file,
+    /// or Deep Link; they are replayed only after maintenance exit.
+    func deferExternalURL(_ url: URL) {
+        lock.lock(); defer { lock.unlock() }
+        deferredExternalURLs.append(url)
+    }
+
+    func takeDeferredExternalURLs() -> [URL] {
+        lock.lock(); defer { lock.unlock() }
+        let pending = deferredExternalURLs
+        deferredExternalURLs.removeAll()
+        return pending
+    }
+
+    static func shouldActivate(requestedAt: Double?, now: Date) -> Bool {
+        guard let requestedAt else { return false }
+        let current = now.timeIntervalSince1970
+        return requestedAt <= current && current - requestedAt < requestTTL
+    }
+
+    /// Called synchronously from the app initializer, before any View can
+    /// select a chat and start the irreversible iSH boot.
+    @discardableResult
+    func consumeRequestAtLaunch(now: Date = Date(), defaults: UserDefaults = .standard) -> Bool {
+        lock.lock()
+        if launchRequestConsumed {
+            let current = active
+            lock.unlock()
+            return current
+        }
+        // Claim the single consume attempt before leaving the critical section.
+        // A second scene launch racing the UserDefaults read must not reapply
+        // an already-consumed request.
+        launchRequestConsumed = true
+        lock.unlock()
+        let requestedAt = defaults.object(forKey: Self.requestKey) as? Double
+        defaults.removeObject(forKey: Self.requestKey)
+        let shouldActivate = Self.shouldActivate(requestedAt: requestedAt, now: now)
+        lock.lock()
+        active = shouldActivate
+        lock.unlock()
+        return shouldActivate
+    }
+
+    func requestForNextLaunch(now: Date = Date(), defaults: UserDefaults = .standard) {
+        defaults.set(now.timeIntervalSince1970, forKey: Self.requestKey)
+    }
+}
+
+/// UI-facing one-shot gate for a *cold* RootFS maintenance launch.
+///
+/// Only the request timestamp persists long enough for the user to force-quit
+/// and reopen the app. The active gate is process-local, so an interrupted
+/// maintenance launch can never strand a later launch in maintenance.
+@MainActor
+final class RootfsMaintenanceGate: ObservableObject {
+    static let shared = RootfsMaintenanceGate()
+
+    @Published private(set) var isActive = RootfsMaintenanceState.shared.isActive
+
+    private init() {}
+
+    /// A request affects only the next cold launch; current RootFS operations
+    /// stay disabled while the current process still has a mounted kernel.
+    func requestForNextLaunch(now: Date = Date(), defaults: UserDefaults = .standard) {
+        RootfsMaintenanceState.shared.requestForNextLaunch(now: now, defaults: defaults)
+    }
+
+    func exit() {
+        UserDefaults.standard.removeObject(forKey: RootfsMaintenanceState.requestKey)
+        setActive(false)
+    }
+
+    private func setActive(_ active: Bool) {
+        isActive = active
+        RootfsMaintenanceState.shared.setActive(active)
+    }
+}
 
 class RootfsManager {
     static let shared = RootfsManager()
@@ -42,10 +145,6 @@ class RootfsManager {
     /// of the installer implementation details.
     static func minisDevRootHideDocumentsState() -> MinisDevEnvironmentInstaller.RootHideDocumentsState {
         MinisDevEnvironmentInstaller.rootHideDocumentsState()
-    }
-
-    static func removeMinisDevRootHideDocuments(allowLegacy: Bool = false) throws {
-        try MinisDevEnvironmentInstaller.removeRootHideMinisDev(allowLegacy: allowLegacy)
     }
 
     static func prepareMinisDevImportedArchive(from sourceURL: URL, to destinationURL: URL) throws -> URL {
@@ -201,6 +300,15 @@ class RootfsManager {
             throw NSError(domain: "RootfsManager", code: 5,
                           userInfo: [NSLocalizedDescriptionKey: "Quit and reopen Minis before installing or repairing RootFS; the Linux filesystem is already mounted."])
         }
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        guard isRealDirectoryWithoutFollowingSymlinks(documents) else {
+            throw NSError(domain: "RootfsManager", code: 12,
+                          userInfo: [NSLocalizedDescriptionKey: AppLocalized("RootFS Documents is not a real directory; installation stopped without changing it.")])
+        }
+        if pathExistsIncludingSymlink(rootfsPath), !isRealDirectoryWithoutFollowingSymlinks(rootfsPath) {
+            throw NSError(domain: "RootfsManager", code: 13,
+                          userInfo: [NSLocalizedDescriptionKey: AppLocalized("RootFS path is not a real directory; installation stopped without changing it.")])
+        }
         if FileManager.default.fileExists(atPath: rootfsPath.path) && !isInstalled {
             logger.warning("[Rootfs] arch tag missing or mismatched — will delete and reinstall \(currentArch). archTag=\(archTagDiagnostic()) path=\(rootfsPath.path)")
             try discardOldRootfs()
@@ -263,6 +371,19 @@ class RootfsManager {
             throw NSError(domain: "RootfsManager", code: 6,
                           userInfo: [NSLocalizedDescriptionKey: "Quit and reopen Minis before resetting RootFS; the Linux filesystem is already mounted."])
         }
+        let fm = FileManager.default
+        let documents = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        guard isRealDirectoryWithoutFollowingSymlinks(documents) else {
+            throw NSError(domain: "RootfsManager", code: 14,
+                          userInfo: [NSLocalizedDescriptionKey: AppLocalized("RootFS Documents is not a real directory; reset stopped without changing it.")])
+        }
+        if pathExistsIncludingSymlink(rootfsPath) {
+            guard isRealDirectoryWithoutFollowingSymlinks(rootfsPath),
+                  isRealDirectoryWithoutFollowingSymlinks(dataPath) else {
+                throw NSError(domain: "RootfsManager", code: 15,
+                              userInfo: [NSLocalizedDescriptionKey: AppLocalized("RootFS and data must be real directories, not symlinks; reset stopped without changing them.")])
+            }
+        }
         logger.warning("[Rootfs] reset requested — deleting \(rootfsPath.path)")
 
         var backupURL: URL?
@@ -270,9 +391,13 @@ class RootfsManager {
         if keepUserData {
             // Backup /root directory
             let userDataPath = dataPath.appendingPathComponent("root")
-            if FileManager.default.fileExists(atPath: userDataPath.path) {
+            if pathExistsIncludingSymlink(userDataPath) {
+                guard isRealDirectoryWithoutFollowingSymlinks(userDataPath) else {
+                    throw NSError(domain: "RootfsManager", code: 16,
+                                  userInfo: [NSLocalizedDescriptionKey: AppLocalized("RootFS /root is not a real directory; backup and reset stopped without changing it.")])
+                }
                 let backupPath = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("rootfs-backup-\(Date().timeIntervalSince1970)")
+                    .appendingPathComponent("rootfs-backup-\(UUID().uuidString)")
                     .appendingPathComponent("root")
 
                 try FileManager.default.createDirectory(
@@ -280,7 +405,12 @@ class RootfsManager {
                     withIntermediateDirectories: true
                 )
 
-                try FileManager.default.copyItem(at: userDataPath, to: backupPath)
+                try fm.copyItem(at: userDataPath, to: backupPath)
+                guard isRealDirectoryWithoutFollowingSymlinks(backupPath) else {
+                    try? fm.removeItem(at: backupPath.deletingLastPathComponent())
+                    throw NSError(domain: "RootfsManager", code: 17,
+                                  userInfo: [NSLocalizedDescriptionKey: AppLocalized("The staged /root backup is not a real directory; reset stopped without deleting RootFS.")])
+                }
                 backupURL = backupPath
                 logger.info("[Rootfs] user data backed up to \(backupPath.path)")
             }
@@ -316,6 +446,12 @@ class RootfsManager {
             throw NSError(domain: "RootfsManager", code: 4,
                           userInfo: [NSLocalizedDescriptionKey: "Quit and reopen Minis before restoring RootFS data; the Linux filesystem is already mounted."])
         }
+        guard isRealDirectoryWithoutFollowingSymlinks(rootfsPath),
+              isRealDirectoryWithoutFollowingSymlinks(dataPath),
+              isRegularFileWithoutFollowingSymlinks(rootfsPath.appendingPathComponent("meta.db")) else {
+            throw NSError(domain: "RootfsManager", code: 7,
+                          userInfo: [NSLocalizedDescriptionKey: AppLocalized("RootFS data/meta.db must be real directories/files, not symlinks")])
+        }
         guard isInstalled else {
             throw NSError(
                 domain: "RootfsManager",
@@ -323,12 +459,10 @@ class RootfsManager {
                 userInfo: [NSLocalizedDescriptionKey: "Rootfs not installed. Run installIfNeeded() first."]
             )
         }
-        guard isRealDirectoryWithoutFollowingSymlinks(rootfsPath),
-              isRealDirectoryWithoutFollowingSymlinks(dataPath),
-              isRegularFileWithoutFollowingSymlinks(rootfsPath.appendingPathComponent("meta.db")),
+        guard isApprovedBackupDirectory(backupURL),
               isRealDirectoryWithoutFollowingSymlinks(backupURL) else {
             throw NSError(domain: "RootfsManager", code: 7,
-                          userInfo: [NSLocalizedDescriptionKey: AppLocalized("RootFS and backup must be real directories and meta.db must be a regular file.")])
+                          userInfo: [NSLocalizedDescriptionKey: AppLocalized("Backup must be a real directory in Minis RootFS backup storage or its temporary backup location.")])
         }
 
         let fm = FileManager.default
@@ -409,6 +543,29 @@ class RootfsManager {
                 logger.error("[Rootfs] restored /root but preserved old tree at \(oldRoot.path): \(error.localizedDescription)")
             }
         }
+    }
+
+    /// Backups are only restored from the app-owned persistent location or
+    /// the unique temporary backup directory created by `reset(keepUserData:)`.
+    /// Validate every managed path component with lstat before reading it.
+    private func isApprovedBackupDirectory(_ url: URL) -> Bool {
+        let fm = FileManager.default
+        let candidate = url.standardizedFileURL
+        guard candidate.lastPathComponent == "root" else { return false }
+        let container = candidate.deletingLastPathComponent().standardizedFileURL
+        let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].standardizedFileURL
+        let support = appSupport.appendingPathComponent("RootfsBackups", isDirectory: true).standardizedFileURL
+        let persistent = UUID(uuidString: container.lastPathComponent) != nil
+            && container.deletingLastPathComponent().standardizedFileURL == support
+            && isRealDirectoryWithoutFollowingSymlinks(appSupport)
+            && isRealDirectoryWithoutFollowingSymlinks(support)
+            && isRealDirectoryWithoutFollowingSymlinks(container)
+        let temporary = fm.temporaryDirectory.standardizedFileURL
+        let temporaryBackup = container.lastPathComponent.hasPrefix("rootfs-backup-")
+            && container.deletingLastPathComponent().standardizedFileURL == temporary
+            && isRealDirectoryWithoutFollowingSymlinks(temporary)
+            && isRealDirectoryWithoutFollowingSymlinks(container)
+        return (persistent || temporaryBackup) && isRealDirectoryWithoutFollowingSymlinks(candidate)
     }
 
     /// Overlay default configuration files from the bundle onto the rootfs.
@@ -1576,19 +1733,30 @@ enum MinisDevEnvironmentInstaller {
 
     // MARK: - RootHide hidden Documents compatibility surface
 
-    /// Resolve the *active* `/var/mobile/Documents` path to the RootHide
-    /// AppGroup jbroot.  We intentionally do not accept ordinary Documents,
-    /// an arbitrary path containing `.jbroot-`, or a symlinked target.
-    private static func activeRootHideDocuments() -> URL? {
-        let active = URL(fileURLWithPath: "/var/mobile/Documents", isDirectory: true)
-        let resolved = active.resolvingSymlinksInPath().standardizedFileURL
-        var path = resolved.path
+    /// Resolve the *active* `/var/mobile/Documents` path to a verified
+    /// RootHide jbroot. RootHide releases use both AppGroup and
+    /// Bundle/Application layouts; accept only those exact jbroot path shapes,
+    /// never ordinary Documents or an arbitrary path containing `.jbroot-`.
+    static func rootHideDocumentsPath(fromResolvedPath resolvedPath: String) -> String? {
+        var path = URL(fileURLWithPath: resolvedPath, isDirectory: true).standardizedFileURL.path
         for prefix in ["/rootfs/private/", "/private/"] where path.hasPrefix(prefix) {
             path = String(path.dropFirst(prefix.count - 1))
             break
         }
-        guard let match = path.range(of: #"^/var/mobile/Containers/Shared/AppGroup/\.jbroot-[A-Za-z0-9_-]+/var/mobile/Documents$"#, options: .regularExpression),
-              match.lowerBound == path.startIndex,
+        let allowedShapes = [
+            #"^/var/mobile/Containers/Shared/AppGroup/\.jbroot-[A-Za-z0-9_-]+/var/mobile/Documents$"#,
+            #"^/var/containers/Bundle/Application/\.jbroot-[A-Za-z0-9_-]+/var/mobile/Documents$"#
+        ]
+        guard allowedShapes.contains(where: { path.range(of: $0, options: .regularExpression) != nil }) else { return nil }
+        return path
+    }
+
+    /// Resolve the active app-visible path, following `/var/mobile/Documents`
+    /// if it is a symlink, then validate the real path shape and final directory.
+    private static func activeRootHideDocuments() -> URL? {
+        let active = URL(fileURLWithPath: "/var/mobile/Documents", isDirectory: true)
+        let resolved = active.resolvingSymlinksInPath().standardizedFileURL
+        guard let path = rootHideDocumentsPath(fromResolvedPath: resolved.path),
               isRealDirectory(URL(fileURLWithPath: path, isDirectory: true)) else { return nil }
         return URL(fileURLWithPath: path, isDirectory: true)
     }
@@ -1621,44 +1789,6 @@ enum MinisDevEnvironmentInstaller {
             return .conflict(path: target, reason: AppLocalized("Documents/MinisDev marker could not be read."))
         }
         return .installed(path: target, digest: String(marker.archiveSHA256.prefix(12)))
-    }
-
-    /// Remove only the exact, complete Minis-managed copy under the active
-    /// RootHide hidden Documents.  This never calls `removeFakefsPath`, never
-    /// traverses the parent, and never touches the canonical RootFS target.
-    static func removeRootHideMinisDev(allowLegacy: Bool = false) throws {
-        operationLock.lock(); defer { operationLock.unlock() }
-        try RootfsManager.shared.withLifecycleLock {
-            guard !ISHKernel.shared.isBooted, !RootfsManager.shared.didResetWhileBooted else {
-                throw InstallError.kernelAlreadyBooted
-            }
-            let target: URL
-            switch rootHideDocumentsState() {
-            case .installed(let installedTarget, _): target = installedTarget
-            case .legacy(let legacyTarget) where allowLegacy: target = legacyTarget
-            default: throw InstallError.rootHideNotManaged
-            }
-            let documents = target.deletingLastPathComponent()
-            let revalidated = {
-                switch rootHideDocumentsState() {
-                case .installed(let current, _), .legacy(let current):
-                    return current.standardizedFileURL.path == target.standardizedFileURL.path
-                default: return false
-                }
-            }()
-            guard target.lastPathComponent == "MinisDev",
-                  target.deletingLastPathComponent().standardizedFileURL.path == documents.standardizedFileURL.path,
-                  isRealDirectory(documents), isRealDirectory(target), isCompletePayload(at: target),
-                  (hasApprovedMarker(at: target) || allowLegacy),
-                  // Re-read the active path immediately before deletion. If a
-                  // caller or another process swapped the directory after the
-                  // first state query, do not remove a newly-unrelated tree.
-                  revalidated else {
-                throw InstallError.rootHideNotManaged
-            }
-            try FileManager.default.removeItem(at: target)
-            log.info("[MinisDev] removed managed RootHide hidden Documents copy")
-        }
     }
 
     /// Convert a Files-imported outer `environment.zip` into the exact
@@ -1887,11 +2017,16 @@ enum MinisDevEnvironmentInstaller {
 
         progress(AppLocalized("Checking the active RootHide Downloads destination…"))
         let downloadsSetup = "set -eu; "
+            + "valid_jbroot() { case \"$1\" in .jbroot-*) id=${1#.jbroot-}; case \"$id\" in \"\"|*[!A-Za-z0-9_-]*) return 1;; esac;; *) return 1;; esac; }; "
             + "P=$(readlink -f /var/mobile/Documents); "
             + "case \"$P\" in "
             + "/rootfs/private/var/mobile/Containers/Shared/AppGroup/.jbroot-*/var/mobile/Documents) D=${P#/rootfs/private};; "
             + "/var/mobile/Containers/Shared/AppGroup/.jbroot-*/var/mobile/Documents) D=$P;; "
+            + "/rootfs/private/var/containers/Bundle/Application/.jbroot-*/var/mobile/Documents) D=${P#/rootfs/private};; "
+            + "/var/containers/Bundle/Application/.jbroot-*/var/mobile/Documents) D=$P;; "
             + "*) echo 'Refusing: Documents does not resolve into RootHide jbroot' >&2; exit 2;; esac; "
+            + "J=${D%/var/mobile/Documents}; J=${J##*/}; valid_jbroot \"$J\" || { echo 'Refusing: invalid RootHide jbroot component' >&2; exit 2; }; "
+            + "case \"$D\" in \"/var/mobile/Containers/Shared/AppGroup/$J/var/mobile/Documents\"|\"/var/containers/Bundle/Application/$J/var/mobile/Documents\") ;; *) echo 'Refusing: Documents path shape changed' >&2; exit 2;; esac; "
             + "if [ -L \"$D/Downloads\" ]; then echo 'Refusing: hidden Downloads is a symlink' >&2; exit 2; "
             + "elif [ -e \"$D/Downloads\" ]; then [ -d \"$D/Downloads\" ] || { echo 'Refusing: Downloads is not a directory' >&2; exit 2; }; "
             + "else mkdir \"$D/Downloads\"; fi; "
@@ -2265,15 +2400,22 @@ enum MinisDevEnvironmentInstaller {
             p.error('Could not resolve the active Minis RootFS backing path on the device.')
         phone_root = device_linux_root + '/root/MinisDev'
         phone_theos = phone_root + '/shared/theos'
-        resolver = ('P=$(readlink -f /var/mobile/Documents); '
+        resolver = ('valid_jbroot() { case "$1" in .jbroot-*) id=${1#.jbroot-}; case "$id" in ""|*[!A-Za-z0-9_-]*) return 1;; esac;; *) return 1;; esac; }; '
+                    'P=$(readlink -f /var/mobile/Documents); '
                     'case "$P" in '
                     '/rootfs/private/var/mobile/Containers/Shared/AppGroup/.jbroot-*/var/mobile/Documents) D=${P#/rootfs/private};; '
                     '/var/mobile/Containers/Shared/AppGroup/.jbroot-*/var/mobile/Documents) D=$P;; '
+                    '/rootfs/private/var/containers/Bundle/Application/.jbroot-*/var/mobile/Documents) D=${P#/rootfs/private};; '
+                    '/var/containers/Bundle/Application/.jbroot-*/var/mobile/Documents) D=$P;; '
                     '*) echo "Refusing: Documents does not resolve into RootHide jbroot" >&2; exit 1;; '
-                    'esac; printf "%s\\n" "$D"')
+                    'esac; '
+                    'J=${D%/var/mobile/Documents}; J=${J##*/}; valid_jbroot "$J" || { echo "Refusing: invalid RootHide jbroot component" >&2; exit 1; }; '
+                    'case "$D" in "/var/mobile/Containers/Shared/AppGroup/$J/var/mobile/Documents"|"/var/containers/Bundle/Application/$J/var/mobile/Documents") :;; '
+                    '*) echo "Refusing: Documents path shape changed" >&2; exit 1;; esac; '
+                    'printf "%s\\n" "$D"')
         hidden_docs = subprocess.run(['minis-device', 'set -eu; ' + resolver], check=True,
                                      capture_output=True, text=True).stdout.strip()
-        if not re.fullmatch(r'/var/mobile/Containers/Shared/AppGroup/\.jbroot-[A-Za-z0-9_-]+/var/mobile/Documents', hidden_docs):
+        if not re.fullmatch(r'/var/(?:mobile/Containers/Shared/AppGroup|containers/Bundle/Application)/\.jbroot-[A-Za-z0-9_-]+/var/mobile/Documents', hidden_docs):
             p.error('Resolved package destination is not an active RootHide jbroot Documents path')
         phone_downloads = str(Path(hidden_docs) / 'Downloads')
         subprocess.run(['minis-device', 'set -eu; test -d ' + shlex.quote(phone_downloads) + '; test ! -L ' + shlex.quote(phone_downloads) + '; test -w ' + shlex.quote(phone_downloads)], check=True)
@@ -2377,12 +2519,18 @@ enum MinisDevEnvironmentInstaller {
         let outputPatch = #"""
                 commands = [
                     'set -eu',
+                    'valid_jbroot() { case "$1" in .jbroot-*) id=${1#.jbroot-}; case "$id" in ""|*[!A-Za-z0-9_-]*) return 1;; esac;; *) return 1;; esac; }',
                     'D=' + shlex.quote(phone_downloads),
                     'P=$(readlink -f /var/mobile/Documents)',
                     'case "$P" in '
                     '/rootfs/private/var/mobile/Containers/Shared/AppGroup/.jbroot-*/var/mobile/Documents) P=${P#/rootfs/private};; '
                     '/var/mobile/Containers/Shared/AppGroup/.jbroot-*/var/mobile/Documents) :;; '
+                    '/rootfs/private/var/containers/Bundle/Application/.jbroot-*/var/mobile/Documents) P=${P#/rootfs/private};; '
+                    '/var/containers/Bundle/Application/.jbroot-*/var/mobile/Documents) :;; '
                     '*) echo "Refusing: active Documents no longer resolves into RootHide jbroot" >&2; exit 4;; esac',
+                    'J=${P%/var/mobile/Documents}; J=${J##*/}; valid_jbroot "$J" || { echo "Refusing: invalid RootHide jbroot component" >&2; exit 4; }',
+                    'case "$P" in "/var/mobile/Containers/Shared/AppGroup/$J/var/mobile/Documents"|"/var/containers/Bundle/Application/$J/var/mobile/Documents") :;; '
+                    '*) echo "Refusing: active Documents path shape changed" >&2; exit 4;; esac',
                     'test "$P/Downloads" = "$D"',
                     'test -d "$D" && test ! -L "$D" && test -w "$D"',
                 ]

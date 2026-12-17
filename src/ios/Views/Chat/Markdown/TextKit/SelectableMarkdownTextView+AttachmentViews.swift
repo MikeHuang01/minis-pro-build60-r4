@@ -30,6 +30,10 @@ extension SelectableMarkdownTextView {
         attachmentViews.removeAll()
         attachmentViewMap.removeAll()
         codeBlockViewCache.removeAll()
+        // A view recycled onto different content must not keep a copy control
+        // pointing at the previous message's quote.
+        removeAllBlockquoteAccessories()
+        cachedBlockquoteQuotesKey = nil
         // Reset dedupe fingerprint so the next updateAttachmentViews fully runs.
         lastUAVStorageLen = -1
         lastUAVWidth = -1
@@ -527,6 +531,9 @@ extension SelectableMarkdownTextView {
         // exclusion rects. draw() may fire before attachmentViews are populated,
         // causing bars to overlap tables on initial layout.
         setNeedsDisplay()
+        // An attachment resolving to its real height moves every line after it,
+        // quotes included, so the copy controls are re-placed with the views.
+        positionBlockquoteAccessories()
         #if DEBUG
         // [T-attachment-zero-origin] Capture immediately after attachment views
         // have been rebuilt — async image/video load completes also lands here

@@ -16,6 +16,10 @@ extension ContentView {
     // MARK: - Share Extension Handling
 
     func processPendingShare() {
+        guard !RootfsMaintenanceGate.shared.isActive else {
+            shareLog.info("[RootFS Maintenance] pending share kept untouched; no chat was opened")
+            return
+        }
         shareLog.info("[Share] processPendingShare called")
 
         // [T-share-vs-shortcut-state] An incoming share is the user's newest

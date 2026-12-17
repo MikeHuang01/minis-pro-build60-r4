@@ -159,22 +159,23 @@ check("RootHide hidden Documents state validates active path, pinned marker and 
         && rootfs.contains("target.lastPathComponent == \"MinisDev\"")
         && rootfs.contains("? .legacy(path: target)")
         && rootfs.contains("isCompletePayload(at: target)"))
-check("RootHide uninstall is exact-path and refuses unmanaged/partial trees",
-        rootfs.contains("static func removeRootHideMinisDev(allowLegacy: Bool = false) throws")
-        && rootfs.contains("case .installed(let installedTarget, _): target = installedTarget")
-        && rootfs.contains("case .legacy(let legacyTarget) where allowLegacy: target = legacyTarget")
-        && rootfs.contains("throw InstallError.rootHideNotManaged")
-        && rootfs.contains("try FileManager.default.removeItem(at: target)"))
+check("RootHide Documents copies are read-only and expose no removal API",
+        !rootfs.contains("removeRootHideMinisDev")
+        && !rootfs.contains("removeMinisDevRootHideDocuments")
+        && !view.contains("removeLegacyRootHideMinisDev")
+        && !view.contains("removeHiddenRootHideMinisDev")
+        && view.contains("case .installed, .legacy, .conflict, .unavailable: return true")
+        && view.contains("minisDevHasHiddenManaged || viewModel.minisDevHasLegacyRootHideCopy"))
 check("outer environment ZIP import extracts exactly one MinisDevOfflineKit.tar.gz",
        rootfs.contains("static func prepareImportedArchive(from sourceURL: URL, to destinationURL: URL)")
        && rootfs.contains("matches.count == 1")
        && rootfs.contains("MinisDevOfflineKit.tar.gz")
        && rootfs.contains("!parts.contains(\"..\")")
        && rootfs.contains("ZIP payload path or contents are invalid"))
-check("RootfsManager exposes UI-safe compatibility wrappers without changing RootFS removal",
+check("RootfsManager exposes read-only RootHide status and archive-import wrappers",
         rootfs.contains("static func minisDevRootHideDocumentsState()")
-         && rootfs.contains("static func removeMinisDevRootHideDocuments(allowLegacy: Bool = false) throws")
-        && rootfs.contains("static func prepareMinisDevImportedArchive(from sourceURL: URL, to destinationURL: URL)"))
+         && !rootfs.contains("static func removeMinisDevRootHideDocuments")
+         && rootfs.contains("static func prepareMinisDevImportedArchive(from sourceURL: URL, to destinationURL: URL)"))
 check("ZIP import streams stored and deflated payloads without allocating the whole kit",
         rootfs.contains("func extractFile(for entry: Entry, to destination: URL) throws")
         && rootfs.contains("while remaining > 0")

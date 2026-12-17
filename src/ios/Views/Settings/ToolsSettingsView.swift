@@ -263,6 +263,15 @@ struct ToolsSettingsView: View {
                 Text(accelFooter)
             }
 
+            // [T-runtime-jit-gating] Runtime JIT status for THIS device, with the
+            // reason when it is unavailable and the one action that changes it.
+            // Self-contained (Views/Settings/RuntimeJITSettingsSection.swift): it
+            // probes on appear, renders its own header/footer and writes the same
+            // `agent.linux.acceleration.mode` key the picker above stores, so no
+            // state is added to this page. It is deliberately separate from AOJIT
+            // (the AOT-image switch), which keeps its own page.
+            RuntimeJITSettingsSection()
+
             // [T-device-shell] Where shell_execute runs. The device options are
             // offered ONLY when a jailbreak / TrollStore marker was detected;
             // otherwise the row states plainly that the app environment is the

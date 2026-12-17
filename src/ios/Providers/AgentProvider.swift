@@ -307,6 +307,11 @@ enum AgentStreamEvent: @unchecked Sendable {
     case toolInputDelta(name: String, accumulated: String)
     /// Tool call completed with final parsed arguments.
     case toolCallComplete(id: String, name: String, args: [String: Any], metadata: ToolCallMetadata?)
+    /// [T-stream-request-trace] First event emitted by the common provider
+    /// wrapper. It contains an opaque random request ID only (never session
+    /// contents, prompt text, tool parameters, or credentials) and is consumed
+    /// by the streaming reducer as a diagnostic no-op.
+    case streamTrace(requestID: String)
     /// Usage stats.
     case usage(LLMUsage)
     /// [T-agent-model-identity] The model name the API REPORTED for this
@@ -458,6 +463,32 @@ extension AgentProvider {
     /// goes on the wire. See AnthropicAgentProvider for the two-block form.
     func applySystemPromptStablePrefix(_ stable: String?) {}
 
+    /// [T-stream-request-trace] Put an opaque ID on the very first event so the
+    /// request-open log and the consumer's first-byte/idle/watchdog timeline
+    /// can be joined after stream creation has returned. The ID is random and
+    /// is not derived from the session ID or any request content.
+    private func streamWithRequestTrace(
+        _ stream: AsyncThrowingStream<AgentStreamEvent, Error>,
+        requestID: String
+    ) -> AsyncThrowingStream<AgentStreamEvent, Error> {
+        AsyncThrowingStream { continuation in
+            let pump = Task {
+                continuation.yield(.streamTrace(requestID: requestID))
+                do {
+                    for try await event in stream {
+                        continuation.yield(event)
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in
+                pump.cancel()
+            }
+        }
+    }
+
     func streamAgentMessage(
         messages: [AgentMessage],
         systemPrompt: String?,
@@ -466,10 +497,22 @@ extension AgentProvider {
         thinkingLevel: ThinkingLevel
     ) async throws -> AsyncThrowingStream<AgentStreamEvent, Error> {
         let clamped = min(thinkingLevel, model.catalogMaxThinkingLevel)
-        return try await streamAgentMessageClamped(
-            messages: messages, systemPrompt: systemPrompt,
-            tools: tools, maxTokens: maxTokens, thinkingLevel: clamped
-        )
+        let requestID = UUID().uuidString
+        let startedAt = Date()
+        let logger = AppLogger(category: "StreamRequest")
+        logger.info("[StreamRequest] open begin id=\(requestID) provider=\(name) model=\(model.id)")
+        do {
+            let stream = try await streamAgentMessageClamped(
+                messages: messages, systemPrompt: systemPrompt,
+                tools: tools, maxTokens: maxTokens, thinkingLevel: clamped
+            )
+            logger.info("[StreamRequest] headers/open complete id=\(requestID) elapsed=\(String(format: "%.2f", Date().timeIntervalSince(startedAt)))s")
+            return streamWithRequestTrace(stream, requestID: requestID)
+        } catch {
+            let cancelled = Task.isCancelled
+            logger.error("[StreamRequest] open failed id=\(requestID) elapsed=\(String(format: "%.2f", Date().timeIntervalSince(startedAt)))s cancelled=\(cancelled) errorType=\(String(describing: type(of: error)))")
+            throw error
+        }
     }
 
     /// Default: thinking off.
@@ -482,4 +525,3 @@ extension AgentProvider {
         try await streamAgentMessage(messages: messages, systemPrompt: systemPrompt, tools: tools, maxTokens: maxTokens, thinkingLevel: .off)
     }
 }
-

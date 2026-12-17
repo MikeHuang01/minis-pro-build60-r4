@@ -29,6 +29,11 @@ enum ScheduledJobRunner {
     /// at once through this same timer loop, and the schedule then continues
     /// exactly as after a timer fire.
     static func arm(_ job: AgentJob, firstFireAt: Date? = nil, runNowSlot: Date? = nil) {
+        guard !RootfsMaintenanceState.shared.isActive else {
+            logger.info("[Sched] maintenance mode active — leaving schedule dormant until next launch")
+            if runNowSlot != nil { job.fireInFlight = false }
+            return
+        }
         let preclaimed = runNowSlot != nil
         job.task?.cancel()
         job.task = nil
@@ -296,6 +301,11 @@ enum ScheduledJobRunner {
     /// claim is released when this returns.
     @discardableResult
     private static func fire(_ job: AgentJob, upstreamJobId: String? = nil, claimed: Bool = false) async -> String? {
+        guard !RootfsMaintenanceState.shared.isActive else {
+            logger.info("[Sched] maintenance mode active — refusing scheduled fire \(job.logLabel)")
+            if claimed { job.fireInFlight = false }
+            return nil
+        }
         if !claimed {
             guard claimFire(job) else {
                 logger.info("[Sched] FIRE \(job.logLabel) skipped — another fire of this job is in progress")

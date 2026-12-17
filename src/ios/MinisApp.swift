@@ -132,6 +132,11 @@ struct MinisApp: App {
         //
         // `install` is idempotent, so the later onAppLaunch() call is a no-op.
         CrashSignalHandler.install()
+        // Consume the one-shot RootFS maintenance request before constructing
+        // the root scene: Auto launch would otherwise open a chat, whose
+        // onAppear boots the irreversible iSH kernel before the user can reach
+        // Rootfs Management.
+        _ = RootfsMaintenanceState.shared.consumeRequestAtLaunch()
         // [T-crash-breadcrumbs] Rotate the previous run's breadcrumbs and start
         // this run's ring + 15 s resource sampling, before anything else runs.
         CrashBreadcrumbs.start()
@@ -242,7 +247,8 @@ struct MinisApp: App {
                 AppLockOverlay()
             }
                 .onReceive(SessionLockStore.shared.$appIsLocked) { locked in
-                    guard !locked, let url = pendingURLWhileLocked else { return }
+                    guard !RootfsMaintenanceState.shared.isActive,
+                          !locked, let url = pendingURLWhileLocked else { return }
                     pendingURLWhileLocked = nil
                     if BackupOpenRouter.handle(url) {
                         // .minisbak → restore flow, not the attachment pipeline.
@@ -251,6 +257,33 @@ struct MinisApp: App {
                         return
                     }
                     DeepLinkRouter.handle(url: url, shareCoordinator: shareCoordinator)
+                }
+                .onReceive(NotificationCenter.default.publisher(for: .rootfsMaintenanceExited)) { _ in
+                    guard !SessionLockStore.shared.appIsLocked,
+                          let url = pendingURLWhileLocked else { return }
+                    pendingURLWhileLocked = nil
+                    if BackupOpenRouter.handle(url) {
+                        return
+                    }
+                    if ExternalFileImporter.canIngest(url) {
+                        ExternalFileImporter.ingest(url, into: shareCoordinator)
+                        return
+                    }
+                    DeepLinkRouter.handle(url: url, shareCoordinator: shareCoordinator)
+                }
+                .onReceive(NotificationCenter.default.publisher(for: .rootfsMaintenanceExited)) { _ in
+                    Task { @MainActor in
+                        for url in RootfsMaintenanceState.shared.takeDeferredExternalURLs() {
+                            if BackupOpenRouter.handle(url) {
+                                continue
+                            }
+                            if ExternalFileImporter.canIngest(url) {
+                                ExternalFileImporter.ingest(url, into: shareCoordinator)
+                            } else {
+                                DeepLinkRouter.handle(url: url, shareCoordinator: shareCoordinator)
+                            }
+                        }
+                    }
                 }
                 // Force a full ContentView rebuild whenever the user-selected
                 // language changes. Without this, SwiftUI keeps Text/Label
@@ -325,6 +358,16 @@ struct MinisApp: App {
                     shareLog.info("[Share] onOpenURL: \(url.absoluteString)")
                     guard !SessionLockStore.shared.appIsLocked else {
                         shareLog.info("[Share] onOpenURL deferred — app is locked")
+                        pendingURLWhileLocked = url
+                        return
+                    }
+                    guard !RootfsMaintenanceState.shared.isActive else {
+                        RootfsMaintenanceState.shared.deferExternalURL(url)
+                        shareLog.info("[RootFS Maintenance] onOpenURL deferred until maintenance exit")
+                        return
+                    }
+                    guard !RootfsMaintenanceState.shared.isActive else {
+                        shareLog.info("[RootFS Maintenance] deferring external URL until maintenance exit")
                         pendingURLWhileLocked = url
                         return
                     }

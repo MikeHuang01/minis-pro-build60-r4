@@ -636,8 +636,14 @@ private enum AOJITPackageRepair {
         unchanged || exit 27
         parsed=$(parse_plan "$alt") || { printf '%s\n' "$alt"; exit 24; }
         version=$(info_version "$parsed"); count=$(info_count "$parsed")
-        minor=$(printf '%s\n' "$base" | awk -F. '{print $1 "." $2}') || exit 20
-        case "$version" in "$minor".*|"$minor"-*) ;; *) echo "$pkg=$version"; exit 25 ;; esac
+        # Alpine versions may put a patch level after the numeric major.minor
+        # (for example OpenSSH 9.9_p2-r0). Compare that numeric series only,
+        # then accept the normal Alpine patch separators; splitting on `.` and
+        # comparing the entire second field incorrectly treated 9.9_p2-r0 as
+        # its own series and rejected 9.9_p2-r1.
+        minor=$(printf '%s\n' "$base" | awk 'match($0, /^[0-9]+\.[0-9]+/) { print substr($0, RSTART, RLENGTH) }') || exit 20
+        [ -n "$minor" ] || { echo "$pkg=$version"; exit 25; }
+        case "$version" in "$minor".*|"$minor"_*|"$minor"-*) ;; *) echo "$pkg=$version"; exit 25 ;; esac
         [ "$version" != "$base" ] || exit 23
         names=$(info_names "$parsed")
         hash=$(printf '%s\n' "$snapshot" "$indexDigest" "$version" "$count" "$names" | sha256sum) || exit 20

@@ -895,6 +895,16 @@ final class AgentJobRegistry: ObservableObject {
         if byChat != activeScheduleJobIdsBySession { activeScheduleJobIdsBySession = byChat }
     }
 
+    /// Re-arm in-memory timers that were deliberately left dormant during
+    /// RootFS maintenance. Called only after the user explicitly exits the
+    /// maintenance screen; a force-quit naturally reconstructs timers on load.
+    func rearmEnabledJobsAfterMaintenance() {
+        guard !RootfsMaintenanceState.shared.isActive else { return }
+        for job in jobs.values where job.isEnabled && job.state == .pending {
+            ScheduledJobRunner.arm(job)
+        }
+    }
+
     /// [T-scheduled-banner] The jobs keeping each conversation active
     /// (`sessionKeptActive(by:)` — the very jobs behind `scheduledSessions`),
     /// grouped by that conversation. Published from `jobsDidChange()` only

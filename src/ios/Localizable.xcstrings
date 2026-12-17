@@ -1,6 +1,167 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Debugger-attached executable memory" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Debugger-attached executable memory"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "由调试器附加提供的可执行内存"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "由偵錯工具附加提供的可執行程式記憶體"
+          }
+        }
+      }
+    },
+    "Chosen, but unavailable on this device" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chosen, but unavailable on this device"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已选择，但此设备无法使用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已選擇，但此裝置無法使用"
+          }
+        }
+      }
+    },
+    "Checks whether this install can run JIT-compiled code at all, and says why when it cannot." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checks whether this install can run JIT-compiled code at all, and says why when it cannot."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "检查本次安装是否能够运行 JIT 编译的代码，不能时说明原因。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "檢查本次安裝是否能夠執行 JIT 編譯的程式碼，不能時說明原因。"
+          }
+        }
+      }
+    },
+    "Checking…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checking…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在检查…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在檢查…"
+          }
+        }
+      }
+    },
+    "Checking this device…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checking this device…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在检查此设备…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在檢查此裝置…"
+          }
+        }
+      }
+    },
+    "Cache" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cache"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "缓存"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "快取"
+          }
+        }
+      }
+    },
+    "A debugger is attached but nothing answers the JIT traps it sends, so Minis will not issue one — an unanswered trap freezes the app. Install StikDebug, attach it, then relaunch." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A debugger is attached but nothing answers the JIT traps it sends, so Minis will not issue one — an unanswered trap freezes the app. Install StikDebug, attach it, then relaunch."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已附加调试器，但没有程序响应它收到的 JIT 陷阱请求，因此 Minis 不会发出该请求——无人响应的陷阱会让 App 卡死。请安装 StikDebug 并附加，然后重启。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已附加偵錯工具，但沒有程式回應它收到的 JIT 陷阱要求，因此 Minis 不會發出該要求——無人回應的陷阱會讓 App 凍結。請安裝 StikDebug 並附加，然後重新啟動。"
+          }
+        }
+      }
+    },
     "Follow Global" : {
       "localizations" : {
         "en" : {
@@ -45,6 +206,52 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "每会话询问一次"
+          }
+        }
+      }
+    },
+    "If the debugger does not answer at launch, Minis keeps this setting but runs on the gadget engine." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "If the debugger does not answer at launch, Minis keeps this setting but runs on the gadget engine."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果调试器在启动时没有响应，Minis 会保留该设置，但改为使用 gadget 引擎运行。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果偵錯工具在啟動時沒有回應，Minis 會保留該設定，但改為使用 gadget 引擎執行。"
+          }
+        }
+      }
+    },
+    "Helps agent tasks continue when the app is in the background, subject to iOS background limits; iOS may still suspend or terminate the app. Shows progress via Live Activity on the Lock Screen and Dynamic Island. Also turns on Background Speak so text-to-speech narration keeps playing." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Helps agent tasks continue when the app is in the background, subject to iOS background limits; iOS may still suspend or terminate the app. Shows progress via Live Activity on the Lock Screen and Dynamic Island. Also turns on Background Speak so text-to-speech narration keeps playing."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "帮助 Agent 任务在应用进入后台后继续运行，但仍受 iOS 后台限制约束；iOS 仍可能暂停或终止应用。通过锁定屏幕和灵动岛上的实时活动显示进度。同时会开启“后台朗读”，让文本转语音播报继续播放。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "協助 Agent 任務在應用程式進入背景後繼續執行，但仍受 iOS 背景限制約束；iOS 仍可能暫停或終止應用程式。透過鎖定畫面和動態島上的即時動態顯示進度。同時會開啟「背景朗讀」，讓文字轉語音朗讀繼續播放。"
           }
         }
       }
@@ -109,6 +316,121 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "全部放行"
+          }
+        }
+      }
+    },
+    "Requests continued background processing and shows a Minis task status; iOS still decides whether and how long the task may continue." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Requests continued background processing and shows a Minis task status; iOS still decides whether and how long the task may continue."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请求持续后台处理，并显示 Minis 任务状态；任务是否继续以及持续多久仍由 iOS 决定。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請求持續背景處理，並顯示 Minis 任務狀態；任務是否繼續以及持續多久仍由 iOS 決定。"
+          }
+        }
+      }
+    },
+    "On — the ARM64 translator runs guest code" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "On — the ARM64 translator runs guest code"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已开启 — ARM64 翻译器执行客户机代码"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已開啟 — ARM64 轉譯器執行客體程式碼"
+          }
+        }
+      }
+    },
+    "On after the next launch" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "On after the next launch"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下次启动后生效"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下次啟動後生效"
+          }
+        }
+      }
+    },
+    "Off. Guest code runs on the gadget dispatcher — slower, but it needs no executable memory and no debugger." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Off. Guest code runs on the gadget dispatcher — slower, but it needs no executable memory and no debugger."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已关闭。客户机代码由 gadget 调度器执行——较慢，但不需要可执行内存，也不需要调试器。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已關閉。客體程式碼由 gadget 排程器執行——較慢，但不需要可執行程式記憶體，也不需要偵錯工具。"
+          }
+        }
+      }
+    },
+    "Off — the gadget engine runs guest code" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Off — the gadget engine runs guest code"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已关闭 — gadget 引擎执行客户机代码"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已關閉 — gadget 引擎執行客體程式碼"
           }
         }
       }
@@ -225,6 +547,121 @@
         }
       }
     },
+    "Sets how hard the model thinks before answering" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sets how hard the model thinks before answering"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置模型回答前的思考强度"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定模型回答前的思考強度"
+          }
+        }
+      }
+    },
+    "Self-mapped executable memory" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Self-mapped executable memory"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自行映射的可执行内存"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自行映射的可執行程式記憶體"
+          }
+        }
+      }
+    },
+    "Runtime JIT is independent of AOJIT: AOJIT runs the AOT images linked into the app, runtime JIT hands the emulator executable memory for blocks it compiles as it runs. AOJIT keeps its own switch." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Runtime JIT is independent of AOJIT: AOJIT runs the AOT images linked into the app, runtime JIT hands the emulator executable memory for blocks it compiles as it runs. AOJIT keeps its own switch."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "运行时 JIT 与 AOJIT 互相独立：AOJIT 运行链接进 App 的 AOT 镜像，运行时 JIT 为运行中编译的代码块提供可执行内存。AOJIT 保留自己的开关。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "執行階段 JIT 與 AOJIT 互相獨立：AOJIT 執行連結進 App 的 AOT 映像，執行階段 JIT 為執行中編譯的程式碼區塊提供可執行程式記憶體。AOJIT 保留自己的開關。"
+          }
+        }
+      }
+    },
+    "Runtime JIT" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Runtime JIT"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "运行时 JIT"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "執行階段 JIT"
+          }
+        }
+      }
+    },
+    "Route" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Route"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "途径"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "途徑"
+          }
+        }
+      }
+    },
     "Shell Commands" : {
       "localizations" : {
         "en" : {
@@ -301,6 +738,75 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "隐私数据"
+          }
+        }
+      }
+    },
+    "Stop Using Runtime JIT" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop Using Runtime JIT"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停用运行时 JIT"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停用執行階段 JIT"
+          }
+        }
+      }
+    },
+    "Signature" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Signature"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "签名"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "簽章"
+          }
+        }
+      }
+    },
+    "Shows how this session's tokens and context were used" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shows how this session's tokens and context were used"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开本会话的 Token 与上下文用量明细"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開啟本工作階段的 Token 與上下文用量明細"
           }
         }
       }
@@ -413,6 +919,167 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "把文件设为所有人可写"
+          }
+        }
+      }
+    },
+    "Why not" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Why not"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不可用原因"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不可用原因"
+          }
+        }
+      }
+    },
+    "Use Runtime JIT" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use Runtime JIT"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "启用运行时 JIT"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "啟用執行階段 JIT"
+          }
+        }
+      }
+    },
+    "This process already holds an executable region, so guest code started now runs on the ARM64 translator." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This process already holds an executable region, so guest code started now runs on the ARM64 translator."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本进程已持有可执行区域，因此现在启动的客户机代码由 ARM64 翻译器执行。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本程序已持有可執行程式區域，因此現在啟動的客體程式碼由 ARM64 轉譯器執行。"
+          }
+        }
+      }
+    },
+    "This install was not signed for executable memory (no TrollStore or jailbreak signature), and the app cannot grant it to itself. Install the TrollStore TIPA, or attach StikDebug." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This install was not signed for executable memory (no TrollStore or jailbreak signature), and the app cannot grant it to itself. Install the TrollStore TIPA, or attach StikDebug."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本次安装没有获得可执行内存所需的签名（缺少 TrollStore 或越狱签名），App 也无法自行授予。请安装 TrollStore TIPA，或附加 StikDebug。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本次安裝沒有取得可執行程式記憶體所需的簽章（缺少 TrollStore 或越獄簽章），App 也無法自行授予。請安裝 TrollStore TIPA，或附加 StikDebug。"
+          }
+        }
+      }
+    },
+    "This install is platform-signed, but the executable-memory test still failed, so the system did not actually allow it. Relaunch the app; if it keeps failing, this iOS build has no usable JIT route here." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This install is platform-signed, but the executable-memory test still failed, so the system did not actually allow it. Relaunch the app; if it keeps failing, this iOS build has no usable JIT route here."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本次安装为平台签名，但可执行内存自检仍然失败，说明系统并未真正放行。请重启 App；若仍失败，此 iOS 版本在此没有可用的 JIT 途径。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本次安裝為平台簽章，但可執行程式記憶體自我測試仍然失敗，代表系統並未真正放行。請重新啟動 App；若仍失敗，此 iOS 版本在此沒有可用的 JIT 途徑。"
+          }
+        }
+      }
+    },
+    "This build has no ARM64 translator to run. Runtime JIT needs an arm64 build built with -Djit=true." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This build has no ARM64 translator to run. Runtime JIT needs an arm64 build built with -Djit=true."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此构建没有可运行的 ARM64 翻译器。运行时 JIT 需要以 -Djit=true 构建的 arm64 版本。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此組建沒有可執行的 ARM64 轉譯器。執行階段 JIT 需要以 -Djit=true 組建的 arm64 版本。"
+          }
+        }
+      }
+    },
+    "The mode is stored. Stored regions are claimed at launch, so quit and reopen Minis for it to take effect." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The mode is stored. Stored regions are claimed at launch, so quit and reopen Minis for it to take effect."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模式已保存。可执行区域在启动时申请，请退出并重新打开 Minis 使其生效。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模式已儲存。可執行程式區域在啟動時申請，請結束並重新開啟 Minis 使其生效。"
           }
         }
       }
@@ -272806,6 +273473,75 @@
         }
       }
     },
+    "iOS %@ grants executable memory only to an attached debugger or to a platform binary. Attach StikDebug (or use TrollStore's “Open with JIT”), then relaunch." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iOS %@ grants executable memory only to an attached debugger or to a platform binary. Attach StikDebug (or use TrollStore's “Open with JIT”), then relaunch."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iOS %@ 只向已附加的调试器或平台二进制授予可执行内存。请附加 StikDebug（或使用 TrollStore 的“使用 JIT 打开”），然后重启。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iOS %@ 只向已附加的偵錯工具或平台二進位檔授予可執行程式記憶體。請附加 StikDebug（或使用 TrollStore 的「以 JIT 開啟」），然後重新啟動。"
+          }
+        }
+      }
+    },
+    "context %@ used" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "context %@ used"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上下文已用 %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上下文已用 %@"
+          }
+        }
+      }
+    },
+    "cache hit %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cache hit %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "缓存命中 %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "快取命中 %@"
+          }
+        }
+      }
+    },
     "verb.working" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -303476,7 +304212,30 @@
     "Use the separate RootFS or RootHide Documents removal action so the intended MinisDev copy is selected." : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Use the separate RootFS or RootHide Documents removal action so the intended MinisDev copy is selected."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"请使用独立的 RootFS 或 RootHide Documents 移除操作，以选择要移除的 MinisDev 副本。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"請使用獨立的 RootFS 或 RootHide Documents 移除操作，以選擇要移除的 MinisDev 副本。"}}}},
     "RootFS and backup must be real directories and meta.db must be a regular file." : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"RootFS and backup must be real directories and meta.db must be a regular file."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"RootFS 和备份必须是实际目录，meta.db 必须是普通文件。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"RootFS 和備份必須是實際目錄，meta.db 必須是一般檔案。"}}}},
     "Staged user-data backup is not a real directory." : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Staged user-data backup is not a real directory."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"暂存的用户数据备份不是实际目录。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"暫存的使用者資料備份不是實際目錄。"}}}},
-    "Existing /root is not a real directory; restore was stopped without changing it." : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Existing /root is not a real directory; restore was stopped without changing it."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"现有 /root 不是实际目录；已停止恢复，未做更改。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"現有 /root 不是實際目錄；已停止還原，未做變更。"}}}}
+    "Existing /root is not a real directory; restore was stopped without changing it." : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Existing /root is not a real directory; restore was stopped without changing it."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"现有 /root 不是实际目录；已停止恢复，未做更改。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"現有 /root 不是實際目錄；已停止還原，未做變更。"}}}},
+    "RootFS Documents is not a real directory; installation stopped without changing it." : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"RootFS Documents is not a real directory; installation stopped without changing it."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"RootFS Documents 不是实际目录；安装已停止，未做更改。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"RootFS Documents 不是實際目錄；安裝已停止，未做變更。"}}}},
+    "RootFS path is not a real directory; installation stopped without changing it." : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"RootFS path is not a real directory; installation stopped without changing it."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"RootFS 路径不是实际目录；安装已停止，未做更改。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"RootFS 路徑不是實際目錄；安裝已停止，未做變更。"}}}},
+    "RootFS Documents is not a real directory; reset stopped without changing it." : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"RootFS Documents is not a real directory; reset stopped without changing it."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"RootFS Documents 不是实际目录；重置已停止，未做更改。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"RootFS Documents 不是實際目錄；重設已停止，未做變更。"}}}},
+    "RootFS and data must be real directories, not symlinks; reset stopped without changing them." : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"RootFS and data must be real directories, not symlinks; reset stopped without changing them."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"RootFS 和 data 必须是实际目录，不能是符号链接；重置已停止，未做更改。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"RootFS 和 data 必須是實際目錄，不能是符號連結；重設已停止，未做變更。"}}}},
+    "RootFS /root is not a real directory; backup and reset stopped without changing it." : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"RootFS /root is not a real directory; backup and reset stopped without changing it."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"RootFS /root 不是实际目录；备份和重置已停止，未做更改。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"RootFS /root 不是實際目錄；備份和重設已停止，未做變更。"}}}},
+    "The staged /root backup is not a real directory; reset stopped without deleting RootFS." : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"The staged /root backup is not a real directory; reset stopped without deleting RootFS."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"暂存的 /root 备份不是实际目录；重置已停止，未删除 RootFS。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"暫存的 /root 備份不是實際目錄；重設已停止，未刪除 RootFS。"}}}},
+    "Backup must be a real directory in Minis RootFS backup storage or its temporary backup location." : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Backup must be a real directory in Minis RootFS backup storage or its temporary backup location."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"备份必须位于 Minis RootFS 备份存储或临时备份位置，且必须是实际目录。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"備份必須位於 Minis RootFS 備份儲存空間或暫存備份位置，且必須是實際目錄。"}}}},
+    "RootFS Maintenance Mode" : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"RootFS Maintenance Mode"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"RootFS 维护模式"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"RootFS 維護模式"}}}},
+    "Linux is not running. Reset, backup, restore, or install RootFS now. After Reset & Backup, install RootFS before restoring the saved /root data." : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Linux is not running. Reset, backup, restore, or install RootFS now. After Reset & Backup, install RootFS before restoring the saved /root data."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"Linux 尚未启动。现在可以重置、备份、恢复或安装 RootFS。执行“重置并备份”后，请先安装 RootFS，再恢复已保存的 /root 数据。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"Linux 尚未啟動。現在可以重設、備份、還原或安裝 RootFS。執行「重設並備份」後，請先安裝 RootFS，再還原已儲存的 /root 資料。"}}}},
+    "Linux has not been started in this process. Open Rootfs Management to reset, back up, restore, or install RootFS. After Reset & Backup, install RootFS before restoring /root. You can exit maintenance mode here or from the Rootfs page." : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Linux has not been started in this process. Open Rootfs Management to reset, back up, restore, or install RootFS. After Reset & Backup, install RootFS before restoring /root. You can exit maintenance mode here or from the Rootfs page."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"此进程中尚未启动 Linux。打开 Rootfs 管理即可重置、备份、恢复或安装 RootFS。执行“重置并备份”后，请先安装 RootFS，再恢复 /root。可在此处或 Rootfs 页面退出维护模式。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"此處理程序中尚未啟動 Linux。開啟 Rootfs 管理即可重設、備份、還原或安裝 RootFS。執行「重設並備份」後，請先安裝 RootFS，再還原 /root。可在此處或 Rootfs 頁面退出維護模式。"}}}},
+    "Maintenance" : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Maintenance"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"维护"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"維護"}}}},
+    "Open Rootfs Management" : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Open Rootfs Management"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"打开 Rootfs 管理"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"開啟 Rootfs 管理"}}}},
+    "Exit Maintenance Mode" : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Exit Maintenance Mode"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"退出维护模式"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"退出維護模式"}}}},
+    "Prepare Maintenance Restart" : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Prepare Maintenance Restart"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"准备维护重启"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"準備維護重新啟動"}}}},
+    "Prepare maintenance restart?" : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Prepare maintenance restart?"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"准备重启进入维护模式？"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"準備重新啟動並進入維護模式？"}}}},
+    "This only affects the next launch and expires in 10 minutes. Stop active sessions and backups, then force-quit Minis from the app switcher and reopen it. The first screen will stay on the session list so RootFS is not mounted." : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"This only affects the next launch and expires in 10 minutes. Stop active sessions and backups, then force-quit Minis from the app switcher and reopen it. The first screen will stay on the session list so RootFS is not mounted."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"此设置仅影响下一次启动，并在 10 分钟后过期。请先停止活动会话和备份，再从应用切换器中强制退出 Minis 并重新打开。应用会停留在会话列表，不会挂载 RootFS。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"此設定僅影響下一次啟動，並會在 10 分鐘後過期。請先停止作用中的工作階段和備份，再從 App 切換器中強制結束 Minis 並重新開啟。App 會停留在工作階段列表，不會掛載 RootFS。"}}}},
+    "Prepare Restart" : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Prepare Restart"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"准备重启"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"準備重新啟動"}}}},
+    "Stop active sessions, backups, and RootFS operations before entering maintenance mode." : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Stop active sessions, backups, and RootFS operations before entering maintenance mode."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"进入维护模式前，请先停止活动会话、备份和 RootFS 操作。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"進入維護模式前，請先停止作用中的工作階段、備份和 RootFS 操作。"}}}},
+    "A RootFS boot is in progress. Wait for it to finish, then prepare the maintenance restart." : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"A RootFS boot is in progress. Wait for it to finish, then prepare the maintenance restart."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"RootFS 正在启动。请等待启动完成，再准备维护重启。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"RootFS 正在啟動。請等候啟動完成，再準備維護重新啟動。"}}}},
+    "Stop active sessions and backups before entering RootFS maintenance mode." : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Stop active sessions and backups before entering RootFS maintenance mode."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"进入 RootFS 维护模式前，请先停止活动会话和备份。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"進入 RootFS 維護模式前，請先停止作用中的工作階段和備份。"}}}},
+    "Maintenance restart is ready. Force-quit Minis, then reopen it within 10 minutes." : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Maintenance restart is ready. Force-quit Minis, then reopen it within 10 minutes."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"维护重启已准备好。请强制退出 Minis，并在 10 分钟内重新打开。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"維護重新啟動已準備好。請強制結束 Minis，並在 10 分鐘內重新開啟。"}}}},
+    "RootFS maintenance mode is active. Exit it before opening a chat." : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"RootFS maintenance mode is active. Exit it before opening a chat."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"RootFS 正处于维护模式。请先退出维护模式，再打开聊天。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"RootFS 正處於維護模式。請先退出維護模式，再開啟聊天。"}}}},
+    "Linux is not started in RootFS maintenance mode. Open Rootfs Management to finish maintenance or exit the mode." : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Linux is not started in RootFS maintenance mode. Open Rootfs Management to finish maintenance or exit the mode."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"RootFS 维护模式下不会启动 Linux。请打开 Rootfs 管理完成维护，或退出维护模式。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"RootFS 維護模式下不會啟動 Linux。請開啟 Rootfs 管理完成維護，或退出維護模式。"}}}}
   },
   "version" : "1.0"
 }

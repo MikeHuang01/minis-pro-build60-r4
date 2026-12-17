@@ -32,6 +32,15 @@ extension NSAttributedString.Key {
     static let inlineCodeBackground = NSAttributedString.Key("minisInlineCodeBackground")
     static let inlineCodeText = NSAttributedString.Key("minisInlineCodeText")
     static let blockquoteDepth = NSAttributedString.Key("minisBlockquoteDepth")
+    /// [T-blockquote-copy-accessory] The character range of the WHOLE
+    /// top-level quote that this character belongs to, as an `NSValue(range:)`.
+    ///
+    /// `blockquoteDepth` says "some quote encloses me" but not "which one",
+    /// and the quote's own copy control needs exactly that: two adjacent
+    /// multi-paragraph quotes, and a quote that wraps only a code block, are
+    /// indistinguishable from line geometry alone. The renderer stamps this
+    /// once per outermost `renderBlockquote`.
+    static let blockquoteQuoteRange = NSAttributedString.Key("minisBlockquoteQuoteRange")
 }
 
 // MARK: - SelectableMarkdownTheme

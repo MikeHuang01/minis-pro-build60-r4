@@ -63,6 +63,8 @@ final class SelectableMarkdownTextView: UITextView, UIGestureRecognizerDelegate 
         var index = indexedAttachments
         indexedAttachments = nil
         committedRenderKey = nil
+        // Appending can open a quote or lengthen the last one.
+        cachedBlockquoteQuotesKey = nil
         textStorage.beginEditing()
         textStorage.replaceCharacters(in: NSRange(location: offset, length: 0), with: tail)
         textStorage.endEditing()
@@ -109,6 +111,9 @@ final class SelectableMarkdownTextView: UITextView, UIGestureRecognizerDelegate 
             // In-place fade and TextKit fallback do not call this setter.
             lastSizedStorageLen = -1
             lastUAVStorageLen = -1
+            // Quote geometry is content geometry: a same-length rewrite can
+            // move or remove a quote, so the span memo must not survive it.
+            cachedBlockquoteQuotesKey = nil
         }
         didSet {
             indexedAttachments = nil
@@ -655,6 +660,12 @@ final class SelectableMarkdownTextView: UITextView, UIGestureRecognizerDelegate 
                 return
             }
         }
+        // A quote's copy control is a subview too. Let it handle the tap;
+        // treating it as blank space would toggle the usage capsule instead.
+        if pointHitsBlockquoteAccessory(point) {
+            tapLogger.debug("[tap] hit blockquote copy control at \(String(format: "%.0f,%.0f", point.x, point.y)) — ignored")
+            return
+        }
 
         var fraction: CGFloat = 0
         let charIndex = layoutManager.characterIndex(
@@ -795,6 +806,12 @@ final class SelectableMarkdownTextView: UITextView, UIGestureRecognizerDelegate 
             for subview in attachmentViews {
                 if subview.frame.contains(point) { return false }
             }
+            // [T-blockquote-copy-accessory] A quote's copy control is a subview
+            // of this text view. This tap recognizer does not cancel touches in
+            // the control, but letting it BEGIN on top of the control still
+            // classifies the touch as a blank tap and can toggle the usage
+            // capsule. Refuse outright, so the control owns that corner.
+            if pointHitsBlockquoteAccessory(point) { return false }
             let idx = layoutManager.characterIndex(for: point, in: textContainer, fractionOfDistanceBetweenInsertionPoints: nil)
             let isBeyondText = idx >= textStorage.length
             let isInGlyphRect: Bool
@@ -934,6 +951,30 @@ final class SelectableMarkdownTextView: UITextView, UIGestureRecognizerDelegate 
     /// caused by nested @ObservedObject updates (e.g. AssistantBlock.content
     /// growing from 1 line to 2 lines during streaming).
     let cellSizeLogger = AppLogger(category: "CellSize")
+
+    // Used by SelectableMarkdownTextView+BlockquoteAccessory.swift.
+    /// Memo for `blockquoteQuotes()`, so one layout pass and its draw share a
+    /// single attribute enumeration.
+    var cachedBlockquoteQuotes: [BlockquoteQuote] = []
+    var cachedBlockquoteQuotesKey: BlockquoteQuoteCacheKey?
+    /// One copy control per outermost quote, in document order. Nested quotes
+    /// fold into their outer quote: the copied text would be identical.
+    var blockquoteAccessoryButtons: [UIButton] = []
+    /// The quotes those controls currently point at, so a tap copies the quote
+    /// the user actually sees rather than a stale index.
+    var blockquoteAccessoryQuotes: [BlockquoteQuote] = []
+    /// One-copy-per-tap guard: the control action and the fallback tap gesture
+    /// can both fire for a single physical tap.
+    var blockquoteCopyDebounceAt = Date.distantPast
+    /// Placed by the bridge from `chatSnapshotRendering`: a block being drawn
+    /// into a share image / PDF must not carry an interaction affordance.
+    var blockquoteAccessorySuppressed = false {
+        didSet {
+            if blockquoteAccessorySuppressed, oldValue != blockquoteAccessorySuppressed {
+                removeAllBlockquoteAccessories()
+            }
+        }
+    }
 }
 
 // BEGIN UsageTapBand

@@ -119,6 +119,10 @@ struct SelectableMarkdownView: UIViewRepresentable {
     /// (nil outside the message list) and whether the row is dimmed.
     @Environment(\.chatSearchHighlights) private var searchHighlights
     @Environment(\.chatSearchDimmed) private var searchDimmed
+    /// [T-multi-select-share] True while this block is drawn for the share
+    /// picker / an export. The quote copy control is an interaction affordance,
+    /// so it must not be baked into a exported image or PDF.
+    @Environment(\.chatSnapshotRendering) private var snapshotRendering
 
     func makeCoordinator() -> Coordinator {
         let coord = Coordinator()
@@ -243,6 +247,9 @@ struct SelectableMarkdownView: UIViewRepresentable {
         // [T-in-chat-search] "Search in Chat" in the selection menu, offered
         // only where the chat page has a search bar to open.
         textView.onSearchInChat = searchHighlights?.openSearch
+        // [T-blockquote-copy-accessory] Never place a copy control on a block
+        // that is being rendered into a share image / PDF.
+        textView.blockquoteAccessorySuppressed = snapshotRendering
         #if DEBUG
         // The new text view has no committed key. Log renderer id to count
         // makeUIView churn against the [RND] burst — same rnd across many
@@ -284,6 +291,9 @@ struct SelectableMarkdownView: UIViewRepresentable {
         // [T-in-chat-search] "Search in Chat" in the selection menu, offered
         // only where the chat page has a search bar to open.
         textView.onSearchInChat = searchHighlights?.openSearch
+        // [T-blockquote-copy-accessory] Kept in step here too: a row can be
+        // re-used by the share picker without a fresh makeUIView.
+        textView.blockquoteAccessorySuppressed = snapshotRendering
         // [T-in-chat-search] Bound before any early return below: the block's
         // highlight must follow the view even when its text is unchanged.
         textView.bindSearchHighlight(

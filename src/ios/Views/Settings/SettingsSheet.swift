@@ -265,26 +265,10 @@ struct SettingsSheet: View {
                 } icon: {
                     SettingsRowIcon(symbol: "wrench.and.screwdriver.fill", size: 10.5, color: Color(UIColor.systemIndigo))
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            // [T-background-settings-reachable] The screen already existed as
-            // `SettingsDestination.background` and as the destination of the
-            // interruption banner, but had no ordinary route in this list.
-            // After iOS reclaims a backgrounded process the in-memory banner
-            // flag is gone, leaving the user without a visible way to enable the
-            // keep-alive. Put the control next to Agent Tools so a long task's
-            // background behavior is discoverable and can be enabled before
-            // leaving Minis.
-            NavigationLink {
-                LazyDestination {
-                    EnhancedBackgroundSettingsView()
-                }
-            } label: {
-                Label {
-                    Text(AppLocalized("Enhanced Background Execution"))
-                } icon: {
-                     SettingsRowIcon(symbol: "moon.fill", size: 10.5, color: Color(UIColor.systemIndigo))
-                }
-            }
+            .id("settings.agent.tools")
             // [T-sub-agents-v1] Directly under Agent Tools: the two pages
             // are the tool surface (which tools exist) and the delegation
             // surface (who runs a delegated task), so they read as a pair.
@@ -304,7 +288,10 @@ struct SettingsSheet: View {
                     // circle at this section's icon size.
                     SettingsRowIcon(symbol: HelperAccent.glyph, size: 10.5, color: HelperAccent.color)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
+            .id("settings.agent.subagents")
             NavigationLink {
                 LazyDestination {
                     SkillsManagementView()
@@ -315,7 +302,14 @@ struct SettingsSheet: View {
                 } icon: {
                     SettingsRowIcon(symbol: "puzzlepiece.extension", size: 10.5, color: .blue)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
+            // [T-skill-settings-row-identity] Keep this row's List identity
+            // stable when settings siblings are inserted or reordered. The
+            // full-width content shape makes icon, title and disclosure-area
+            // taps resolve against the same NavigationLink.
+            .id("settings.agent.skills")
             NavigationLink {
                 LazyDestination {
                     SoulSettingsView()
@@ -326,7 +320,10 @@ struct SettingsSheet: View {
                 } icon: {
                     SettingsRowIcon(symbol: "sparkles", size: 11, color: .pink)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
+            .id("settings.agent.soul")
             NavigationLink {
                 LazyDestination {
                     MemoryManagementView()
@@ -337,7 +334,10 @@ struct SettingsSheet: View {
                 } icon: {
                     SettingsRowIcon(symbol: "brain.head.profile", size: 10.5, color: .purple)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
+            .id("settings.agent.memory")
             NavigationLink {
                 LazyDestination {
                     MCPIntegrationsView()
@@ -348,7 +348,10 @@ struct SettingsSheet: View {
                 } icon: {
                     SettingsRowIcon(symbol: "square.stack.3d.up", size: 10.5, color: Color(UIColor.systemTeal))
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
+            .id("settings.agent.mcp")
             NavigationLink {
                 LazyDestination {
                     EnvironmentVariablesView()
@@ -359,7 +362,28 @@ struct SettingsSheet: View {
                 } icon: {
                     SettingsRowIcon(symbol: "terminal", size: 10.5, color: .green)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
+            .id("settings.agent.environmentVariables")
+            // [T-background-settings-reachable] Keep the newly reachable page
+            // at the end of this section so adding the row never shifts the
+            // existing Skills/Soul/Memory/etc. NavigationLink positions. This
+            // reduces SwiftUI List's positional-cell reuse churn around Skills.
+            NavigationLink {
+                LazyDestination {
+                    EnhancedBackgroundSettingsView()
+                }
+            } label: {
+                Label {
+                    Text(AppLocalized("Enhanced Background Execution"))
+                } icon: {
+                    SettingsRowIcon(symbol: "moon.fill", size: 10.5, color: Color(UIColor.systemIndigo))
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .id("settings.agent.enhancedBackground")
         }
     }
 

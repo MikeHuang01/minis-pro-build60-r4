@@ -496,6 +496,12 @@ extension AIChatView {
                         }
                     }
             )
+            // [T-ios-composer-telemetry] The session dashboard: a hairline
+            // status strip under the composer card, on the same background
+            // gradient. A sibling of the composer (not an overlay), so its
+            // height is part of `inputBarHeight` and the message list's bottom
+            // inset keeps the last message clear of it.
+            sessionTelemetryBar
         }
         .background(
             // Fade from transparent (top) to solid background (bottom half)
@@ -511,5 +517,53 @@ extension AIChatView {
             )
         )
         .id(host)
+    }
+
+    // MARK: - Session telemetry [T-ios-composer-telemetry]
+
+    /// The strip itself, or nothing at all.
+    @ViewBuilder
+    var sessionTelemetryBar: some View {
+        if let telemetry = sessionTelemetry {
+            SessionTelemetryBar(
+                telemetry: telemetry,
+                // Same sheet the toolbar's token item opens — the strip is a
+                // second door to the detail page, never a second page.
+                onOpenDetails: { showTokenUsage = true }
+            )
+            // Rebuild, not animate, across sessions: the figures belong to one
+            // conversation, so a new session starts the strip from its own
+            // numbers rather than morphing the previous ones across.
+            .id(telemetry.sessionId)
+        }
+    }
+
+    /// This session's reading, or nil when there is nothing honest to show.
+    ///
+    /// Every input is session-scoped data the app already keeps:
+    ///
+    ///  * the token counters, which `loadSession` zeroes BEFORE the new rows
+    ///    are read and rebuilds from the database afterwards — so they never
+    ///    describe two conversations at once;
+    ///  * `contextUsage`, the published reading built from the newest outbound
+    ///    usage report against the model's window (nil when the provider never
+    ///    reported one — then the strip simply has no context segment).
+    ///
+    /// `isLoadingSession` is part of the gate because the counters are cleared
+    /// a dozen lines into the load: between "new session id is set" and "old
+    /// counters are zeroed" the numbers on screen would still be the previous
+    /// conversation's. The strip stays away for those frames instead.
+    var sessionTelemetry: SessionTelemetry? {
+        guard !vm.isLoadingSession else { return nil }
+        let usage = vm.contextUsage
+        return SessionTelemetry.make(
+            sessionId: vm.sessionId,
+            input: vm.sessionInputTokens,
+            output: vm.sessionOutputTokens,
+            cacheRead: vm.sessionCacheReadTokens,
+            cacheWrite: vm.sessionCacheWriteTokens,
+            usedContext: usage?.usedTokens ?? 0,
+            window: usage?.windowTokens ?? 0
+        )
     }
 }

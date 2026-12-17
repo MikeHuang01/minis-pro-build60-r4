@@ -62,6 +62,14 @@ enum KernelBootThread {
         return started
     }
 
+    /// True only while the irreversible native boot call is still executing.
+    /// A failed/completed boot is not "running"; its settled outcome remains
+    /// available to later callers as before.
+    static var isRunning: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return started && outcome == nil
+    }
+
     /// Run `work` on the dedicated boot thread, then deliver the outcome to
     /// `completion` on the main actor.
     ///
