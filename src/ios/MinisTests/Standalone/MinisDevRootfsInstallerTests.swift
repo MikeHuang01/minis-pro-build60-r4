@@ -153,7 +153,8 @@ check("device-shell override can force mobile user for safe extraction",
 check("RootHide hidden Documents state validates active path, pinned marker and a complete legacy fingerprint",
        rootfs.contains("enum RootHideDocumentsState")
        && rootfs.contains("static func rootHideDocumentsState()")
-        && rootfs.contains("activeRootHideDocuments()")
+        && rootfs.contains("static func rootHideDocumentsPath(fromResolvedPath")
+        && rootfs.contains("private static func activeRootHideDocuments()")
         && rootfs.contains(".jbroot-")
         && rootfs.contains("for prefix in [\"/rootfs/private/\", \"/private/\"]")
         && rootfs.contains("target.lastPathComponent == \"MinisDev\"")
