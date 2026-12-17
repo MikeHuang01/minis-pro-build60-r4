@@ -147,6 +147,16 @@ class RootfsManager {
         MinisDevEnvironmentInstaller.rootHideDocumentsState()
     }
 
+    /// [T-roothide-documents-discovery] Read-only discovery detail behind the
+    /// state above: which candidate source produced the hidden Documents path,
+    /// and — when nothing resolved — the probe list naming each path that was
+    /// tried and the step that rejected it. Safe to display: the text is a
+    /// bounded (≤240 character) summary inside the fixed RootHide namespace and
+    /// is empty when the path resolves.
+    static func minisDevRootHideDocumentsDiagnostic() -> String {
+        MinisDevEnvironmentInstaller.rootHideDocumentsDiagnostic()
+    }
+
     static func prepareMinisDevImportedArchive(from sourceURL: URL, to destinationURL: URL) throws -> URL {
         try MinisDevEnvironmentInstaller.prepareImportedArchive(from: sourceURL, to: destinationURL)
     }
@@ -1733,41 +1743,321 @@ enum MinisDevEnvironmentInstaller {
 
     // MARK: - RootHide hidden Documents compatibility surface
 
+    /// [T-roothide-documents-discovery] The only two filesystem locations in
+    /// which RootHide places its hidden jbroot. A `.jbroot-` directory found
+    /// anywhere else is never treated as a jailbreak root.
+    static let rootHideJbrootParents = [
+        "/var/containers/Bundle/Application",
+        "/var/mobile/Containers/Shared/AppGroup"
+    ]
+
+    /// A RootHide hidden root directory is literally `.jbroot-<token>`.
+    static let rootHideJbrootPrefix = ".jbroot-"
+
+    /// Strict jbroot component: `.jbroot-` plus a non-empty `[A-Za-z0-9_-]`
+    /// token. No other spelling counts as a hidden root.
+    static func isRootHideJbrootComponent(_ name: String) -> Bool {
+        guard name.hasPrefix(rootHideJbrootPrefix) else { return false }
+        let token = name.dropFirst(rootHideJbrootPrefix.count)
+        guard !token.isEmpty else { return false }
+        return token.allSatisfy { character in
+            character.isASCII
+                && (character.isLetter || character.isNumber || character == "_" || character == "-")
+        }
+    }
+
+    /// Strip the fakefs `/rootfs/private` mirror and the `/private` alias so
+    /// every probe is compared in one canonical namespace. Nothing else is
+    /// rewritten: a path is never adjusted to fit an accepted shape.
+    static func normalizedRootHidePath(_ path: String) -> String {
+        for prefix in ["/rootfs/private/", "/private/"] where path.hasPrefix(prefix) {
+            return String(path.dropFirst(prefix.count - 1))
+        }
+        return path
+    }
+
+    /// The only accepted Documents shapes.
+    static let rootHideDocumentsShapes = [
+        #"^/var/mobile/Containers/Shared/AppGroup/\.jbroot-[A-Za-z0-9_-]+/var/mobile/Documents$"#,
+        #"^/var/containers/Bundle/Application/\.jbroot-[A-Za-z0-9_-]+/var/mobile/Documents$"#
+    ]
+
     /// Resolve the *active* `/var/mobile/Documents` path to a verified
     /// RootHide jbroot. RootHide releases use both AppGroup and
     /// Bundle/Application layouts; accept only those exact jbroot path shapes,
     /// never ordinary Documents or an arbitrary path containing `.jbroot-`.
     static func rootHideDocumentsPath(fromResolvedPath resolvedPath: String) -> String? {
-        var path = URL(fileURLWithPath: resolvedPath, isDirectory: true).standardizedFileURL.path
-        for prefix in ["/rootfs/private/", "/private/"] where path.hasPrefix(prefix) {
-            path = String(path.dropFirst(prefix.count - 1))
-            break
-        }
-        let allowedShapes = [
-            #"^/var/mobile/Containers/Shared/AppGroup/\.jbroot-[A-Za-z0-9_-]+/var/mobile/Documents$"#,
-            #"^/var/containers/Bundle/Application/\.jbroot-[A-Za-z0-9_-]+/var/mobile/Documents$"#
-        ]
-        guard allowedShapes.contains(where: { path.range(of: $0, options: .regularExpression) != nil }) else { return nil }
+        let path = normalizedRootHidePath(
+            URL(fileURLWithPath: resolvedPath, isDirectory: true).standardizedFileURL.path)
+        guard rootHideDocumentsShapes.contains(where: {
+            path.range(of: $0, options: .regularExpression) != nil
+        }) else { return nil }
         return path
+    }
+
+    /// Validate a jbroot directory path itself: exactly one of the fixed
+    /// RootHide parents plus a strict `.jbroot-<token>` final component.
+    static func rootHideJbrootPath(_ path: String) -> String? {
+        let normalized = normalizedRootHidePath(
+            URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL.path)
+        let parent = (normalized as NSString).deletingLastPathComponent
+        let name = (normalized as NSString).lastPathComponent
+        guard rootHideJbrootParents.contains(parent), isRootHideJbrootComponent(name) else { return nil }
+        return normalized
+    }
+
+    /// One read-only probe, retained so a failure reason can name the exact
+    /// step that rejected a candidate instead of one generic message.
+    struct RootHideDocumentsProbe: Equatable {
+        enum Status: String {
+            case accepted = "accepted"
+            case rootHideNotDetected = "rootHide-not-detected"
+            case activeUnreadable = "active-documents-unreadable"
+            case notAJbroot = "not-a-jbroot-path"
+            case noDocuments = "jbroot-has-no-documents"
+            case documentsIsSymlink = "documents-is-a-symlink"
+            case identityMismatch = "documents-identity-mismatch"
+            case competing = "competing-candidates"
+            case none = "no-candidate"
+        }
+        let source: String
+        let path: String
+        let resolved: String
+        let status: Status
+    }
+
+    /// `st_dev` + `st_ino` of a directory, used to prove that two path
+    /// spellings are the *same* directory. This is the one signal that survives
+    /// RootHide's user-space path redirection: `resolvingSymlinksInPath` can
+    /// keep answering the literal `/var/mobile/Documents` while `stat` is
+    /// already being redirected into the hidden root.
+    private struct RootHideDirectoryIdentity: Equatable {
+        let device: dev_t
+        let inode: ino_t
+    }
+
+    private static func rootHideDirectoryIdentity(_ path: String,
+                                                  follow: Bool) -> RootHideDirectoryIdentity? {
+        var info = stat()
+        let result = follow ? stat(path, &info) : lstat(path, &info)
+        guard result == 0, (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR) else { return nil }
+        return RootHideDirectoryIdentity(device: info.st_dev, inode: info.st_ino)
+    }
+
+    /// Fail-closed result of the RootHide Documents discovery.
+    struct RootHideDocumentsResolution {
+        let documentsPath: String?
+        let jbrootPath: String?
+        let source: String?
+        let probes: [RootHideDocumentsProbe]
+
+        var isResolved: Bool { documentsPath != nil }
+
+        /// Bounded (≤240 characters) and content-free reason for the UI: which
+        /// source was read, which path it produced, and which step failed.
+        var failureReason: String {
+            guard !isResolved else { return "" }
+            var parts: [String] = []
+            for probe in probes.prefix(4) {
+                let display = probe.resolved.isEmpty || probe.resolved == probe.path
+                    ? probe.path
+                    : probe.path + "→" + probe.resolved
+                parts.append("\(probe.source) \(display) [\(probe.status.rawValue)]")
+            }
+            let joined = parts.isEmpty
+                ? RootHideDocumentsProbe.Status.none.rawValue
+                : parts.joined(separator: "; ")
+            return joined.count <= 240 ? joined : String(joined.prefix(239)) + "…"
+        }
+    }
+
+    /// Read-only, fail-closed discovery of the active RootHide hidden
+    /// Documents directory.
+    ///
+    /// 1. `/var/mobile/Documents` realpath — authoritative when RootHide
+    ///    exposes its hidden root as a symlink.
+    /// 2. Strict `.jbroot-<token>` candidates that actually contain a real
+    ///    `var/mobile/Documents`: siblings under the fixed RootHide parents, a
+    ///    jbroot the app bundle itself sits inside, and any
+    ///    `JBROOT`/`ROOTHIDE_JBROOT`/`jbroot` environment value. RootHide
+    ///    redirects path *lookups* in user space, so on device
+    ///    `/var/mobile/Documents` can stay a plain unrelated directory while
+    ///    the app's real Documents is `<jbroot>/var/mobile/Documents`; the
+    ///    realpath check alone cannot see the hidden root there.
+    /// 3. Exactly one verified candidate wins. No candidate, or competing
+    ///    jbroots, fail closed — a guessed directory must never become the
+    ///    `.deb` delivery destination.
+    static func rootHideDocumentsResolution() -> RootHideDocumentsResolution {
+        var probes: [RootHideDocumentsProbe] = []
+        func record(_ source: String, _ path: String, _ resolved: String,
+                    _ status: RootHideDocumentsProbe.Status) {
+            probes.append(RootHideDocumentsProbe(source: source, path: path,
+                                                 resolved: resolved, status: status))
+        }
+
+        guard DeviceEnvironmentInfo.shared.kinds.contains(.roothide) else {
+            record("device", "/var/mobile/Documents", "", .rootHideNotDetected)
+            return RootHideDocumentsResolution(documentsPath: nil, jbrootPath: nil,
+                                               source: nil, probes: probes)
+        }
+
+        // 1. The RootHide-aware path when it is a real symlink into the jbroot.
+        let active = URL(fileURLWithPath: "/var/mobile/Documents", isDirectory: true)
+        let resolved = active.resolvingSymlinksInPath().standardizedFileURL
+        if let path = rootHideDocumentsPath(fromResolvedPath: resolved.path),
+           isRealDirectory(URL(fileURLWithPath: path, isDirectory: true)) {
+            record("active-documents", "/var/mobile/Documents", resolved.path, .accepted)
+            return RootHideDocumentsResolution(
+                documentsPath: path,
+                jbrootPath: String(path.dropLast("/var/mobile/Documents".count)),
+                source: "active-documents",
+                probes: probes)
+        }
+        // `resolvingSymlinksInPath` only follows real symlinks. When RootHide
+        // redirects the lookup instead, the literal path stays unknown here,
+        // but the *identity* of whatever the lookup actually returned is still
+        // observable and decides step 3.
+        let activeIdentity = rootHideDirectoryIdentity("/var/mobile/Documents", follow: true)
+        record("active-documents", "/var/mobile/Documents", resolved.path,
+               activeIdentity == nil ? .activeUnreadable : .notAJbroot)
+
+        // 2a. Siblings under the fixed RootHide parents only. `/private` is the
+        // same tree as `/var`; both spellings are probed and deduplicated below.
+        var candidates: [(jbroot: String, source: String)] = []
+        for parent in rootHideJbrootParents {
+            for alias in [parent, "/private" + parent] {
+                let names = (try? FileManager.default.contentsOfDirectory(atPath: alias)) ?? []
+                for name in names.sorted() where isRootHideJbrootComponent(name) {
+                    candidates.append((alias + "/" + name, "jbroot-sibling"))
+                }
+            }
+        }
+
+        // 2b. A jailbreak-enabled app can itself be installed inside the jbroot.
+        var ancestor = normalizedRootHidePath(Bundle.main.bundleURL.standardizedFileURL.path)
+        while ancestor.count > 1 {
+            if isRootHideJbrootComponent((ancestor as NSString).lastPathComponent) {
+                candidates.append((ancestor, "bundle-ancestor"))
+                break
+            }
+            ancestor = (ancestor as NSString).deletingLastPathComponent
+        }
+
+        // 2c. RootHide exports the hidden root to helper processes. The value
+        // still has to pass the same jbroot shape test.
+        for key in ["JBROOT", "ROOTHIDE_JBROOT", "jbroot"] {
+            guard let value = ProcessInfo.processInfo.environment[key], !value.isEmpty else { continue }
+            let normalized = normalizedRootHidePath(
+                URL(fileURLWithPath: value, isDirectory: true).standardizedFileURL.path)
+            guard rootHideJbrootPath(normalized) != nil else {
+                record("jbroot-environment", key, normalized, .notAJbroot)
+                continue
+            }
+            candidates.append((normalized, "jbroot-environment"))
+        }
+
+        // 3. Verify each candidate: a real, non-symlinked
+        // `<jbroot>/var/mobile/Documents`, one distinct Documents path only.
+        var verified: [(documents: String, jbroot: String, source: String)] = []
+        // Identity is only meaningful when the lookup really was redirected:
+        // a reachable plain `/var/mobile/Documents` is a *different* directory
+        // from the hidden one, which is exactly the rooted case, so it must not
+        // veto the single strict candidate unless that candidate claims to be
+        // the same directory while having another inode.
+        var activeIsRedirected = false
+        if let activeIdentity,
+           let literal = rootHideDirectoryIdentity("/var/mobile/Documents", follow: false),
+           literal != activeIdentity {
+            activeIsRedirected = true
+        }
+        var seenJbroot = Set<String>()
+        for candidate in candidates {
+            guard let jbroot = rootHideJbrootPath(candidate.jbroot),
+                  seenJbroot.insert(jbroot).inserted else { continue }
+            let documents = jbroot + "/var/mobile/Documents"
+            let documentsURL = URL(fileURLWithPath: documents, isDirectory: true)
+            if isSymlink(documentsURL) {
+                record(candidate.source, jbroot, "symlinked documents", .documentsIsSymlink)
+                continue
+            }
+            guard isRealDirectory(documentsURL) else {
+                record(candidate.source, jbroot, "", .noDocuments)
+                continue
+            }
+            // When RootHide redirects the active lookup, the candidate must be
+            // the directory that lookup actually resolves to. Otherwise the
+            // hidden root seen by this scan is not the one the jailbreak uses,
+            // and picking it would deliver the .deb to the wrong tree.
+            if activeIsRedirected, let activeIdentity {
+                guard let candidateIdentity = rootHideDirectoryIdentity(documents, follow: false),
+                      candidateIdentity == activeIdentity else {
+                    record(candidate.source, jbroot, documents, .identityMismatch)
+                    continue
+                }
+            }
+            guard !verified.contains(where: { $0.documents == documents }) else { continue }
+            verified.append((documents, jbroot, candidate.source))
+        }
+
+        if verified.count == 1, let only = verified.first {
+            record(only.source, only.jbroot, only.documents, .accepted)
+            return RootHideDocumentsResolution(documentsPath: only.documents,
+                                               jbrootPath: only.jbroot,
+                                               source: only.source,
+                                               probes: probes)
+        }
+        if verified.count > 1 {
+            for extra in verified.prefix(2) {
+                record(extra.source, extra.jbroot, extra.documents, .competing)
+            }
+            return RootHideDocumentsResolution(documentsPath: nil, jbrootPath: nil,
+                                               source: nil, probes: probes)
+        }
+        record("jbroot-scan", rootHideJbrootParents.joined(separator: ","), "", .none)
+        return RootHideDocumentsResolution(documentsPath: nil, jbrootPath: nil,
+                                           source: nil, probes: probes)
     }
 
     /// Resolve the active app-visible path, following `/var/mobile/Documents`
     /// if it is a symlink, then validate the real path shape and final directory.
     private static func activeRootHideDocuments() -> URL? {
-        let active = URL(fileURLWithPath: "/var/mobile/Documents", isDirectory: true)
-        let resolved = active.resolvingSymlinksInPath().standardizedFileURL
-        guard let path = rootHideDocumentsPath(fromResolvedPath: resolved.path),
-              isRealDirectory(URL(fileURLWithPath: path, isDirectory: true)) else { return nil }
+        guard let path = rootHideDocumentsResolution().documentsPath else { return nil }
         return URL(fileURLWithPath: path, isDirectory: true)
+    }
+
+    /// Read-only, bounded diagnostics for the UI: which sources were probed and
+    /// which step rejected them. Empty when the Documents path resolves.
+    static func rootHideDocumentsDiagnostic() -> String {
+        rootHideDocumentsResolution().failureReason
     }
 
     /// Report the legacy hidden Documents copy without ever treating an
     /// unmarked/incomplete directory as ours.  `conflict` is intentionally
     /// non-destructive: callers may display a repair/manual-backup message.
     static func rootHideDocumentsState() -> RootHideDocumentsState {
-        guard let documents = activeRootHideDocuments() else {
-            return .unavailable(AppLocalized("Active Documents does not resolve to a RootHide jbroot."))
+        rootHideDocumentsState(resolution: rootHideDocumentsResolution())
+    }
+
+    /// Same decision, given an already computed discovery result, so a caller
+    /// that must also hand the path to a helper process uses exactly the
+    /// directory this state reports.
+    static func rootHideDocumentsState(
+        resolution: RootHideDocumentsResolution
+    ) -> RootHideDocumentsState {
+        guard let path = resolution.documentsPath else {
+            // [T-roothide-documents-discovery] Never collapse the failure into
+            // one opaque sentence: the device report showed only that generic
+            // message, so neither the resolved `/var/mobile/Documents` value
+            // nor the rejected candidates could be identified afterwards.
+            // `failureReason` names each probe and the step that refused it,
+            // keeping every candidate path in the fixed RootHide namespace.
+            let reason = resolution.failureReason.isEmpty
+                ? AppLocalized("Active Documents does not resolve to a RootHide jbroot.")
+                : resolution.failureReason
+            log.error("RootHide Documents unresolved: \(reason)")
+            return .unavailable(reason)
         }
+        let documents = URL(fileURLWithPath: path, isDirectory: true)
         let target = documents.appendingPathComponent("MinisDev", isDirectory: true)
         guard pathExistsIncludingSymlink(target) else { return .absent(path: target) }
         guard isRealDirectory(target) else {
@@ -1970,7 +2260,10 @@ enum MinisDevEnvironmentInstaller {
             throw InstallError.noDeviceShell
         }
         guard DeviceEnvironmentInfo.shared.kinds.contains(.roothide) else { throw InstallError.requiresRootHide }
-        switch rootHideDocumentsState() {
+        // Resolve once, so the state this deployment is gated on and the path
+        // handed to the device shell below can never disagree.
+        let hiddenResolution = rootHideDocumentsResolution()
+        switch rootHideDocumentsState(resolution: hiddenResolution) {
         case .absent: break
         case .unavailable(let reason):
             throw InstallError.invalidPayload(String(format: AppLocalized("Could not verify the active RootHide Documents path: %@"), reason))
@@ -2016,8 +2309,18 @@ enum MinisDevEnvironmentInstaller {
         guard !DeviceEnvironmentInfo.shared.isSandboxed else { throw InstallError.noDeviceShell }
 
         progress(AppLocalized("Checking the active RootHide Downloads destination…"))
+        // Hand the device shell the directory this process just verified, so a
+        // RootHide install whose `/var/mobile/Documents` is not a symlink can
+        // still be deployed. The shell re-validates the exact shape and refuses
+        // everything else; when the hint is absent it falls back to the live
+        // `readlink -f` probe, which stays authoritative for the jailbreak
+        // shell's own view of the hidden root.
+        let hiddenDocuments = hiddenResolution.documentsPath ?? ""
         let downloadsSetup = "set -eu; "
             + "valid_jbroot() { case \"$1\" in .jbroot-*) id=${1#.jbroot-}; case \"$id\" in \"\"|*[!A-Za-z0-9_-]*) return 1;; esac;; *) return 1;; esac; }; "
+            + "valid_docs() { case \"$1\" in /var/mobile/Containers/Shared/AppGroup/.jbroot-*/var/mobile/Documents|/var/containers/Bundle/Application/.jbroot-*/var/mobile/Documents) return 0;; *) return 1;; esac; }; "
+            + "D='\(hiddenDocuments)'; "
+            + "if ! valid_docs \"$D\"; then "
             + "P=$(readlink -f /var/mobile/Documents); "
             + "case \"$P\" in "
             + "/rootfs/private/var/mobile/Containers/Shared/AppGroup/.jbroot-*/var/mobile/Documents) D=${P#/rootfs/private};; "
@@ -2025,6 +2328,8 @@ enum MinisDevEnvironmentInstaller {
             + "/rootfs/private/var/containers/Bundle/Application/.jbroot-*/var/mobile/Documents) D=${P#/rootfs/private};; "
             + "/var/containers/Bundle/Application/.jbroot-*/var/mobile/Documents) D=$P;; "
             + "*) echo 'Refusing: Documents does not resolve into RootHide jbroot' >&2; exit 2;; esac; "
+            + "fi; "
+            + "[ -d \"$D\" ] || { echo 'Refusing: RootHide Documents is not a directory' >&2; exit 2; }; "
             + "J=${D%/var/mobile/Documents}; J=${J##*/}; valid_jbroot \"$J\" || { echo 'Refusing: invalid RootHide jbroot component' >&2; exit 2; }; "
             + "case \"$D\" in \"/var/mobile/Containers/Shared/AppGroup/$J/var/mobile/Documents\"|\"/var/containers/Bundle/Application/$J/var/mobile/Documents\") ;; *) echo 'Refusing: Documents path shape changed' >&2; exit 2;; esac; "
             + "if [ -L \"$D/Downloads\" ]; then echo 'Refusing: hidden Downloads is a symlink' >&2; exit 2; "
@@ -2179,7 +2484,8 @@ enum MinisDevEnvironmentInstaller {
         }
 
         progress(AppLocalized("Adapting v2 to use the RootFS-local Theos and dynamic RootHide output…"))
-        try adaptV2EntryPoint(at: stage.appendingPathComponent("v2/build-v2.py"))
+        try adaptV2EntryPoint(at: stage.appendingPathComponent("v2/build-v2.py"),
+                              hiddenDocuments: hiddenDocuments)
         try writeRootfsIntegrationGuide(at: stage)
 
         let marker = InstallMarker(schema: 1, markerId: Self.markerId, archiveSHA256: archiveSHA256,
@@ -2315,6 +2621,14 @@ enum MinisDevEnvironmentInstaller {
         return Data(hasher.finalize()).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Render a verified absolute path as a single-quoted Python literal. The
+    /// value was already validated to the strict jbroot shape, so this only
+    /// guards the quoting when a future path shape ever adds a character.
+    private static func pythonStringLiteral(_ value: String) -> String {
+        "'" + value.replacingOccurrences(of: "\\", with: "\\\\")
+                 .replacingOccurrences(of: "'", with: "\\'") + "'"
+    }
+
     private static func isSymlink(_ url: URL) -> Bool {
         var info = stat()
         guard lstat(url.path, &info) == 0 else { return false }
@@ -2359,8 +2673,18 @@ enum MinisDevEnvironmentInstaller {
     /// active RootHide `Downloads` path. Exact single-occurrence replacements
     /// make archive/version drift fail closed instead of silently deploying a
     /// partially adapted environment.
-    private static func adaptV2EntryPoint(at url: URL) throws {
+    private static func adaptV2EntryPoint(at url: URL, hiddenDocuments: String) throws {
         var source = try String(contentsOf: url, encoding: .utf8)
+        // The generated script may not repeat what this process already
+        // verified: it must receive the same directory the deployment was gated
+        // on, and refuse anything that is not that exact shape.
+        // Reuses the already-localized key so this hardening needs no new
+        // catalog entry: the failure means the path-discovery step produced a
+        // value that is not an active jbroot Documents directory.
+        guard hiddenDocuments.isEmpty
+                || rootHideDocumentsPath(fromResolvedPath: hiddenDocuments) == hiddenDocuments else {
+            throw InstallError.invalidPayload(AppLocalized("Active Documents does not resolve to a RootHide jbroot."))
+        }
         guard source.components(separatedBy: "import re\n").count == 2 else {
             throw InstallError.invalidPayload(AppLocalized("unexpected v2 script imports"))
         }
@@ -2386,6 +2710,12 @@ enum MinisDevEnvironmentInstaller {
         local_theos = (rootfs_environment / 'shared' / 'theos').resolve(strict=True)
         if not (local_theos / 'makefiles/common.mk').is_file():
             p.error('RootFS-local Theos/SDK is missing; redeploy MinisDev from Rootfs Management.')
+        root_hide_documents_shape = re.compile(r'/var/(?:mobile/Containers/Shared/AppGroup|containers/Bundle/Application)/\.jbroot-[A-Za-z0-9_-]+/var/mobile/Documents')
+        # Pinned at deployment time from the path the app verified; the shell
+        # still re-validates the shape and the directory itself.
+        provided_hidden_docs = '__MINIS_PINNED_HIDDEN_DOCS__'
+        if provided_hidden_docs and not root_hide_documents_shape.fullmatch(provided_hidden_docs):
+            p.error('Pinned RootHide Documents path is not an active jbroot Documents directory')
         ordinary_docs = Path('/var/mobile/Documents').resolve()
         system_docs = Path('/rootfs/private/var/mobile/Documents')
         for label, path in (('project', project), ('scratch parent', output_parent)):
@@ -2400,7 +2730,11 @@ enum MinisDevEnvironmentInstaller {
             p.error('Could not resolve the active Minis RootFS backing path on the device.')
         phone_root = device_linux_root + '/root/MinisDev'
         phone_theos = phone_root + '/shared/theos'
+        hidden_docs_env = shlex.quote('__MINIS_PINNED_HIDDEN_DOCS__')
         resolver = ('valid_jbroot() { case "$1" in .jbroot-*) id=${1#.jbroot-}; case "$id" in ""|*[!A-Za-z0-9_-]*) return 1;; esac;; *) return 1;; esac; }; '
+                    'valid_docs() { case "$1" in /var/mobile/Containers/Shared/AppGroup/.jbroot-*/var/mobile/Documents|/var/containers/Bundle/Application/.jbroot-*/var/mobile/Documents) return 0;; *) return 1;; esac; }; '
+                    'D=' + hidden_docs_env + '; '
+                    'if ! valid_docs "$D"; then '
                     'P=$(readlink -f /var/mobile/Documents); '
                     'case "$P" in '
                     '/rootfs/private/var/mobile/Containers/Shared/AppGroup/.jbroot-*/var/mobile/Documents) D=${P#/rootfs/private};; '
@@ -2409,6 +2743,8 @@ enum MinisDevEnvironmentInstaller {
                     '/var/containers/Bundle/Application/.jbroot-*/var/mobile/Documents) D=$P;; '
                     '*) echo "Refusing: Documents does not resolve into RootHide jbroot" >&2; exit 1;; '
                     'esac; '
+                    'fi; '
+                    'test -d "$D" || { echo "Refusing: RootHide Documents is not a directory" >&2; exit 1; }; '
                     'J=${D%/var/mobile/Documents}; J=${J##*/}; valid_jbroot "$J" || { echo "Refusing: invalid RootHide jbroot component" >&2; exit 1; }; '
                     'case "$D" in "/var/mobile/Containers/Shared/AppGroup/$J/var/mobile/Documents"|"/var/containers/Bundle/Application/$J/var/mobile/Documents") :;; '
                     '*) echo "Refusing: Documents path shape changed" >&2; exit 1;; esac; '
@@ -2478,7 +2814,18 @@ enum MinisDevEnvironmentInstaller {
             throw InstallError.invalidPayload(AppLocalized("v2 device environment export was not recognized"))
         }
         source = source.replacingOccurrences(of: uidEnvNeedle,
-                                             with: uidEnvNeedle + "                   MINIS_DEVICE_UID=device_uid,\n")
+                                             with: uidEnvNeedle
+                                             + "                   MINIS_DEVICE_UID=device_uid,\n")
+
+        // Pin the exact, already-verified Documents path into the generated
+        // script instead of letting it re-discover one at build time. Both the
+        // v2 resolver and the final package re-check use this single value, so
+        // the destination cannot silently drift away from what was verified.
+        let pinnedNeedle = "'__MINIS_PINNED_HIDDEN_DOCS__'"
+        guard source.components(separatedBy: pinnedNeedle).count == 3 else {
+            throw InstallError.invalidPayload(AppLocalized("v2 path-discovery block was not recognized"))
+        }
+        source = source.replacingOccurrences(of: pinnedNeedle, with: pythonStringLiteral(hiddenDocuments))
 
         let toolNeedle = """
                 with tarfile.open(bundle) as archive:
@@ -2520,18 +2867,38 @@ enum MinisDevEnvironmentInstaller {
                 commands = [
                     'set -eu',
                     'valid_jbroot() { case "$1" in .jbroot-*) id=${1#.jbroot-}; case "$id" in ""|*[!A-Za-z0-9_-]*) return 1;; esac;; *) return 1;; esac; }',
+                    'valid_docs() { case "$1" in /var/mobile/Containers/Shared/AppGroup/.jbroot-*/var/mobile/Documents|/var/containers/Bundle/Application/.jbroot-*/var/mobile/Documents) return 0;; *) return 1;; esac; }',
                     'D=' + shlex.quote(phone_downloads),
+                    # The pinned destination comes from the deployment that this
+                    # process verified, so it must still be an active jbroot
+                    # Documents directory, not an ordinary one.
+                    'DOCS=${D%/Downloads}',
+                    'valid_docs "$DOCS" || { echo "Refusing: pinned delivery path is not a RootHide jbroot Documents directory" >&2; exit 4; }',
                     'P=$(readlink -f /var/mobile/Documents)',
                     'case "$P" in '
                     '/rootfs/private/var/mobile/Containers/Shared/AppGroup/.jbroot-*/var/mobile/Documents) P=${P#/rootfs/private};; '
                     '/var/mobile/Containers/Shared/AppGroup/.jbroot-*/var/mobile/Documents) :;; '
                     '/rootfs/private/var/containers/Bundle/Application/.jbroot-*/var/mobile/Documents) P=${P#/rootfs/private};; '
                     '/var/containers/Bundle/Application/.jbroot-*/var/mobile/Documents) :;; '
-                    '*) echo "Refusing: active Documents no longer resolves into RootHide jbroot" >&2; exit 4;; esac',
+                    # The shell may still see plain system Documents even when the
+                    # app verified a hidden jbroot copy; the pinned destination
+                    # below is re-validated on its own, so that case is not an error.
+                    '/var/mobile/Documents|/private/var/mobile/Documents|/rootfs/private/var/mobile/Documents) :;; '
+                    '*) echo "Refusing: active Documents is neither RootHide jbroot nor plain system Documents" >&2; exit 4;; esac',
                     'J=${P%/var/mobile/Documents}; J=${J##*/}; valid_jbroot "$J" || { echo "Refusing: invalid RootHide jbroot component" >&2; exit 4; }',
                     'case "$P" in "/var/mobile/Containers/Shared/AppGroup/$J/var/mobile/Documents"|"/var/containers/Bundle/Application/$J/var/mobile/Documents") :;; '
+                    '/var/mobile/Documents|/private/var/mobile/Documents|/rootfs/private/var/mobile/Documents) :;; '
                     '*) echo "Refusing: active Documents path shape changed" >&2; exit 4;; esac',
-                    'test "$P/Downloads" = "$D"',
+                    # A jailbreak shell that does resolve a hidden root must
+                    # resolve exactly the directory this build delivers into, so
+                    # the package never lands in a jbroot other than the active
+                    # one. Plain system Documents is exempt because the pinned
+                    # jbroot destination above is already shape-validated.
+                    'case "$P" in '
+                    '/var/mobile/Containers/Shared/AppGroup/.jbroot-*/var/mobile/Documents|/var/containers/Bundle/Application/.jbroot-*/var/mobile/Documents) '
+                    'test "$P/Downloads" = "$D" || { echo "Refusing: delivery path is not the active RootHide Downloads" >&2; exit 4; };; '
+                    '/var/mobile/Documents|/private/var/mobile/Documents|/rootfs/private/var/mobile/Documents) :;; '
+                    '*) echo "Refusing: active RootHide Documents changed since deployment" >&2; exit 4;; esac',
                     'test -d "$D" && test ! -L "$D" && test -w "$D"',
                 ]
         """#

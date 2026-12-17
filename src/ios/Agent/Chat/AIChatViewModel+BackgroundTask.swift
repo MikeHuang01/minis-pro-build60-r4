@@ -3,6 +3,53 @@ import UIKit
 
 private let logger = AppLogger(category: "AIChatVM")
 
+// A cancellation-safe, one-shot handoff for agent-loop pauses. Cancellation
+// handlers run synchronously off actor, so the continuation itself must be
+// independently resumable without first hopping to MainActor.
+final class AgentWaitContinuation: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Void, Never>?
+    private var completed = false
+
+    func wait() async {
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                lock.lock()
+                if completed {
+                    lock.unlock()
+                    continuation.resume()
+                } else {
+                    self.continuation = continuation
+                    lock.unlock()
+                }
+            }
+        } onCancel: {
+            self.resume()
+        }
+    }
+
+    @discardableResult
+    func resume() -> Bool {
+        lock.lock()
+        guard !completed else { lock.unlock(); return false }
+        completed = true
+        let continuation = self.continuation
+        self.continuation = nil
+        lock.unlock()
+        continuation?.resume()
+        return true
+    }
+}
+
+/// Pure state predicate shared by the foreground watchdog and standalone tests.
+enum AgentLoopWaitRecovery {
+    static func shouldReleaseForegroundWait(backgroundSuspended: Bool,
+                                            enhancedBackground: Bool,
+                                            appIsBackground: Bool) -> Bool {
+        !backgroundSuspended || enhancedBackground || !appIsBackground
+    }
+}
+
 // BEGIN AgentBackgroundTaskSlot
 /// A VM owns one run at a time. UIKit and the notification task can outlive
 /// that run; each captures the *grant object*, never the VM's next identifier.
@@ -642,14 +689,21 @@ extension AIChatViewModel {
     /// the app returns to the foreground, then re-registers a background task
     /// so the next iteration can proceed.
     func waitIfBackgroundSuspended() async {
-        // If enhanced background keep-alive is active, skip suspension entirely
-        if BackgroundKeepAliveManager.shared.enhancedBackgroundEffective { return }
+        let enhancedBackground = BackgroundKeepAliveManager.shared.enhancedBackgroundEffective
+        // If enhanced background keep-alive became effective during the wait,
+        // the watchdog below will clear the stale suspension and release it.
+        if enhancedBackground {
+            backgroundSuspended = false
+            return
+        }
         guard backgroundSuspended else { return }
+        guard !Task.isCancelled else { return }
 
-        // If the app is already in the foreground (user returned before we got here),
-        // just clear the flag, re-register background task, and continue.
-        if UIApplication.shared.applicationState == .active {
-            logger.info("[Background] App already active — resuming immediately")
+        // A foreground transition can be between .inactive and .active here.
+        // Only .background is a reason to park; both entry states are checked
+        // again after observers are installed to close the missed-notification gap.
+        if UIApplication.shared.applicationState != .background {
+            logger.info("[ContinuationDiag] foreground wait skipped: appState=\(Self.diagAppStateName())")
             backgroundSuspended = false
             beginBackgroundProcessing()
             return
@@ -666,61 +720,133 @@ extension AIChatViewModel {
         let diagStart = Date()
         logger.info("[ContinuationDiag] entering wait for backgroundSuspended at \(Self.diagTimestamp(diagStart)) session=\(self.sessionId ?? "nil") appState=\(Self.diagAppStateName())")
 
-        // Listen for foreground notification to resume
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            self.foregroundContinuation = continuation
-            self.foregroundObserver = NotificationCenter.default.addObserver(
-                forName: UIApplication.willEnterForegroundNotification,
-                object: nil,
-                queue: .main
-            ) { [weak self] _ in
-                guard let self else { return }
-                logger.info("[Background] Foreground notification — resuming agent loop")
-                self.backgroundSuspended = false
-                // Re-register a background task for the continued work
-                self.beginBackgroundProcessing()
-                if let c = self.foregroundContinuation {
-                    self.foregroundContinuation = nil
-                    c.resume()
-                }
-                if let obs = self.foregroundObserver {
-                    NotificationCenter.default.removeObserver(obs)
-                    self.foregroundObserver = nil
-                }
-            }
-            // [T-ios-bgresume-registration-race] The `.active` early-return
-            // above and this observer leave a gap: if the loop reaches here
-            // during the inactive window of a foreground transition
-            // (willEnterForeground already delivered, didBecomeActive not
-            // yet), the notification this observer waits for has ALREADY
-            // fired and never repeats this cycle — the continuation would
-            // park forever and the loop silently dies mid-run with no
-            // error and no resume affordance. Re-check AFTER registration
-            // (same main-thread turn, so no notification can interleave):
-            // any state other than .background means we may have missed the
-            // signal — resume through the same idempotent drain the
-            // observer uses.
-            if UIApplication.shared.applicationState != .background {
-                logger.warning("[Background] App left .background before observer registration — resuming immediately (missed willEnterForeground)")
-                self.backgroundSuspended = false
-                self.beginBackgroundProcessing()
-                if let c = self.foregroundContinuation {
-                    self.foregroundContinuation = nil
-                    c.resume()
-                }
-                if let obs = self.foregroundObserver {
-                    NotificationCenter.default.removeObserver(obs)
-                    self.foregroundObserver = nil
-                }
+        let waitId = UUID()
+        let gate = AgentWaitContinuation()
+        installForegroundWait(id: waitId, gate: gate)
+        await withTaskCancellationHandler {
+            await gate.wait()
+        } onCancel: { [weak self] in
+            // The gate resumes synchronously. Actor cleanup is scheduled
+            // separately so cancellation never depends on a UI notification.
+            Task { @MainActor [weak self] in
+                self?.finishForegroundWait(id: waitId, reason: "task-cancelled", rearm: false)
             }
         }
-        logger.info("[ContinuationDiag] resumed backgroundSuspended after \(Int(Date().timeIntervalSince(diagStart) * 1000))ms appState=\(Self.diagAppStateName())")
+        logger.info("[ContinuationDiag] foreground wait returned id=\(waitId.uuidString.prefix(8)) cancelled=\(Task.isCancelled) appState=\(Self.diagAppStateName())")
+    }
+
+    @MainActor
+    private func installForegroundWait(id: UUID, gate: AgentWaitContinuation) {
+        foregroundWaitId = id
+        foregroundContinuation = gate
+        guard !Task.isCancelled,
+              backgroundSuspended,
+              !BackgroundKeepAliveManager.shared.enhancedBackgroundEffective,
+              UIApplication.shared.applicationState == .background else {
+            finishForegroundWait(id: id, reason: "pre-registration-state-check", rearm: !Task.isCancelled)
+            return
+        }
+        logger.info("[ContinuationDiag] foreground wait registered id=\(id.uuidString.prefix(8)) appState=\(Self.diagAppStateName())")
+
+        // willEnterForeground can already have passed by the time a delayed
+        // tool returns. didBecomeActive plus the watchdog independently recover
+        // that race and the inactive→active path (Control Center, interruptions).
+        let resumeIfForeground: (Notification) -> Void = { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.foregroundWaitId == id,
+                      UIApplication.shared.applicationState != .background else { return }
+                self.finishForegroundWait(id: id, reason: "foreground-notification", rearm: true)
+            }
+        }
+        foregroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.willEnterForegroundNotification,
+            object: nil,
+            queue: .main,
+            using: resumeIfForeground)
+        foregroundActiveObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main,
+            using: resumeIfForeground)
+
+        // MainActor registration is synchronous. Re-read state after both
+        // observers are live; no notification can slip between this and setup.
+        if AgentLoopWaitRecovery.shouldReleaseForegroundWait(
+            backgroundSuspended: backgroundSuspended,
+            enhancedBackground: BackgroundKeepAliveManager.shared.enhancedBackgroundEffective,
+            appIsBackground: UIApplication.shared.applicationState == .background) {
+            finishForegroundWait(id: id, reason: "post-registration-state-check", rearm: !Task.isCancelled)
+            return
+        }
+
+        foregroundWatchdogTask?.cancel()
+        foregroundWatchdogTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { return }
+                guard let self, self.foregroundWaitId == id else { return }
+                let appIsBackground = UIApplication.shared.applicationState == .background
+                let shouldRelease = AgentLoopWaitRecovery.shouldReleaseForegroundWait(
+                    backgroundSuspended: self.backgroundSuspended,
+                    enhancedBackground: BackgroundKeepAliveManager.shared.enhancedBackgroundEffective,
+                    appIsBackground: appIsBackground)
+                logger.info("[ContinuationDiag] foreground watchdog id=\(id.uuidString.prefix(8)) appState=\(Self.diagAppStateName()) suspended=\(self.backgroundSuspended) release=\(shouldRelease)")
+                guard shouldRelease else { continue }
+                self.finishForegroundWait(id: id, reason: "foreground-watchdog", rearm: !Task.isCancelled && !appIsBackground)
+                return
+            }
+        }
+
+        // Re-check after the watchdog is installed as a final registration
+        // fence. This is also the fallback if UIKit delivered a transition
+        // before observer callbacks were scheduled on the main queue.
+        if UIApplication.shared.applicationState != .background
+            || !backgroundSuspended
+            || BackgroundKeepAliveManager.shared.enhancedBackgroundEffective {
+            finishForegroundWait(id: id, reason: "watchdog-registration-state-check", rearm: !Task.isCancelled)
+        }
+    }
+
+    @MainActor
+    private func finishForegroundWait(id: UUID, reason: String, rearm: Bool) {
+        guard foregroundWaitId == id else { return }
+        foregroundWaitId = nil
+        let gate = foregroundContinuation
+        foregroundContinuation = nil
+        backgroundSuspended = false
+        foregroundWatchdogTask?.cancel()
+        foregroundWatchdogTask = nil
+        if let observer = foregroundObserver { NotificationCenter.default.removeObserver(observer) }
+        if let observer = foregroundActiveObserver { NotificationCenter.default.removeObserver(observer) }
+        foregroundObserver = nil
+        foregroundActiveObserver = nil
+        logger.info("[ContinuationDiag] foreground wait settled id=\(id.uuidString.prefix(8)) reason=\(reason) appState=\(Self.diagAppStateName()) rearm=\(rearm)")
+        _ = gate?.resume()
+        if rearm, !Task.isCancelled, UIApplication.shared.applicationState != .background {
+            beginBackgroundProcessing()
+        }
+    }
+
+    @MainActor
+    private func cancelForegroundWait() {
+        if let id = foregroundWaitId {
+            finishForegroundWait(id: id, reason: "cancel", rearm: false)
+        } else {
+            foregroundWatchdogTask?.cancel()
+            foregroundWatchdogTask = nil
+            if let observer = foregroundObserver { NotificationCenter.default.removeObserver(observer) }
+            if let observer = foregroundActiveObserver { NotificationCenter.default.removeObserver(observer) }
+            foregroundObserver = nil
+            foregroundActiveObserver = nil
+            foregroundContinuation?.resume()
+            foregroundContinuation = nil
+        }
     }
 
     /// Pauses the agent loop when the user activates browser takeover.
     /// The loop suspends here until the user dismisses the browser sheet.
     func waitIfBrowserTakeover() async {
         guard browserTakeoverActive else { return }
+        guard !Task.isCancelled else { return }
         logger.info("[Takeover] Agent loop pausing for browser takeover")
         // [ContinuationDiag] (#181) This continuation has no timeout — if it is
         // never resumed the agent loop parks here forever and the user sees a
@@ -728,8 +854,25 @@ extension AIChatViewModel {
         // the signature of candidate 1 (continuation deadlock).
         let diagStart = Date()
         logger.info("[ContinuationDiag] entering wait for browserTakeover at \(Self.diagTimestamp(diagStart)) session=\(self.sessionId ?? "nil")")
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            self.takeoverContinuation = continuation
+        let waitId = UUID()
+        let gate = AgentWaitContinuation()
+        takeoverWaitId = waitId
+        takeoverContinuation = gate
+        // Close the state-change-before-registration gap (resume may run just
+        // before this wait is installed).
+        if !browserTakeoverActive {
+            finishBrowserTakeoverWait(id: waitId, reason: "state-already-released")
+        }
+        await withTaskCancellationHandler {
+            await gate.wait()
+        } onCancel: { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.finishBrowserTakeoverWait(id: waitId, reason: "task-cancelled")
+            }
+        }
+        guard !Task.isCancelled else {
+            logger.info("[ContinuationDiag] browserTakeover cancelled id=\(waitId.uuidString.prefix(8)); screenshot skipped")
+            return
         }
         logger.info("[ContinuationDiag] resumed browserTakeover after \(Int(Date().timeIntervalSince(diagStart) * 1000))ms")
         logger.info("[Takeover] Agent loop resumed from browser takeover")
@@ -764,23 +907,7 @@ extension AIChatViewModel {
     /// Returns a fresh screenshot result after the user finishes, or nil on timeout.
     func waitForMidActionTakeover() async -> BrowserActionResult? {
         logger.info("[Takeover] Mid-action: pausing browser action for user takeover")
-
-        // Start 5-minute timeout
-        let timeoutTask = Task {
-            try? await Task.sleep(nanoseconds: 5 * 60 * 1_000_000_000)
-            guard !Task.isCancelled else { return }
-            await MainActor.run {
-                logger.info("[Takeover] Mid-action takeover timed out after 5 minutes")
-                self.browserTakeoverActive = false
-                if let c = self.midActionTakeoverContinuation {
-                    self.midActionTakeoverContinuation = nil
-                    c.resume()
-                }
-            }
-        }
-        self.takeoverTimeoutTask = timeoutTask
-
-        // Suspend until the user finishes or timeout fires
+        // Suspend until the user finishes or the per-wait timeout fires.
         // [ContinuationDiag] (#181) This one DOES have a 5-minute timeout, so it
         // should always produce a matching "resumed" line. If a stall shows this
         // entering-without-resumed, the timeout task itself failed to fire —
@@ -788,17 +915,33 @@ extension AIChatViewModel {
         // than a plain deadlock.
         let diagStart = Date()
         logger.info("[ContinuationDiag] entering wait for midActionTakeover at \(Self.diagTimestamp(diagStart)) session=\(self.sessionId ?? "nil")")
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            self.midActionTakeoverContinuation = continuation
+        let waitId = UUID()
+        let gate = AgentWaitContinuation()
+        midActionTakeoverContinuations[waitId] = gate
+        if !browserTakeoverActive { gate.resume() }
+        let timeoutTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(nanoseconds: 5 * 60 * 1_000_000_000) } catch { return }
+            guard let self, self.midActionTakeoverContinuations[waitId] === gate else { return }
+            logger.info("[Takeover] Mid-action takeover timed out after 5 minutes wait=\(waitId.uuidString.prefix(8))")
+            self.resumeFromBrowserTakeover()
         }
-        logger.info("[ContinuationDiag] resumed midActionTakeover after \(Int(Date().timeIntervalSince(diagStart) * 1000))ms")
+        midActionTakeoverTimeoutTasks[waitId] = timeoutTask
+        await withTaskCancellationHandler {
+            await gate.wait()
+        } onCancel: { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.finishMidActionTakeoverWait(id: waitId, reason: "task-cancelled")
+            }
+        }
+        finishMidActionTakeoverWait(id: waitId, reason: "returned")
+        logger.info("[ContinuationDiag] resumed midActionTakeover id=\(waitId.uuidString.prefix(8)) after \(Int(Date().timeIntervalSince(diagStart) * 1000))ms")
 
-        // Clean up timeout — if cancel() is a no-op, the timeout already fired
-        let timedOut = timeoutTask.isCancelled == false
-        timeoutTask.cancel()
-        self.takeoverTimeoutTask = nil
+        guard !Task.isCancelled else {
+            logger.info("[ContinuationDiag] midActionTakeover cancelled; screenshot skipped")
+            return nil
+        }
 
-        logger.info("[Takeover] Mid-action: resumed (timedOut=\(timedOut))")
+        logger.info("[Takeover] Mid-action: resumed")
 
         // Take a fresh screenshot so the agent sees the user's changes
         let screenshotInput = BrowserActionInput(
@@ -815,18 +958,41 @@ extension AIChatViewModel {
     /// Called when the user dismisses the browser takeover sheet.
     func resumeFromBrowserTakeover() {
         browserTakeoverActive = false
-        // Cancel mid-action timeout
-        takeoverTimeoutTask?.cancel()
-        takeoverTimeoutTask = nil
-        // Resume mid-action continuation if active
-        if let c = midActionTakeoverContinuation {
-            midActionTakeoverContinuation = nil
-            c.resume()
+        // Resume every in-flight browser tool pause. Browser tool calls may
+        // share a batch, so one singleton continuation would strand siblings.
+        for id in Array(midActionTakeoverContinuations.keys) {
+            finishMidActionTakeoverWait(id: id, reason: "takeover-dismissed")
         }
         // Resume between-turn continuation if active
-        if let c = takeoverContinuation {
-            takeoverContinuation = nil
-            c.resume()
+        if let id = takeoverWaitId { finishBrowserTakeoverWait(id: id, reason: "takeover-dismissed") }
+    }
+
+    @MainActor
+    private func finishBrowserTakeoverWait(id: UUID, reason: String) {
+        guard takeoverWaitId == id else { return }
+        takeoverWaitId = nil
+        let gate = takeoverContinuation
+        takeoverContinuation = nil
+        logger.info("[ContinuationDiag] browserTakeover settled id=\(id.uuidString.prefix(8)) reason=\(reason) active=\(browserTakeoverActive)")
+        _ = gate?.resume()
+    }
+
+    @MainActor
+    private func finishMidActionTakeoverWait(id: UUID, reason: String) {
+        guard let gate = midActionTakeoverContinuations.removeValue(forKey: id) else { return }
+        midActionTakeoverTimeoutTasks.removeValue(forKey: id)?.cancel()
+        logger.info("[ContinuationDiag] midActionTakeover settled id=\(id.uuidString.prefix(8)) reason=\(reason) active=\(browserTakeoverActive) remaining=\(midActionTakeoverContinuations.count)")
+        _ = gate.resume()
+    }
+
+    @MainActor
+    func cancelAgentLoopWaits() {
+        backgroundSuspended = false
+        cancelForegroundWait()
+        browserTakeoverActive = false
+        if let id = takeoverWaitId { finishBrowserTakeoverWait(id: id, reason: "cancel") }
+        for id in Array(midActionTakeoverContinuations.keys) {
+            finishMidActionTakeoverWait(id: id, reason: "cancel")
         }
     }
 

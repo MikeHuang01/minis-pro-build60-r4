@@ -116,8 +116,8 @@ check("RootHide Downloads must be a writable real directory; symlinks are refuse
       && rootfs.contains("test ! -L "))
 check("v2 re-resolves active RootHide Downloads immediately before package upload",
       rootfs.contains("v2 final package transfer block was not recognized")
-      && rootfs.contains("test \"$P/Downloads\" = \"$D\"")
-      && rootfs.contains("test -d \"$D\" && test ! -L \"$D\" && test -w \"$D\""))
+        && rootfs.contains("test \"$P/Downloads\" = \"$D\"")
+        && rootfs.contains("test -d \"$D\" && test ! -L \"$D\" && test -w \"$D\""))
 check("deployment UI offers Files import and HTTPS download, separately from AOJIT",
       view.contains("Choose MinisDevOfflineKit.tar.gz from Files")
       && view.contains("URLSessionDownloadDelegate")
@@ -175,6 +175,8 @@ check("outer environment ZIP import extracts exactly one MinisDevOfflineKit.tar.
        && rootfs.contains("ZIP payload path or contents are invalid"))
 check("RootfsManager exposes read-only RootHide status and archive-import wrappers",
         rootfs.contains("static func minisDevRootHideDocumentsState()")
+         && rootfs.contains("static func minisDevRootHideDocumentsDiagnostic() -> String")
+         && rootfs.contains("MinisDevEnvironmentInstaller.rootHideDocumentsDiagnostic()")
          && !rootfs.contains("static func removeMinisDevRootHideDocuments")
          && rootfs.contains("static func prepareMinisDevImportedArchive(from sourceURL: URL, to destinationURL: URL)"))
 check("ZIP import streams stored and deflated payloads without allocating the whole kit",
@@ -182,6 +184,36 @@ check("ZIP import streams stored and deflated payloads without allocating the wh
         && rootfs.contains("while remaining > 0")
         && rootfs.contains("inflateEntry(from: fileHandle, compressedSize: entry.compressedSize,")
         && rootfs.contains("expectedSize: entry.uncompressedSize, to: sink)"))
+
+// [T-roothide-documents-discovery] Deployment must not re-decide the RootHide
+// destination on its own. The state that gates the deployment, the directory
+// handed to the device shell, and the path pinned into the generated v2 script
+// all come from one resolution, so they cannot disagree.
+check("deployment resolves the hidden Documents directory exactly once",
+       rootfs.contains("let hiddenResolution = rootHideDocumentsResolution()")
+       && rootfs.contains("switch rootHideDocumentsState(resolution: hiddenResolution) {")
+       && rootfs.contains("let hiddenDocuments = hiddenResolution.documentsPath ?? \"\""))
+check("device-shell Downloads preflight consumes the resolved path and re-validates it",
+       rootfs.contains("valid_docs() { case \"$1\" in /var/mobile/Containers/Shared/AppGroup/.jbroot-*/var/mobile/Documents|/var/containers/Bundle/Application/.jbroot-*/var/mobile/Documents) return 0;; *) return 1;; esac; }; ")
+       && rootfs.contains("+ \"D='\\(hiddenDocuments)'; \"")
+       && rootfs.contains("+ \"if ! valid_docs \\\"$D\\\"; then \"")
+       && rootfs.contains("+ \"[ -d \\\"$D\\\" ] || { echo 'Refusing: RootHide Documents is not a directory' >&2; exit 2; }; \""))
+check("generated v2 pin is shape-checked before it is written",
+       rootfs.contains("private static func adaptV2EntryPoint(at url: URL, hiddenDocuments: String) throws {")
+       && rootfs.contains("guard hiddenDocuments.isEmpty")
+       && rootfs.contains("|| rootHideDocumentsPath(fromResolvedPath: hiddenDocuments) == hiddenDocuments else {")
+       && rootfs.contains("RootHide Documents path is not an active jbroot Documents directory"))
+check("generated v2 resolver and delivery re-check share the one pinned path",
+       rootfs.contains("let pinnedNeedle = \"'__MINIS_PINNED_HIDDEN_DOCS__'\"")
+       && rootfs.contains("guard source.components(separatedBy: pinnedNeedle).count == 3 else {")
+       && rootfs.contains("source = source.replacingOccurrences(of: pinnedNeedle, with: pythonStringLiteral(hiddenDocuments))")
+       && rootfs.contains("'valid_docs \"$DOCS\" || { echo \"Refusing: pinned delivery path is not a RootHide jbroot Documents directory\" >&2; exit 4; }'")
+       && rootfs.contains("test \"$P/Downloads\" = \"$D\" || { echo \"Refusing: delivery path is not the active RootHide Downloads\" >&2; exit 4; }")
+       && rootfs.contains("private static func pythonStringLiteral(_ value: String) -> String {"))
+check("v2 never inherits a destination from the ambient environment",
+       !rootfs.contains("MINIS_HIDDEN_DOCUMENTS=os.environ.get")
+       && !rootfs.contains("provided_hidden_docs = os.environ.get"))
+
 
 func sourceSection(_ text: String, from start: String, until end: String) -> String? {
     guard let startRange = text.range(of: start),

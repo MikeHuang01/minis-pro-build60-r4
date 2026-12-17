@@ -109,9 +109,8 @@ extension AIChatView {
                 modelCapsuleButton
             } else {
                 slashMenuButton
-                // [T-composer-thinking-strength] Right where the user asked for
-                // it: beside the "/" button, always visible, one tap from any
-                // level.
+                // [T-composer-thinking-strength] Beside "/" in the ordinary
+                // text-entry row; voice/edit layouts keep their existing width.
                 thinkingStrengthButton
             }
             if vm.editingMessageIndex != nil { editExitButton }
@@ -145,19 +144,41 @@ extension AIChatView {
     ///    composer's four fixed buttons already fill a 320pt row, and clipping
     ///    is worse than hiding. `/thinking` stays available in both states.
     ///
-    /// The closure captures only `vm` (a class reference), never this view: the
-    /// same rule the composer's other callbacks follow, for
-    /// [T-ios-crash-objectdestroy-composer-uaf] reasons.
+    /// The action captures only the sheet Binding, never this view; the sheet
+    /// selection callback captures the VM class and that Binding. This follows
+    /// the composer's [T-ios-crash-objectdestroy-composer-uaf] safety rule.
     @ViewBuilder
     var thinkingStrengthButton: some View {
+        let sheetPresented = $showComposerThinkingSheet
         if !voiceInputActive, vm.editingMessageIndex == nil {
             ThinkingStrengthButton(
                 levels: vm.availableThinkingLevels,
                 current: vm.currentThinkingLevel,
                 supported: vm.currentModelSupportsReasoning,
-                onSelect: { [vm] level in vm.setThinkingLevel(level) }
+                onOpen: { sheetPresented.wrappedValue = true }
             )
         }
+    }
+
+    /// Page-level host, independent of both the attachment dialog and the
+    /// navigation toolbar. Every supported iOS version uses the same native
+    /// grouped picker — never the blue-text confirmation/action sheet.
+    var composerThinkingSheetHost: some View {
+        let sheetPresented = $showComposerThinkingSheet
+        Color.clear
+            .frame(width: 0, height: 0)
+            .sheet(isPresented: sheetPresented) {
+                ThinkingLevelSheetView(
+                    currentLevel: vm.currentThinkingLevel,
+                    availableLevels: vm.availableThinkingLevels,
+                    usesComposerStyle: true,
+                    onSelect: { [vm, sheetPresented] level in
+                        vm.setThinkingLevel(level)
+                        sheetPresented.wrappedValue = false
+                    }
+                )
+                .compatDetents([.medium, .large])
+            }
     }
 
     /// [T-ios-de-voice-toolbar] Fixed controls in `inputBottomRow`: two 34pt

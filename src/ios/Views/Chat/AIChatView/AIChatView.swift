@@ -21,7 +21,7 @@
 //        TrailingMenu       the "..." menu, share picker, New Chat from the
 //                           menu, Force Sync / Force Pull
 //        NavigationTitle    principal toolbar content: title, model selector,
-//                           speed tier / fast mode gates, thinking badge, and
+//                           speed tier / fast mode gates, and
 //                           the session title snapshot
 //        Banners            kernel boot overlay, top banners (scheduled task,
 //                           error, notice), error card, DEBUG fork banner
@@ -400,7 +400,8 @@ struct AIChatView: View {
     /// True while unsent share-extension content is in the input bar.
     @State var hasInjectedShareContent = false
     @State var showModelPicker = false
-    @State var showThinkingLevelSheet = false
+    /// [T-composer-thinking-strength] The composer's grouped thinking picker.
+    @State var showComposerThinkingSheet = false
     /// [T-composer-model-capsule] The composer's quick model sheet.
     @State var showComposerModelSheet = false
     @AppStorage(ComposerStyle.key) var composerStyleRaw: String = ComposerStyle.classic.rawValue
@@ -1297,7 +1298,7 @@ struct AIChatView: View {
                 }
             )
         }
-        .background(thinkingLevelSheetHost)
+        .background(composerThinkingSheetHost)
         .background(composerModelSheetHost)
         .compatPhotoPicker(isPresented: $showPhotoPicker, selection: $selectedPhotoItems,
                       maxSelectionCount: 50, matching: .any(of: [.images, .videos]))

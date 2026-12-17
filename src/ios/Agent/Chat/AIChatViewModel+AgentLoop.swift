@@ -2363,6 +2363,12 @@ extension AIChatViewModel {
 
             // If the user activated browser takeover, pause until they're done.
             await waitIfBrowserTakeover()
+            // A Stop can release either pause gate to propagate cancellation.
+            // Check before deciding to break/continue: otherwise an endTurn
+            // path could mark a stopped run successful after the continuation
+            // was deliberately resumed by cancel(). Tool results above are
+            // already committed, so this never replays a non-idempotent tool.
+            try Task.checkCancellation()
 
             // If stop reason was end_turn (not tool_use), break
             if stopReason != .toolUse {

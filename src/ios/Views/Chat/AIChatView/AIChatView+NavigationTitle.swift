@@ -4,7 +4,7 @@
 //
 //  AIChatView, navigation title: the principal toolbar content hosted by
 //  ChatToolbarHost and its equatable keys, the title / model selector view,
-//  speed tier and fast-mode availability, the thinking-level badge, and the
+//  speed tier and fast-mode availability, and the
 //  session title snapshot used by the title pill.
 //
 //  Map of the AIChatView files: AIChatView/AIChatView.swift.
@@ -163,9 +163,11 @@ extension AIChatView {
             resolvedText: resolved.map { "\($0.providerLabel) · \($0.modelName)" },
             hasBinding: vm.sessionId != nil && configStore.binding(for: vm.sessionId!) != nil,
             hasProviders: !configStore.instances.isEmpty,
-            showThinkingBadge: !vm.availableThinkingLevels.isEmpty
-                && (vm.currentThinkingLevel.isEnabled || vm.currentModelSupportsReasoning),
-            thinkingLevelName: vm.currentThinkingLevel.displayName,
+            // The toolbar key still carries these legacy fields; thinking is
+            // now shown/changed only in the composer, so it cannot invalidate
+            // the navigation toolbar when the level changes.
+            showThinkingBadge: false,
+            thinkingLevelName: "",
             fallbackTrigger: vm.fallbackTrigger,
             fallbackPulse: fallbackPulseOpacity,
             titleLocked: titleIsVisuallyLocked,
@@ -367,13 +369,9 @@ extension AIChatView {
                 // extra line (navbar height is tight).
                 HStack(spacing: 4) {
                     if let detail = resolved {
-                        // Row 2: "provider · model" + the thinking-level badge as a
-                        // SEPARATE tappable sibling (not nested in the model-picker
-                        // Button) so the badge opens ThinkingLevelSheetView while the
-                        // text still opens the model picker — mirroring how row 1's
-                        // model-name Button and badge were laid out. The model name
-                        // truncates first (layoutPriority(-1) + lineLimit(1)); the
-                        // badge keeps its intrinsic size and always shows in full.
+                        // Preserve the resolved provider/model picker and speed
+                        // indicator. The duplicate thinking-level entry belongs
+                        // in the composer, not the navigation title.
                         HStack(spacing: 4) {
                             // [T-codex-fast-mode] Speed badge in front of the resolved
                             // model line (row 3) while a faster tier applies.
@@ -426,27 +424,6 @@ extension AIChatView {
                                     .layoutPriority(-1)
                             }
                             .buttonStyle(.plain)
-                            // Show the badge whenever thinking is enabled, and ALSO
-                            // when it's Off but the active model supports deep
-                            // thinking — the icon + "Off" pill is then a discoverable
-                            // entry point for turning it on (tap opens the level
-                            // sheet). The Off pill is gated on
-                            // `currentModelSupportsReasoning` so non-reasoning models
-                            // don't grow a dead toggle; an enabled level still shows
-                            // unconditionally (user may have opted in on an
-                            // unknown-capability model).
-                            if !vm.availableThinkingLevels.isEmpty,
-                               vm.currentThinkingLevel.isEnabled || vm.currentModelSupportsReasoning {
-                                thinkingLevelBadge
-                                    .fixedSize()
-                                    // Match the model-name line's descender
-                                    // clearance so the badge sits on the same
-                                    // baseline band and isn't clipped at the
-                                    // navbar's bottom cutoff.
-                                    // [T-navbar-title-model-gap] Match the
-                                    // provider text's legacy clearance.
-                                    .padding(.bottom, legacyLayout ? 1 : 4)
-                            }
                         }
                     }
                     environmentTag
@@ -531,55 +508,6 @@ extension AIChatView {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(LKey(AppLocalized("Runtime environment", comment: "VoiceOver label for the environment tag under the chat title"))))
             .accessibilityValue(Text(info.shortLabel))
-    }
-
-    @ViewBuilder
-    private var thinkingLevelBadge: some View {
-        let level = vm.currentThinkingLevel
-        // Sits on nav-bar row 2 (the 9pt "provider · model" line). Kept a
-        // touch smaller than that text (8pt / 6px icon) so it stays the most
-        // compact label in the title and never larger than the "is thinking…"
-        // intensity pill in the message list.
-        //
-        // Also rendered when the level is Off (reasoning-capable model with
-        // thinking disabled): the pill then reads icon + "Off" as a tap target
-        // for enabling deep thinking. Dim the icon in that state — matches the
-        // 0.4 Off-row convention in ThinkingLevelSheetView.
-        HStack(spacing: 2) {
-            Image("ThinkingIcon")
-                .resizable()
-                .frame(width: 6, height: 6)
-                .opacity(level.isEnabled ? 1.0 : 0.4)
-            Text(level.displayName)
-                .font(.system(size: 8, weight: .medium))
-        }
-        .foregroundColor(ChatColors.secondaryText)
-        .padding(.horizontal, 4)
-        .padding(.vertical, 1)
-        .background(Capsule().fill(Color.secondary.opacity(0.10)))
-        .onTapGesture {
-            showThinkingLevelSheet = true
-        }
-        // [T-thinking-sheet-host] The sheet is hosted on the page body
-        // (`thinkingLevelSheetHost`), not here: below iOS 16 a `.sheet` inside
-        // a toolbar item never presents, so tapping "Off" did nothing.
-    }
-
-    /// The thinking-level picker, presented from the page body.
-    var thinkingLevelSheetHost: some View {
-        Color.clear
-            .frame(width: 0, height: 0)
-            .sheet(isPresented: $showThinkingLevelSheet) {
-                ThinkingLevelSheetView(
-                    currentLevel: vm.currentThinkingLevel,
-                    availableLevels: vm.availableThinkingLevels,
-                    onSelect: { newLevel in
-                        vm.setThinkingLevel(newLevel)
-                        showThinkingLevelSheet = false
-                    }
-                )
-                .compatDetents([.medium])
-            }
     }
 
     /// True when the current session's navbar title must render blurred —

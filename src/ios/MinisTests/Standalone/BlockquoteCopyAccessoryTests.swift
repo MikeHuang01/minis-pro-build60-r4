@@ -4,13 +4,13 @@
 // same slot the code-block card and the agent result card put theirs.
 //
 // What this pins, without building the app:
-//   [1] Metrics: the button origin is top-right, inside the view, and the
-//       gutter it reserves equals the button width — the renderer and the text
-//       view cannot disagree about how much room the icon takes.
+//   [1] Metrics: the button origin is top-right, lifted above the first-line
+//       centre, inside the view, and the gutter it reserves equals the button
+//       width — the renderer and text view cannot disagree about the icon slot.
 //   [2] The renderer reserves that gutter on the OUTERMOST quote's first
 //       paragraph only, and never on a paragraph that is really an attachment.
-//   [3] The text view places one control per outermost quote, aligns it to the
-//       quote's first line, tears it down when no quote is left, suppresses it
+//   [3] The text view places one control per outermost quote, lifts it above the
+//       quote's first-line centre, tears it down when no quote is left, suppresses it
 //       for share/export snapshots, and copies ONLY that quote's range through
 //       the module's single plain-text choke point.
 //   [4] Nothing that already existed regressed: the code-block copy button, the
@@ -67,11 +67,11 @@ import CoreGraphics
 
 func report(_ key: String, _ value: Any) { print("R \\(key)=\\(value)") }
 
-// The widest supported column: wide iPad markdown, quote depth 1.
+// Wide column, with enough room above the first line for a full 10pt lift.
 let wide: CGFloat = 700
 let inset: CGFloat = 4
 
-if let o = BlockquoteAccessoryMetrics.origin(containerWidth: wide, firstLineMidY: 20,
+if let o = BlockquoteAccessoryMetrics.origin(containerWidth: wide, firstLineMidY: 40,
                                              insetLeft: 0, insetTop: inset) {
     report("wide.x", o.x)
     report("wide.y", o.y)
@@ -81,25 +81,41 @@ if let o = BlockquoteAccessoryMetrics.origin(containerWidth: wide, firstLineMidY
 }
 report("size", BlockquoteAccessoryMetrics.buttonSize)
 report("gutter", BlockquoteAccessoryMetrics.gutter)
+report("verticalOffset", BlockquoteAccessoryMetrics.verticalOffset)
+report("iconSize", BlockquoteAccessoryMetrics.iconPointSize)
 
 // Right edge of the button must land exactly on the container's right edge.
-if let o = BlockquoteAccessoryMetrics.origin(containerWidth: wide, firstLineMidY: 20,
+if let o = BlockquoteAccessoryMetrics.origin(containerWidth: wide, firstLineMidY: 40,
                                              insetLeft: 0, insetTop: inset) {
     report("wide.rightEdge", o.x + BlockquoteAccessoryMetrics.buttonSize)
 }
 
-// Centre-of-first-line alignment: the button's vertical midpoint should be the
-// quote's first-line midpoint (which is where the glyph sits).
-if let o = BlockquoteAccessoryMetrics.origin(containerWidth: wide, firstLineMidY: 20,
+// Regular geometry: the button moves up 10pt from its former first-line-centred
+// origin, with no image-only compensation needed.
+if let o = BlockquoteAccessoryMetrics.origin(containerWidth: wide, firstLineMidY: 40,
                                              insetLeft: 0, insetTop: inset) {
-    report("wide.midOffset", o.y + BlockquoteAccessoryMetrics.buttonSize / 2 - (20 + inset))
+    report("wide.midOffset", o.y + BlockquoteAccessoryMetrics.buttonSize / 2 - (40 + inset))
+    report("wide.iconOffset", BlockquoteAccessoryMetrics.iconVerticalOffset(firstLineMidY: 40,
+                                                                            insetTop: inset))
 }
 
-// A one-line quote whose first line sits at the very top must still get a
-// button that is fully on-screen (y clamped to 0, not pushed negative).
+// A one-line quote near the top keeps its entire 44pt hit frame on-screen; the
+// visible icon receives the clamped portion of its 10pt lift.
 if let o = BlockquoteAccessoryMetrics.origin(containerWidth: wide, firstLineMidY: 6,
                                              insetLeft: 0, insetTop: inset) {
     report("top.y", o.y)
+    report("top.iconOffset", BlockquoteAccessoryMetrics.iconVerticalOffset(firstLineMidY: 6,
+                                                                            insetTop: inset))
+}
+
+// If the frame has only 2pt of headroom, it uses those 2pt and shifts the icon
+// by the remaining 8pt, preserving a full 10pt visual move.
+if let o = BlockquoteAccessoryMetrics.origin(containerWidth: wide, firstLineMidY: 20,
+                                             insetLeft: 0, insetTop: inset) {
+    report("partial.y", o.y)
+    report("partial.frameMove", max(0, inset + 20 - BlockquoteAccessoryMetrics.buttonSize / 2) - o.y)
+    report("partial.iconOffset", BlockquoteAccessoryMetrics.iconVerticalOffset(firstLineMidY: 20,
+                                                                                insetTop: inset))
 }
 
 // Too narrow for an icon: no control, quote keeps full width.
@@ -107,7 +123,7 @@ report("narrow.nil", BlockquoteAccessoryMetrics.origin(containerWidth: 120,
         firstLineMidY: 20, insetLeft: 0, insetTop: inset) == nil)
 
 // A left inset (never used today, but the arithmetic must honour it).
-if let o = BlockquoteAccessoryMetrics.origin(containerWidth: wide, firstLineMidY: 20,
+if let o = BlockquoteAccessoryMetrics.origin(containerWidth: wide, firstLineMidY: 40,
                                              insetLeft: 8, insetTop: inset) {
     report("inset.x", o.x)
 }
@@ -152,19 +168,29 @@ if FileManager.default.isExecutableFile(atPath: swiftc) {
         }
         let box = Double(values["size"] ?? "NaN") ?? .nan
         let gutter = Double(values["gutter"] ?? "NaN") ?? .nan
+        let iconSize = Double(values["iconSize"] ?? "NaN") ?? .nan
         let x = Double(values["wide.x"] ?? "NaN") ?? .nan
         let y = Double(values["wide.y"] ?? "NaN") ?? .nan
         let right = Double(values["wide.rightEdge"] ?? "NaN") ?? .nan
         let midOffset = Double(values["wide.midOffset"] ?? "NaN") ?? .nan
+        let iconOffset = Double(values["wide.iconOffset"] ?? "NaN") ?? .nan
+        let verticalOffset = Double(values["verticalOffset"] ?? "NaN") ?? .nan
+        let topIconOffset = Double(values["top.iconOffset"] ?? "NaN") ?? .nan
+        let partialY = Double(values["partial.y"] ?? "NaN") ?? .nan
+        let partialFrameMove = Double(values["partial.frameMove"] ?? "NaN") ?? .nan
+        let partialIconOffset = Double(values["partial.iconOffset"] ?? "NaN") ?? .nan
         let topY = Double(values["top.y"] ?? "NaN") ?? .nan
         let insetX = Double(values["inset.x"] ?? "NaN") ?? .nan
 
         check("button is 44pt square (Apple HIG touch target)", box == 44)
         check("reserved gutter equals the button width", gutter == box)
-        check("button sits at the top-right of the quote", x == 700 - box && y == 4 + 20 - box / 2)
+        check("visible icon is more restrained than the previous 12pt glyph", iconSize == 11)
+        check("button sits 10pt above the former first-line-centred position", x == 700 - box && y == 4 + 40 - box / 2 - 10)
         check("button's right edge is the container's right edge", right == 700)
-        check("button is vertically centred on the quote's first line", abs(midOffset) < 0.001)
-        check("a first line at the very top still yields an on-screen button", topY == 0)
+        check("button frame moves upward by 10pt when there is room", midOffset == -10 && verticalOffset == 10)
+        check("normal placement needs no image-only compensation", iconOffset == 0)
+        check("a near-top one-line quote stays on-screen and shifts its icon 10pt", topY == 0 && topIconOffset == 10)
+        check("partial headroom combines frame and icon movement", partialY == 0 && partialFrameMove == 2 && partialIconOffset == 8)
         check("a quote too narrow for an icon gets no control", values["narrow.nil"] == "true")
         check("an inset container shifts the button by that inset", insetX == 8 + 700 - box)
     }
@@ -200,8 +226,9 @@ check("one control per outermost quote",
 check("the recorded quote range is the copy range (nested quotes included)",
       accessory.contains("quotes.append(BlockquoteQuote(charRange: clamped")
       && !accessory.contains("filter { $0.depth == 1 }"))
-check("control is aligned to the quote's first line",
-      accessory.contains("firstLineMidY: quote.firstLineMidY"))
+check("control is lifted from the quote's first-line midpoint",
+      accessory.contains("firstLineMidY: quote.firstLineMidY")
+      && accessory.contains("verticalOffset: CGFloat = 10"))
 check("no quote (or a narrow column) tears the controls down",
       accessory.contains("removeAllBlockquoteAccessories()")
       && accessory.contains("width >= BlockquoteAccessoryMetrics.minimumContainerWidth"))
@@ -221,6 +248,9 @@ check("the confirmation cannot land on a recycled control",
 check("control is a real 44pt subview, not a hidden gesture target",
       accessory.contains("button.frame = CGRect(x: entry.origin.x, y: entry.origin.y,")
       && accessory.contains("button.accessibilityIdentifier = \"blockquoteCopyButton\""))
+check("visible icon follows top clamp without shrinking its 44pt hit frame",
+      accessory.contains("BlockquoteAccessoryMetrics.iconVerticalOffset(")
+      && accessory.contains("button.imageEdgeInsets = UIEdgeInsets(top: -iconOffset"))
 check("a control's tag is its quote's index, so a skipped quote cannot shift it",
       accessory.contains("button.tag = entry.index")
       && !accessory.contains("button.tag = index"))

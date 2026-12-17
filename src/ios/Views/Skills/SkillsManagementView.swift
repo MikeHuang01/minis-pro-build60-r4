@@ -109,6 +109,11 @@ struct SkillsManagementView: View {
         }
         .compatInsetGroupedList()
         .navigationTitle(LKey("Skills"))
+        // Match the Settings root's inline navigation bar from the first
+        // transition frame. The default `.automatic` style can negotiate a
+        // different title/search-drawer geometry for a List destination while
+        // the push is underway; keep both sides on the same title mode.
+        .navigationBarTitleDisplayMode(.inline)
         .compatSearchable(text: $searchQuery, placement: .navigationBarDrawer(displayMode: .always),
                     prompt: AppLocalized("Search skills"))
         .onAppear { store.reload() }
@@ -1265,4 +1270,3 @@ private struct ActivityView: UIViewControllerRepresentable {
 
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
-

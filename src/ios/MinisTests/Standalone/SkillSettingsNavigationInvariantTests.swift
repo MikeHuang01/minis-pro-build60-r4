@@ -71,12 +71,18 @@ check("a Skills deep link appends SettingsDestination.skills",
       pendingRoute.contains("case .skills:\n            navPath.append(SettingsDestination.skills)"))
 
 print("\n[3] Skills List and searchable navigation geometry")
-let skillsRoot = section(skills, from: "struct SkillsManagementView: View {", to: "// MARK: - Copy Source URL") ?? ""
+let skillsRoot = section(skills, from: "struct SkillsManagementView: View {", to: "private func forceSyncAllSkills()") ?? ""
 check("the Settings destination uses a native inset-grouped List",
       skillsRoot.contains("        List {") && skillsRoot.contains(".compatInsetGroupedList()"))
 check("search remains in the navigation-bar drawer",
       skillsRoot.contains(".navigationTitle(LKey(\"Skills\"))")
       && skillsRoot.contains(".compatSearchable(text: $searchQuery, placement: .navigationBarDrawer(displayMode: .always)"))
+let titlePosition = skillsRoot.range(of: ".navigationTitle(LKey(\"Skills\"))")?.lowerBound
+let inlineModePosition = skillsRoot.range(of: ".navigationBarTitleDisplayMode(.inline)")?.lowerBound
+let searchablePosition = skillsRoot.range(of: ".compatSearchable(text: $searchQuery")?.lowerBound
+check("Skills fixes the title bar to inline before searchable is attached",
+      titlePosition != nil && inlineModePosition != nil && searchablePosition != nil
+      && titlePosition! < inlineModePosition! && inlineModePosition! < searchablePosition!)
 check("the Settings Skills root is not wrapped in another NavigationStack/View",
       !skillsRoot.contains("NavigationStack") && !skillsRoot.contains("NavigationView")
       && !skillsRoot.contains("CompatNavigationStack"))

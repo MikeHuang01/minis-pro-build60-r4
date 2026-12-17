@@ -1820,14 +1820,21 @@ final class AIChatViewModel: ObservableObject, SpeechControlling {
     var abandonedPendingSendIds: Set<UUID> = []
     /// Set when the background task expires mid-agent-loop; cleared on resume.
     var backgroundSuspended = false
-    /// Continuation used to pause the agent loop while suspended in background.
-    var foregroundContinuation: CheckedContinuation<Void, Never>?
-    /// Continuation used to pause the agent loop during browser takeover (between turns).
-    var takeoverContinuation: CheckedContinuation<Void, Never>?
-    /// Continuation used to pause mid-action when the user takes over during a browser action.
-    var midActionTakeoverContinuation: CheckedContinuation<Void, Never>?
-    /// Timeout task for mid-action takeover (5 minutes).
-    var takeoverTimeoutTask: Task<Void, Never>?
+    /// One-shot pause handoffs. Their gates can be resumed from cancellation
+    /// handlers without first waiting for MainActor scheduling.
+    var foregroundContinuation: AgentWaitContinuation?
+    var foregroundWaitId: UUID?
+    var foregroundWatchdogTask: Task<Void, Never>?
+    var foregroundActiveObserver: NSObjectProtocol?
+    /// Browser takeover pauses (between turns and during one browser action).
+    var takeoverContinuation: AgentWaitContinuation?
+    var takeoverWaitId: UUID?
+    /// Mid-action browser waits are per tool call. A singleton continuation
+    /// was overwritten when concurrent browser_use calls paused together,
+    /// leaving every earlier waiter (and the enclosing tool task group) stuck.
+    var midActionTakeoverContinuations: [UUID: AgentWaitContinuation] = [:]
+    var midActionTakeoverTimeoutTasks: [UUID: Task<Void, Never>] = [:]
+    /// One named observer for each app lifecycle edge of the foreground wait.
     var foregroundObserver: NSObjectProtocol?
     /// Timer that logs tool execution status while the app is backgrounded.
     var backgroundStatusTimer: Timer?

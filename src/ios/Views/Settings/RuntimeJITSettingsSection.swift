@@ -6,6 +6,28 @@
 //  existing "ARM64 translator" engine mode, the route it would use, the reason
 //  when this device has none, and the one action that changes it.
 //
+//  [T-rootfs-ui-jit-card] Layout, second device pass:
+//
+//  The first version put the whole status SENTENCE in the trailing column of
+//  the title row:
+//
+//      HStack { Text("Runtime JIT"); Spacer(); Text(statusTitle) }
+//
+//  On a phone that column is ~40% of the row, so "On — the ARM64 translator
+//  runs guest code" wrapped into four short lines of green text squeezed next
+//  to the title, the signature diagnostics were pushed to the right edge the
+//  same way, and "Stop Using Runtime JIT" was painted full-row red even though
+//  turning JIT off destroys nothing. What the card shows now, in order:
+//
+//    1. a compact title row: name + one SHORT state badge (On / Next launch /
+//       Unavailable / Off) — never a sentence there;
+//    2. the state explanation as its own full-width, left-aligned, secondary
+//       line, so it wraps like normal prose under the title;
+//    3. route and signature as left-aligned label / value pairs (a diagnostic,
+//       not a right-aligned value column);
+//    4. one neutral action row, in the normal accent colour and one step down
+//       in weight, because none of the three actions deletes anything.
+//
 //  This view is SELF-CONTAINED on purpose. It renders exactly one `Section`, so
 //  the host settings page only has to place `RuntimeJITSettingsSection()` once
 //  (see the note at the bottom of this file) — it does not need a row, a state
@@ -35,89 +57,56 @@ struct RuntimeJITSettingsSection: View {
 
     var body: some View {
         Section {
-            HStack {
-                Text(AppLocalized("Runtime JIT"))
-                Spacer()
-                Text(statusTitle)
-                    .foregroundColor(statusColor)
-                    .multilineTextAlignment(.trailing)
-            }
-
-            if let facts {
-                let state = RuntimeJITCapability.modeState(facts)
-                switch state {
-                case .active(let route), .pendingLaunch(let route):
-                    subRow(AppLocalized("Route"), value: RuntimeJITCapability.title(for: route))
-                case .requestedUnavailable(let block):
-                    subRow(AppLocalized("Why not"),
-                           value: RuntimeJITCapability.reason(for: block, facts: facts))
-                case .off:
-                    let capability = RuntimeJITCapability.resolve(facts)
-                    if let route = capability.route {
-                        subRow(AppLocalized("Route"),
-                               value: RuntimeJITCapability.title(for: route))
-                    } else if let block = capability.block {
-                        subRow(AppLocalized("Why not"),
-                               value: RuntimeJITCapability.reason(for: block, facts: facts))
-                    }
+            // One card row: title + badge on a single compact line, then the
+            // explanation and the facts underneath it, all left aligned.
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(AppLocalized("Runtime JIT"))
+                        .font(.subheadline.weight(.semibold))
+                    Spacer(minLength: 8)
+                    statusBadge
                 }
-            }
 
-            if isProbing && facts == nil {
-                HStack(spacing: 8) {
-                    ProgressView().scaleEffect(0.7)
-                    Text(AppLocalized("Checking this device…"))
+                if let detail = statusDetail {
+                    Text(detail)
                         .font(.caption)
                         .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if isProbing && facts == nil {
+                    HStack(spacing: 6) {
+                        ProgressView().compatControlSize(.mini)
+                        Text(AppLocalized("Checking this device…"))
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                    }
+                }
+
+                if facts != nil, let route = resolvedRoute {
+                    factRow(AppLocalized("Route"), RuntimeJITCapability.title(for: route))
+                }
+
+                // Signature facts stay visible, but labelled for what they
+                // are: a diagnostic. A platform-application signature alone has
+                // never been enough to execute memory on iOS 26+, and this row
+                // must not imply otherwise. Left aligned with the rest of the
+                // card, not pushed to the trailing edge.
+                if let facts {
+                    factRow(AppLocalized("Signature"),
+                            "platform-application \(facts.platformApplication ? "✓" : "✗")  ·  no-sandbox \(facts.noSandbox ? "✓" : "✗")",
+                            monospaced: true)
                 }
             }
 
             // The action offered is the honest one for the current state:
             // change the mode when a route exists, explain (and offer the attach
             // flow) when it does not.
-            if let facts {
-                let capability = RuntimeJITCapability.resolve(facts)
-                if facts.requestsJIT {
-                    Button {
-                        mode = LinuxAcceleration.optimized
-                        refresh()
-                    } label: {
-                        Label(LKey("Stop Using Runtime JIT"), systemImage: CompatSymbol.resolve("bolt.slash"))
-                            .foregroundColor(.red)
-                    }
-                } else if capability.isAvailable {
-                    Button {
-                        enable()
-                    } label: {
-                        Label(LKey("Use Runtime JIT"), systemImage: CompatSymbol.resolve("bolt.fill"))
-                    }
-                } else {
-                    Button {
-                        showSetup = true
-                    } label: {
-                        Label(LKey("Set Up JIT…"), systemImage: CompatSymbol.resolve("wrench.and.screwdriver"))
-                    }
-                }
-            }
-
-            // Signature facts stay visible, but labelled for what they are: a
-            // diagnostic. A platform-application signature alone has never been
-            // enough to execute memory on iOS 26+, and this row must not imply
-            // otherwise.
-            if let facts {
-                HStack {
-                    Text(AppLocalized("Signature"))
-                    Spacer()
-                    Text(verbatim: "platform-application \(facts.platformApplication ? "✓" : "✗")  ·  no-sandbox \(facts.noSandbox ? "✓" : "✗")")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                }
-            }
+            actionButton
         } header: {
             Text(AppLocalized("Runtime JIT"))
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
-                Text(footerText)
                 // The debugger route is the only one Minis cannot confirm
                 // ahead of time: whether StikDebug answers the handshake is
                 // known at launch, not now. Say so instead of promising that
@@ -199,24 +188,35 @@ struct RuntimeJITSettingsSection: View {
 
     // MARK: - Presentation helpers
 
-    private var statusTitle: String {
-        guard let facts else { return isProbing ? AppLocalized("Checking…") : "—" }
-        return RuntimeJITCapability.title(for: RuntimeJITCapability.modeState(facts))
-    }
-
-    private var statusColor: Color {
-        guard let facts else { return .secondary }
-        switch RuntimeJITCapability.modeState(facts) {
-        case .active: return .green
-        case .pendingLaunch: return .orange
-        case .requestedUnavailable: return .red
-        case .off: return .secondary
+    /// The short badge that sits on the title row. Deliberately one or two
+    /// words: the sentence that explains the state lives on its own line below.
+    @ViewBuilder
+    private var statusBadge: some View {
+        if let facts {
+            let color = statusColor(for: facts)
+            Text(RuntimeJITCapability.badge(for: RuntimeJITCapability.modeState(facts)))
+                .font(.caption2.weight(.semibold))
+                .foregroundColor(color)
+                .lineLimit(1)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .compatBackground(color.opacity(0.15), in: Capsule())
+        } else if isProbing {
+            ProgressView().compatControlSize(.mini)
+        } else {
+            Text(verbatim: "—")
+                .font(.caption2)
+                .foregroundColor(.secondary)
         }
     }
 
-    private var footerText: String {
+    /// The full-width explanation of what the badge means right now, or nil
+    /// while the first probe is still running (the spinner says that).
+    private var statusDetail: String? {
         guard let facts else {
-            return AppLocalized("Checks whether this install can run JIT-compiled code at all, and says why when it cannot.")
+            return isProbing
+                ? nil
+                : AppLocalized("Checks whether this install can run JIT-compiled code at all, and says why when it cannot.")
         }
         switch RuntimeJITCapability.modeState(facts) {
         case .active:
@@ -230,13 +230,80 @@ struct RuntimeJITSettingsSection: View {
         }
     }
 
-    private func subRow(_ label: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+    /// The route this process uses, or would use once the mode is read at
+    /// boot. Nil while the mode is off on a device with no route at all.
+    private var resolvedRoute: RuntimeJITCapability.Route? {
+        guard let facts else { return nil }
+        switch RuntimeJITCapability.modeState(facts) {
+        case .active(let route), .pendingLaunch(let route):
+            return route
+        case .requestedUnavailable:
+            return nil
+        case .off:
+            return RuntimeJITCapability.resolve(facts).route
+        }
+    }
+
+    @ViewBuilder
+    private var actionButton: some View {
+        if let facts {
+            let capability = RuntimeJITCapability.resolve(facts)
+            if facts.requestsJIT {
+                // Turning JIT off deletes no data: it is a preference change, so
+                // it keeps the normal accent colour and the row's usual weight
+                // instead of a full-width red row.
+                Button {
+                    mode = LinuxAcceleration.optimized
+                    refresh()
+                } label: {
+                    Label(LKey("Stop Using Runtime JIT"), systemImage: CompatSymbol.resolve("bolt.slash"))
+                        .font(.subheadline)
+                }
+            } else if capability.isAvailable {
+                Button {
+                    enable()
+                } label: {
+                    Label(LKey("Use Runtime JIT"), systemImage: CompatSymbol.resolve("bolt.fill"))
+                        .font(.subheadline)
+                }
+            } else {
+                Button {
+                    showSetup = true
+                } label: {
+                    Label(LKey("Set Up JIT…"), systemImage: CompatSymbol.resolve("wrench.and.screwdriver"))
+                        .font(.subheadline)
+                }
+            }
+        }
+    }
+
+    private func statusColor(for facts: RuntimeJITCapability.Facts) -> Color {
+        switch RuntimeJITCapability.modeState(facts) {
+        case .active: return .green
+        case .pendingLaunch: return .orange
+        // Chosen but unobtainable in this process: worth attention, not the
+        // red reserved for something that just failed or destroys data.
+        case .requestedUnavailable: return .orange
+        case .off: return .secondary
+        }
+    }
+
+    /// Label above value, both left aligned: the same shape the rest of the
+    /// app's diagnostic rows use, so nothing has to be read across the row.
+    private func factRow(_ label: String, _ value: String, monospaced: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
             Text(label)
-            Text(value)
-                .font(.caption)
+                .font(.caption2)
                 .foregroundColor(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            Group {
+                if monospaced {
+                    Text(value).font(.system(.caption2, design: .monospaced))
+                } else {
+                    Text(value).font(.caption)
+                }
+            }
+            .foregroundColor(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 }

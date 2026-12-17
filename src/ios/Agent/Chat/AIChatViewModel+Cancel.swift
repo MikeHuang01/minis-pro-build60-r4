@@ -180,29 +180,10 @@ extension AIChatViewModel {
                                                     reason: "user stopped the conversation")
         }
         stopCurrentCommand()
-        // If the loop is suspended waiting for foreground, resume it so
-        // Task cancellation can propagate through the continuation.
-        backgroundSuspended = false
-        if let c = foregroundContinuation {
-            foregroundContinuation = nil
-            c.resume()
-        }
-        // If the loop is suspended for browser takeover, resume it.
-        browserTakeoverActive = false
-        takeoverTimeoutTask?.cancel()
-        takeoverTimeoutTask = nil
-        if let c = takeoverContinuation {
-            takeoverContinuation = nil
-            c.resume()
-        }
-        if let c = midActionTakeoverContinuation {
-            midActionTakeoverContinuation = nil
-            c.resume()
-        }
-        if let obs = foregroundObserver {
-            NotificationCenter.default.removeObserver(obs)
-            foregroundObserver = nil
-        }
+        // Wake either kind of parked agent loop before cancelling its task.
+        // Cleanup is centralized so observers/watchdogs cannot leak into the
+        // next run, and takeover cancellation cannot fall through to screenshot.
+        cancelAgentLoopWaits()
         // [T-user-ask] A question waiting on the user ends with the run.
         cancelPendingUserAsk()
         userDidCancel = true

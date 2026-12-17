@@ -180,6 +180,23 @@ struct RuntimeJITCapability: Equatable {
         }
     }
 
+    /// [T-rootfs-ui-jit-card] The one- or two-word badge for the compact title
+    /// row. Deliberately NOT a sentence: `title(for:)` above is rendered as its
+    /// own full-width, left-aligned line, because a trailing column on a phone
+    /// is far too narrow for one and wrapped it into a stack of short lines.
+    static func badge(for mode: ModeState) -> String {
+        switch mode {
+        case .active:
+            return AppLocalized("On")
+        case .pendingLaunch:
+            return AppLocalized("Next launch")
+        case .requestedUnavailable:
+            return AppLocalized("Unavailable")
+        case .off:
+            return AppLocalized("Off")
+        }
+    }
+
     static func title(for route: Route) -> String {
         switch route {
         case .selfMap: return AppLocalized("Self-mapped executable memory")

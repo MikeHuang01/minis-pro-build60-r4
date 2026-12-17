@@ -49,7 +49,7 @@ struct BlockquoteQuote: Equatable {
     var charRange: NSRange
     /// Union of the quote's laid-out line fragments (attachments included).
     var rect: CGRect
-    /// Vertical centre of the quote's FIRST line — where the icon is aligned.
+    /// Vertical centre of the quote's FIRST line — the icon's baseline anchor.
     var firstLineMidY: CGFloat
 }
 
@@ -71,7 +71,10 @@ enum BlockquoteAccessoryMetrics {
     /// Touch target. 44×44 is the Apple HIG minimum, and it is what the
     /// code-block copy button already uses, so both read as the same control.
     static let buttonSize: CGFloat = 44
-    static let iconPointSize: CGFloat = 12
+    /// The button and its visible icon sit above the first-line centre, giving
+    /// the affordance a top-right placement without shrinking its hit target.
+    static let verticalOffset: CGFloat = 10
+    static let iconPointSize: CGFloat = 11
     /// Below this column width a quote has no room for an icon; the quote keeps
     /// its full width and simply loses the affordance (Copy All still exists).
     static let minimumContainerWidth: CGFloat = 200
@@ -87,12 +90,10 @@ enum BlockquoteAccessoryMetrics {
     ///   - insetLeft/insetTop: `textContainerInset`. Added because line
     ///     fragments are container-relative while subview frames are not.
     ///
-    /// `y` is clamped at 0 instead of being rejected: a one-line quote near the
-    /// top of a block would otherwise push a line-centred button off the view
-    /// and lose the affordance. The oversized touch target can then overhang
-    /// the following line's right margin, but the 12 pt glyph itself stays on
-    /// the quote's first line, and that margin is exactly the gutter the
-    /// renderer reserved.
+    /// `y` is clamped at 0 instead of being rejected, so a quote at the top of
+    /// the view still has the full hit target. Any part of the 10pt upward move
+    /// that the clamp prevents is applied to the image inside the target by
+    /// `iconVerticalOffset`; the visible icon therefore moves consistently.
     static func origin(containerWidth: CGFloat,
                        firstLineMidY: CGFloat,
                        insetLeft: CGFloat,
@@ -100,8 +101,17 @@ enum BlockquoteAccessoryMetrics {
         guard containerWidth >= minimumContainerWidth else { return nil }
         let x = insetLeft + containerWidth - buttonSize
         guard x > insetLeft else { return nil }
-        let y = max(0, insetTop + firstLineMidY - buttonSize / 2)
+        let y = max(0, insetTop + firstLineMidY - buttonSize / 2 - verticalOffset)
         return CGPoint(x: x, y: y)
+    }
+
+    /// Extra image-only movement needed when the top edge clamp prevents the
+    /// full target frame from moving upward. Positive values shift the glyph
+    /// up inside the 44pt target while leaving its hit geometry intact.
+    static func iconVerticalOffset(firstLineMidY: CGFloat,
+                                   insetTop: CGFloat) -> CGFloat {
+        let originalY = insetTop + firstLineMidY - buttonSize / 2
+        return max(0, verticalOffset - max(0, originalY))
     }
 }
 
@@ -241,6 +251,11 @@ extension SelectableMarkdownTextView {
             button.frame = CGRect(x: entry.origin.x, y: entry.origin.y,
                                   width: BlockquoteAccessoryMetrics.buttonSize,
                                   height: BlockquoteAccessoryMetrics.buttonSize)
+            let iconOffset = BlockquoteAccessoryMetrics.iconVerticalOffset(
+                firstLineMidY: quotes[entry.index].firstLineMidY,
+                insetTop: inset.top)
+            button.imageEdgeInsets = UIEdgeInsets(top: -iconOffset, left: 0,
+                                                  bottom: iconOffset, right: 0)
         }
     }
 

@@ -228,8 +228,38 @@ check("every writer of the mode reads the same key, so the pages cannot disagree
       && !section.contains("\"agent.linux.acceleration.mode\"")
       && !rootfsPage.contains("LinuxAcceleration"))
 
-// MARK: - [3] Build facts behind the reasons
+// MARK: - [2c] Compact card layout ([T-rootfs-ui-jit-card])
+//
+// A device screenshot showed the opposite of what these five checks pin: the
+// status SENTENCE sat in the title row's trailing column, so on a phone it
+// wrapped into a stack of short green lines beside the title; the signature
+// diagnostics were pushed to the right edge the same way; and "Stop Using
+// Runtime JIT" was a full-width red row even though turning JIT off destroys
+// nothing. Short badge on the title row, explanation on its own left-aligned
+// line, neutral action.
 
+let titleRow = between(section, "HStack(alignment: .firstTextBaseline, spacing: 8) {", "Spacer(minLength: 8)")
+let detailLine = between(section, "private var statusDetail: String?", "/// The route this process uses")
+let factRowBody = between(section, "private func factRow(", "/// What one probe pass collects")
+
+check("the title row carries a short badge, never the status sentence",
+      section.contains("RuntimeJITCapability.badge(for: RuntimeJITCapability.modeState(facts))")
+      && !code(section).contains("Text(statusTitle)")
+      && !titleRow.isEmpty && !titleRow.contains("modeState") && !titleRow.contains("title(for:"))
+check("the state explanation is its own full-width, left-aligned line",
+      !detailLine.isEmpty && !detailLine.contains("Spacer")
+      && section.contains(".fixedSize(horizontal: false, vertical: true)"))
+check("route and signature are left-aligned label/value pairs",
+      !factRowBody.isEmpty && !factRowBody.contains("Spacer(") && !factRowBody.contains("HStack"))
+check("every badge is one or two words, not a sentence",
+      capability.contains("static func badge(for mode: ModeState) -> String")
+      && between(capability, "static func badge(for mode: ModeState) -> String", "static func title(for route: Route)")
+            .components(separatedBy: "AppLocalized(\"").count - 1 == 4)
+check("stopping runtime JIT is a neutral action, not a red full row",
+      !section.contains(".foregroundColor(.red)")
+      && section.contains("Label(LKey(\"Stop Using Runtime JIT\"), systemImage: CompatSymbol.resolve(\"bolt.slash\"))"))
+
+// MARK: - [3] Build facts behind the reasons
 check("TrollStore entitlements carry the executable-memory keys",
       entitlements.contains("<key>dynamic-codesigning</key>")
       && entitlements.contains("<key>get-task-allow</key>")

@@ -1748,11 +1748,8 @@ struct TypingIndicator: View {
     }()
 
     var body: some View {
-        // The thinking-level badge that used to trail this indicator was
-        // removed — the nav-bar title (AIChatView.thinkingLevelBadge) is now
-        // the single place that shows and changes the thinking level, so a
-        // duplicate here was redundant. ThinkingLevelSheetView is unchanged;
-        // it's still presented from the nav-bar badge.
+        // The thinking-level entry is in the composer's bottom row; do not
+        // duplicate it beside this status label.
         HStack(spacing: 0) {
             Text("\(soulName) is thinking")
             ForEach(0..<3, id: \.self) { i in
@@ -2361,20 +2358,64 @@ struct ClaudeThinkingHeader: View {
 struct ThinkingLevelSheetView: View {
     let currentLevel: ThinkingLevel
     let availableLevels: [ThinkingLevel]
+    /// Opt-in appearance for the composer's native grouped strength picker.
+    /// Existing model-picker callers retain their original layout by default.
+    let usesComposerStyle: Bool
     let onSelect: (ThinkingLevel) -> Void
+    @Environment(\.presentationMode) private var presentationMode
+
+    init(currentLevel: ThinkingLevel,
+         availableLevels: [ThinkingLevel],
+         usesComposerStyle: Bool = false,
+         onSelect: @escaping (ThinkingLevel) -> Void) {
+        self.currentLevel = currentLevel
+        self.availableLevels = availableLevels
+        self.usesComposerStyle = usesComposerStyle
+        self.onSelect = onSelect
+    }
+
+    /// Off owns its own group and must not be duplicated by a caller's list.
+    private var enabledLevels: [ThinkingLevel] {
+        availableLevels.filter { $0 != .off }
+    }
 
     var body: some View {
         CompatNavigationStack {
             List {
-                thinkingRow(level: .off, isSelected: !currentLevel.isEnabled)
-                Section {
-                    ForEach(availableLevels, id: \.self) { level in
-                        thinkingRow(level: level, isSelected: currentLevel == level)
+                if usesComposerStyle {
+                    Section {
+                        thinkingRow(level: .off, isSelected: !currentLevel.isEnabled)
+                    }
+                    if !enabledLevels.isEmpty {
+                        Section {
+                            ForEach(enabledLevels, id: \.self) { level in
+                                thinkingRow(level: level, isSelected: currentLevel == level)
+                            }
+                        }
+                    }
+                } else {
+                    // Preserve the original layout for SessionModelPicker and
+                    // any other existing caller.
+                    thinkingRow(level: .off, isSelected: !currentLevel.isEnabled)
+                    Section {
+                        ForEach(availableLevels, id: \.self) { level in
+                            thinkingRow(level: level, isSelected: currentLevel == level)
+                        }
                     }
                 }
             }
+            .modifier(ThinkingLevelListStyle(grouped: usesComposerStyle))
             .navigationTitle(LKey("Thinking Intensity"))
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if usesComposerStyle {
+                    ToolbarItem(placement: .compatTopBarTrailing) {
+                        Button(AppLocalized("Done")) {
+                            presentationMode.wrappedValue.dismiss()
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -2387,14 +2428,51 @@ struct ThinkingLevelSheetView: View {
                     .resizable()
                     .frame(width: 16, height: 16)
                     .opacity(level == .off ? 0.4 : 1.0)
+                    .accessibilityHidden(usesComposerStyle)
                 Text(level.displayName)
                     .foregroundColor(.primary)
                 Spacer()
                 if isSelected {
                     Image(systemName: CompatSymbol.resolve("checkmark"))
                         .foregroundColor(.blue)
+                        .accessibilityHidden(usesComposerStyle)
                 }
             }
+            .contentShape(Rectangle())
+            .foregroundColor(.primary)
+        }
+        .modifier(ThinkingLevelRowInteraction(composerStyle: usesComposerStyle, isSelected: isSelected))
+    }
+}
+
+private struct ThinkingLevelRowInteraction: ViewModifier {
+    let composerStyle: Bool
+    let isSelected: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if composerStyle {
+            content
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+        } else {
+            // Retain the existing button style and accessibility tree for
+            // SessionModelPicker and other legacy callers.
+            content
+        }
+    }
+}
+
+private struct ThinkingLevelListStyle: ViewModifier {
+    let grouped: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if grouped {
+            content.listStyle(InsetGroupedListStyle())
+        } else {
+            content
         }
     }
 }
