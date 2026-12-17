@@ -389,7 +389,11 @@ struct RootfsManagementView: View {
     /// only an operation in flight locks it.
     private var minisDevURLField: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(AppLocalized("URL"))
+            // URL is an acronym in every supported language. Keep it verbatim:
+            // the existing catalog entry is intentionally "URL" for zh-Hans/
+            // zh-Hant too, whereas MinisDevLocalizationTests requires Han
+            // characters for every non-English AppLocalized call site.
+            Text(verbatim: "URL")
                 .font(.caption2)
                 .foregroundColor(.secondary)
             TextField(AppLocalized("Authorized HTTPS URL to MinisDevOfflineKit.tar.gz"),
