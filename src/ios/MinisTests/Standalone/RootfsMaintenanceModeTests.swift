@@ -67,12 +67,16 @@ check("row, New Chat, deep-link, and intent navigation are blocked",
       navigation.components(separatedBy: "RootfsMaintenanceGate.shared.isActive").count - 1 >= 3
         && content.contains("guard !rootfsMaintenance.isActive else")
         && content.contains("NotificationNavigationStore.shared.takePending()"))
+let chatBootWork = chatBoot.components(separatedBy: "KernelBootThread.perform(work: {").last ?? ""
 check("chat boot rejects maintenance from the gate while holding lifecycle lock",
-      chatBoot.contains("RootfsManager.shared.withLifecycleLock {\n                guard !RootfsMaintenanceState.shared.isActive else")
-        && chatBoot.contains("KernelBootThread.perform(work: {"))
+      chatBoot.components(separatedBy: "RootfsMaintenanceState.shared.isActive").count - 1 >= 2
+        && chatBootWork.contains("RootfsManager.shared.withLifecycleLock {")
+        && chatBootWork.contains("guard !RootfsMaintenanceState.shared.isActive else"))
+let terminalBootWork = terminal.components(separatedBy: "KernelBootThread.perform(work: {").last ?? ""
 check("terminal boot rejects maintenance before kernel use and inside the lock",
-      terminal.contains("RootfsMaintenanceState.shared.isActive")
-        && terminal.contains("RootfsManager.shared.withLifecycleLock {\n                    guard !RootfsMaintenanceState.shared.isActive else"))
+      terminal.components(separatedBy: "RootfsMaintenanceState.shared.isActive").count - 1 >= 2
+        && terminalBootWork.contains("RootfsManager.shared.withLifecycleLock {")
+        && terminalBootWork.contains("guard !RootfsMaintenanceState.shared.isActive else"))
 check("the in-process unboot safety barrier is unchanged",
       [manager, chatBoot, terminal].joined().contains("guard !ISHKernel.shared.isBooted, !didResetWhileBooted")
         && !manager.contains("func shutdownKernel")
