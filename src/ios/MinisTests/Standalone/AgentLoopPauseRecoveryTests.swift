@@ -27,18 +27,25 @@ final class ResultBox<T>: @unchecked Sendable {
     func get() -> T? { lock.lock(); defer { lock.unlock() }; return stored }
 }
 
-func waitWithin<T: Sendable>(_ task: Task<T, Never>, seconds: Double) -> T? {
+func waitWithin<T: Sendable>(_ task: Task<T, Never>, seconds: Double) async -> T? {
     let box = ResultBox<T>()
     let semaphore = DispatchSemaphore(value: 0)
     Task.detached {
         box.set(await task.value)
         semaphore.signal()
     }
-    guard semaphore.wait(timeout: .now() + seconds) == .success else {
-        task.cancel()
-        return nil
+    // Never block a Swift-concurrency worker from inside an async test: the
+    // tasks under test need that executor to resume and deliver their result.
+    return await withCheckedContinuation { (continuation: CheckedContinuation<T?, Never>) in
+        Task.detached {
+            if semaphore.wait(timeout: .now() + seconds) == .success {
+                continuation.resume(returning: box.get())
+            } else {
+                task.cancel()
+                continuation.resume(returning: nil)
+            }
+        }
     }
-    return box.get()
 }
 
 guard let gate = between(source, "final class AgentWaitContinuation", "/// Pure state predicate shared by the foreground watchdog") ,
@@ -58,18 +65,23 @@ final class ResultBox<T>: @unchecked Sendable {
     func get() -> T? { lock.lock(); defer { lock.unlock() }; return stored }
 }
 
-func waitWithin<T: Sendable>(_ task: Task<T, Never>, seconds: Double) -> T? {
+func waitWithin<T: Sendable>(_ task: Task<T, Never>, seconds: Double) async -> T? {
     let box = ResultBox<T>()
     let semaphore = DispatchSemaphore(value: 0)
     Task.detached {
         box.set(await task.value)
         semaphore.signal()
     }
-    guard semaphore.wait(timeout: .now() + seconds) == .success else {
-        task.cancel()
-        return nil
+    return await withCheckedContinuation { (continuation: CheckedContinuation<T?, Never>) in
+        Task.detached {
+            if semaphore.wait(timeout: .now() + seconds) == .success {
+                continuation.resume(returning: box.get())
+            } else {
+                task.cancel()
+                continuation.resume(returning: nil)
+            }
+        }
     }
-    return box.get()
 }
 
 @main struct Main {
@@ -79,7 +91,7 @@ func waitWithin<T: Sendable>(_ task: Task<T, Never>, seconds: Double) -> T? {
         let parked = Task { await cancelledGate.wait(); return "resumed" }
         try? await Task.sleep(nanoseconds: 30_000_000)
         parked.cancel()
-        let cancelResult = waitWithin(parked, seconds: 1)
+        let cancelResult = await waitWithin(parked, seconds: 1)
         print("CANCEL=\\(cancelResult ?? "timeout")")
 
         // A cancellation that arrives before wait() registers its continuation.
@@ -90,7 +102,7 @@ func waitWithin<T: Sendable>(_ task: Task<T, Never>, seconds: Double) -> T? {
             return "resumed"
         }
         early.cancel()
-        let earlyResult = waitWithin(early, seconds: 1)
+        let earlyResult = await waitWithin(early, seconds: 1)
         print("PRECANCEL=\\(earlyResult ?? "timeout")")
 
         // Independent simultaneous gates model concurrent browser_use calls.
@@ -101,8 +113,8 @@ func waitWithin<T: Sendable>(_ task: Task<T, Never>, seconds: Double) -> T? {
         try? await Task.sleep(nanoseconds: 30_000_000)
         let firstWon = first.resume()
         let secondWon = second.resume()
-        let firstResult = waitWithin(a, seconds: 1)
-        let secondResult = waitWithin(b, seconds: 1)
+        let firstResult = await waitWithin(a, seconds: 1)
+        let secondResult = await waitWithin(b, seconds: 1)
         print("MULTI=\\(firstWon),\\(secondWon),\\(firstResult ?? "timeout")\\(secondResult ?? "timeout")")
 
         let once = AgentWaitContinuation()
