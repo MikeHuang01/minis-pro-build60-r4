@@ -137,7 +137,7 @@ struct RootfsManagementView: View {
                 }
                 .disabled(viewModel.isProcessing)
 
-                Button(action: { viewModel.beginRootfsAction(.restore) }) {
+                Button(action: { viewModel.beginRestoreRootfsAction() }) {
                     Label(AppLocalized("Restore User Data"), systemImage: CompatSymbol.resolve("arrow.up.circle.fill"))
                 }
                 // Restore keeps its data prerequisite (there must be a backup
@@ -1014,7 +1014,9 @@ class RootfsManagementViewModel: ObservableObject {
         // takes (not reads) the operation, which is what makes it one-shot.
         if pendingMaintenanceOperation != nil, !isProcessing,
            RootfsMaintenanceState.shared.isActive {
-            runPendingMaintenanceOperationIfAny()
+            Task { @MainActor [weak self] in
+                self?.runPendingMaintenanceOperationIfAny()
+            }
         }
 
         // [T-rootfs-management-first-paint] Opening this page must not wait for
@@ -1027,7 +1029,7 @@ class RootfsManagementViewModel: ObservableObject {
         // `willEnterForeground` re-ran the full scan, and the RootHide
         // discovery was the part that showed up in device logs as a repeating
         // `RootHide Documents unresolved:` line.
-        let cached = RootfsManager.shared.cachedRootHideSnapshot()
+        let cached = MinisDevEnvironmentInstaller.cachedRootHideSnapshot()
         if let cached {
             minisDevRootHideState = cached.state
             minisDevRootHideRemovalPlan = cached.plan
@@ -1044,8 +1046,8 @@ class RootfsManagementViewModel: ObservableObject {
             // `force` (an explicit pull-to-refresh or a completed operation)
             // re-derives; otherwise the cached scan is reused, which is what
             // keeps re-entering the page from re-walking the jbroot parents.
-            RootfsManager.invalidateRootHideDocumentsScanIfNeeded(force: force)
-            let hidden = RootfsManager.shared.cachedRootHideSnapshot() ?? (state: MinisDevEnvironmentInstaller.RootHideDocumentsState.unavailable(""), plan: nil)
+            MinisDevEnvironmentInstaller.invalidateRootHideDocumentsScanIfNeeded(force: force)
+            let hidden = MinisDevEnvironmentInstaller.cachedRootHideSnapshot() ?? (state: MinisDevEnvironmentInstaller.RootHideDocumentsState.unavailable(""), plan: nil)
             let rootfsSize = installed ? (try? RootfsManager.shared.getRootfsSize()) : nil
             let rootfsManaged: Bool
             switch canonicalState {
@@ -1085,7 +1087,7 @@ class RootfsManagementViewModel: ObservableObject {
         // the extension, so a `.zip` that is really a `.tar.gz` still works and
         // an actual RAR is refused with the honest reason.
         let format = MinisDevEnvironmentInstaller.detectEnvironmentArchiveFormat(url)
-        switch importRoute(for: url, format: format) {
+        switch Self.importRoute(for: url, format: format) {
         case .refused(let reason):
             showMinisDevError(reason)
             return
@@ -1106,7 +1108,7 @@ class RootfsManagementViewModel: ObservableObject {
         minisDevOperationSucceeded = false
         minisDevImportCancelled = false
         minisDevStatusMessage = AppLocalized("Copying selected archive from Files…")
-        let route = importRoute(for: url, format: format)
+        let route = Self.importRoute(for: url, format: format)
         let suffix = url.pathExtension.lowercased()
         DispatchQueue.global(qos: .userInitiated).async {
             let accessed = url.startAccessingSecurityScopedResource()
@@ -1606,7 +1608,7 @@ class RootfsManagementViewModel: ObservableObject {
         discardPendingMinisDevArchive()
         // [T-minisdev-roothide-removal] A completed deploy/remove changed what
         // the scan reports, so it must not be answered from the cache.
-        if forceRefresh { RootfsManager.invalidateRootHideDocumentsScan() }
+        if forceRefresh { MinisDevEnvironmentInstaller.invalidateRootHideDocumentsScan() }
         refresh(force: forceRefresh)
     }
 
@@ -1702,6 +1704,14 @@ class RootfsManagementViewModel: ObservableObject {
         maintenanceQueuePrompt = operation
     }
 
+    /// The restore row has to supply the enum's associated backup path. The
+    /// action itself still flows through `beginRootfsAction`; the path is
+    /// pinned again from `backupURL` when an operation is actually queued.
+    @MainActor
+    func beginRestoreRootfsAction() {
+        beginRootfsAction(.restore(backupPath: backupURL?.path ?? ""))
+    }
+
     /// The existing in-process paths, unchanged.
     @MainActor
     private func performRootfsActionNow(_ operation: RootfsMaintenanceOperation) {
@@ -1719,7 +1729,7 @@ class RootfsManagementViewModel: ObservableObject {
     @MainActor
     func queueRootfsMaintenanceOperation() {
         guard let operation = maintenanceQueuePrompt else { return }
-        if operation == .restore, let backup = backupURL {
+        if case .restore = operation, let backup = backupURL {
             // Pin the exact backup so the maintenance launch restores the one
             // the user was looking at, not whatever is latest at that time.
             RootfsMaintenanceState.shared.requestOperationForNextLaunch(.restore(backupPath: backup.path))
@@ -1733,7 +1743,7 @@ class RootfsManagementViewModel: ObservableObject {
         }
         pendingMaintenanceOperation = RootfsMaintenanceState.shared.pendingOperation() ?? operation
         maintenanceQueuePrompt = nil
-        rootfsMaintenance.requestForNextLaunch()
+        RootfsMaintenanceState.shared.requestForNextLaunch()
         lastOperationSuccess = true
         minisDevStatusMessage = ""
         resultMessage = "✅ " + String(format: AppLocalized("Queued for the next launch: %@. Force-quit Minis, then reopen it within 10 minutes to run it in maintenance mode."),
@@ -1931,13 +1941,13 @@ class RootfsManagementViewModel: ObservableObject {
             DispatchQueue.main.async {
                 self.isProcessing = false
                 switch outcome {
-                case .success(let message):
+case .success(let message):
                     self.lastOperationSuccess = true
                     self.resultMessage = "✅ " + message
                     // A reset/restore invalidates every cached RootFS-derived
                     // answer, so re-establish both the install state and the
                     // MinisDev scan.
-                    RootfsManager.invalidateRootHideDocumentsScan()
+                    MinisDevEnvironmentInstaller.invalidateRootHideDocumentsScan()
                 case .failure(let error):
                     self.lastOperationSuccess = false
                     self.resultMessage = "❌ " + error.localizedDescription

@@ -174,7 +174,7 @@ let actions = block(after: actionsMarker, in: management)
 // what this contract is about; only the tap target changed.
 let resetButtonMarker = "Button(action: { viewModel.beginRootfsAction(.reset(keepUserData: false)) }) {"
 let backupButtonMarker = "Button(action: { viewModel.beginRootfsAction(.reset(keepUserData: true)) }) {"
-let restoreButtonMarker = "Button(action: { viewModel.beginRootfsAction(.restore) }) {"
+let restoreButtonMarker = "Button(action: { viewModel.beginRestoreRootfsAction() }) {"
 check("Reset action is defined directly in Actions", containsDirectChild(resetButtonMarker, in: actions))
 check("Reset & Backup action is defined directly in Actions", containsDirectChild(backupButtonMarker, in: actions))
 check("Restore action is defined directly in Actions", containsDirectChild(restoreButtonMarker, in: actions))

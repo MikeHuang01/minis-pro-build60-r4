@@ -735,7 +735,7 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(ChatColors.background.ignoresSafeArea())
             .navigationTitle(AppLocalized("Maintenance"))
-            .task {
+            .onAppear {
                 // One-shot: the view model consumes the queued operation, so a
                 // second appearance in this process cannot replay it.
                 if RootfsMaintenanceState.shared.pendingOperation() != nil {

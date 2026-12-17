@@ -78,7 +78,7 @@ check("Reset no longer hides behind the kernel state",
 check("Reset, Reset & Backup and Restore all route through one decision point",
       view.contains("Button(action: { viewModel.beginRootfsAction(.reset(keepUserData: false)) })")
         && view.contains("Button(action: { viewModel.beginRootfsAction(.reset(keepUserData: true)) })")
-        && view.contains("Button(action: { viewModel.beginRootfsAction(.restore) })")
+        && view.contains("Button(action: { viewModel.beginRestoreRootfsAction() })")
         && view.contains("func beginRootfsAction(_ operation: RootfsMaintenanceOperation) {"))
 check("only an operation in flight disables those rows",
       view.components(separatedBy: ".disabled(viewModel.isProcessing)").count - 1 >= 3)
@@ -113,15 +113,15 @@ check("no code claims an automatic in-process restart",
 
 check("refresh takes a force flag and paints from cache first",
       view.contains("func refresh(force: Bool = false) {")
-        && view.contains("let cached = RootfsManager.shared.cachedRootHideSnapshot()")
+        && view.contains("let cached = MinisDevEnvironmentInstaller.cachedRootHideSnapshot()")
         && view.contains("if let cached {"))
 check("the background scan only re-derives on force",
-      view.contains("RootfsManager.invalidateRootHideDocumentsScanIfNeeded(force: force)"))
+      view.contains("MinisDevEnvironmentInstaller.invalidateRootHideDocumentsScanIfNeeded(force: force)"))
 check("onAppear and foreground no longer force a scan",
       view.contains(".onAppear {\n            // [T-rootfs-management-first-paint] Not `force`: the cached scan")
         && view.contains("Foregrounding does NOT re-scan the hidden root"))
 check("a completed operation forces the refresh",
-      view.contains("if forceRefresh { RootfsManager.invalidateRootHideDocumentsScan() }"))
+      view.contains("if forceRefresh { MinisDevEnvironmentInstaller.invalidateRootHideDocumentsScan() }"))
 
 print(failures == 0 ? "PASS RootfsMaintenanceOperation" : "FAILURES \(failures)")
 exit(failures == 0 ? 0 : 1)
