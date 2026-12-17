@@ -163,6 +163,7 @@ extension AIChatView {
     /// Page-level host, independent of both the attachment dialog and the
     /// navigation toolbar. Every supported iOS version uses the same native
     /// grouped picker — never the blue-text confirmation/action sheet.
+    @ViewBuilder
     var composerThinkingSheetHost: some View {
         let sheetPresented = $showComposerThinkingSheet
         Color.clear

@@ -2381,7 +2381,28 @@ struct ThinkingLevelSheetView: View {
 
     var body: some View {
         CompatNavigationStack {
-            List {
+            if usesComposerStyle {
+                pickerList
+                    .toolbar {
+                        ToolbarItem(placement: .compatTopBarTrailing) {
+                            Button(AppLocalized("Done")) {
+                                presentationMode.wrappedValue.dismiss()
+                            }
+                        }
+                    }
+            } else {
+                // Preserve the original layout for SessionModelPicker and
+                // any other existing caller.
+                pickerList
+            }
+        }
+    }
+
+    /// Shared native grouped list. The Done item is attached by `body` only
+    /// for the composer presentation: `ToolbarContentBuilder.buildIf` needs
+    /// iOS 16, while this app still deploys to iOS 15.
+    private var pickerList: some View {
+        List {
                 if usesComposerStyle {
                     Section {
                         thinkingRow(level: .off, isSelected: !currentLevel.isEnabled)
@@ -2394,8 +2415,6 @@ struct ThinkingLevelSheetView: View {
                         }
                     }
                 } else {
-                    // Preserve the original layout for SessionModelPicker and
-                    // any other existing caller.
                     thinkingRow(level: .off, isSelected: !currentLevel.isEnabled)
                     Section {
                         ForEach(availableLevels, id: \.self) { level in
@@ -2403,20 +2422,10 @@ struct ThinkingLevelSheetView: View {
                         }
                     }
                 }
-            }
-            .modifier(ThinkingLevelListStyle(grouped: usesComposerStyle))
-            .navigationTitle(LKey("Thinking Intensity"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                if usesComposerStyle {
-                    ToolbarItem(placement: .compatTopBarTrailing) {
-                        Button(AppLocalized("Done")) {
-                            presentationMode.wrappedValue.dismiss()
-                        }
-                    }
-                }
-            }
         }
+        .modifier(ThinkingLevelListStyle(grouped: usesComposerStyle))
+        .navigationTitle(LKey("Thinking Intensity"))
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     private func thinkingRow(level: ThinkingLevel, isSelected: Bool) -> some View {
