@@ -159,9 +159,14 @@ let actionsMarker = "Section(header: Text(LKey(\"Actions\")))"
 check("Actions section is a direct, unconditional List child",
       !list.isEmpty && containsDirectChild(actionsMarker, in: list))
 let actions = block(after: actionsMarker, in: management)
-let resetButtonMarker = "Button(action: { viewModel.showResetConfirmation = true }) {"
-let backupButtonMarker = "Button(action: { viewModel.showResetWithBackupConfirmation = true }) {"
-let restoreButtonMarker = "Button(action: { viewModel.restoreBackup() }) {"
+// [T-rootfs-maintenance-pending] The three actions used to open their alerts
+// directly and were `.disabled` while the kernel was mounted. A tap now goes
+// through ONE decision point, which either runs the action or queues it for a
+// cold maintenance launch. The rows stay present and unconditional, which is
+// what this contract is about; only the tap target changed.
+let resetButtonMarker = "Button(action: { viewModel.beginRootfsAction(.reset(keepUserData: false)) }) {"
+let backupButtonMarker = "Button(action: { viewModel.beginRootfsAction(.reset(keepUserData: true)) }) {"
+let restoreButtonMarker = "Button(action: { viewModel.beginRootfsAction(.restore) }) {"
 check("Reset action is defined directly in Actions", containsDirectChild(resetButtonMarker, in: actions))
 check("Reset & Backup action is defined directly in Actions", containsDirectChild(backupButtonMarker, in: actions))
 check("Restore action is defined directly in Actions", containsDirectChild(restoreButtonMarker, in: actions))
@@ -176,19 +181,20 @@ let restoreDetails: String = {
     guard let opacity = tail.range(of: ".opacity") else { return tail }
     return String(tail[..<opacity.lowerBound])
 }()
-check("Restore disabled guard checks hasBackup and isInstalled",
+check("Restore disabled guard keeps the data prerequisite",
       restoreDetails.contains(".disabled(")
-        && restoreDetails.contains("!viewModel.hasBackup")
-        && restoreDetails.contains("!viewModel.isInstalled"))
-check("Restore disabled guard blocks a booted kernel",
-      restoreDetails.contains("ISHKernel.shared.isBooted")
-        && restoreDetails.contains("RootfsManager.shared.didResetWhileBooted"))
-check("kernel boot/reset guard offers a relaunch or restart prompt",
-      actions.contains("if ISHKernel.shared.isBooted || RootfsManager.shared.didResetWhileBooted")
-        && (actions.contains("Quit and reopen Minis") || actions.contains("Restart Minis")))
+        && restoreDetails.contains("!viewModel.hasBackup"))
+check("no RootFS action is silently disabled by the mounted kernel",
+      !restoreDetails.contains("ISHKernel.shared.isBooted")
+        && !actions.contains(".disabled(viewModel.isProcessing || ISHKernel.shared.isBooted || RootfsManager.shared.didResetWhileBooted)"))
+check("the mounted-kernel case is answered with a queued maintenance operation",
+      actions.contains("viewModel.requiresMaintenanceForRootfsActions")
+        && actions.contains("Queued for the next launch")
+        && management.contains("func beginRootfsAction(_ operation: RootfsMaintenanceOperation) {"))
 check("kernel restart guidance is localized",
       actions.contains("AppLocalized(\"Quit and reopen Minis")
-        || actions.contains("AppLocalized(\"Restart Minis"))
+        || actions.contains("AppLocalized(\"Restart Minis")
+        || actions.contains("AppLocalized(\"Linux is mounted in this process"))
 
 print("\n[2] Persistent backup storage is contained and a real directory")
 let restorePersisted = block(after: "private func restorePersistedBackupIfAvailable()", in: management)

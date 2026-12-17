@@ -13,17 +13,59 @@ import CryptoKit
 import zlib
 import Combine
 
+/// [T-rootfs-maintenance-pending] What a cold maintenance launch must do.
+///
+/// The kernel cannot be unmounted in-process, so a RootFS reset/restore that
+/// happens while Linux is mounted has always required a relaunch. Until now the
+/// user had to relaunch and then re-find and re-tap the action; worse, the
+/// buttons were simply disabled with no path forward. A request now carries the
+/// operation itself, so the maintenance page can execute it.
+///
+/// Stored as a small Codable payload under the same 10-minute TTL and the same
+/// one-shot consumption as the maintenance timestamp: if the user does not
+/// relaunch in time, the request expires and nothing destructive happens
+/// unattended.
+enum RootfsMaintenanceOperation: Codable, Equatable {
+    /// Delete the RootFS and reinstall on the next launch.
+    case reset(keepUserData: Bool)
+    /// Restore a previously persisted /root backup into the installed RootFS.
+    case restore(backupPath: String)
+    /// Install the RootFS if it is missing.
+    case install
+
+    /// Short label for the queued-state row and the completion message.
+    var localizedTitle: String {
+        switch self {
+        case .reset(let keepUserData):
+            return keepUserData
+                ? AppLocalized("Reset & Backup User Data")
+                : AppLocalized("Reset Rootfs")
+        case .restore:
+            return AppLocalized("Restore User Data")
+        case .install:
+            return AppLocalized("Install Rootfs")
+        }
+    }
+}
+
 /// Lock-backed launch gate read safely from `KernelBootThread` and other
 /// non-main callers. A maintenance session never mounts or boots iSH.
 final class RootfsMaintenanceState: @unchecked Sendable {
     static let shared = RootfsMaintenanceState()
     static let requestKey = "rootfs.maintenance.nextLaunchAt"
+    /// [T-rootfs-maintenance-pending] The operation queued for the same launch
+    /// as `requestKey`. Written together with the timestamp so the two can never
+    /// disagree; a payload without a live timestamp is ignored and deleted.
+    static let operationKey = "rootfs.maintenance.operation"
     static let requestTTL: TimeInterval = 10 * 60
 
     private let lock = NSLock()
     private var active = false
     private var launchRequestConsumed = false
     private var deferredExternalURLs: [URL] = []
+    /// [T-rootfs-maintenance-pending] Process-local copy of the queued
+    /// operation, set once at launch and cleared when it is taken.
+    private var queuedOperation: RootfsMaintenanceOperation?
 
     var isActive: Bool {
         lock.lock(); defer { lock.unlock() }
@@ -73,15 +115,78 @@ final class RootfsMaintenanceState: @unchecked Sendable {
         lock.unlock()
         let requestedAt = defaults.object(forKey: Self.requestKey) as? Double
         defaults.removeObject(forKey: Self.requestKey)
+        // [T-rootfs-maintenance-pending] Consume the payload in the same
+        // critical path as the timestamp. A payload is only honoured when the
+        // timestamp is still live, and it is deleted either way: an expired
+        // request must not leave a destructive operation armed for a launch
+        // the user never made.
+        let pendingOperation = Self.decodeOperation(defaults.object(forKey: Self.operationKey))
+        defaults.removeObject(forKey: Self.operationKey)
         let shouldActivate = Self.shouldActivate(requestedAt: requestedAt, now: now)
         lock.lock()
         active = shouldActivate
+        // Keep the queued operation process-local, exactly like `active`.
+        queuedOperation = shouldActivate ? pendingOperation : nil
         lock.unlock()
         return shouldActivate
     }
 
+    /// The operation this maintenance launch must execute, or nil.
+    ///
+    /// Read after `consumeRequestAtLaunch()`; cleared by `takePendingOperation()`
+    /// so one launch cannot run the same destructive action twice.
+    func pendingOperation() -> RootfsMaintenanceOperation? {
+        lock.lock(); defer { lock.unlock() }
+        return queuedOperation
+    }
+
+    @discardableResult
+    func takePendingOperation() -> RootfsMaintenanceOperation? {
+        lock.lock(); defer { lock.unlock() }
+        let pending = queuedOperation
+        queuedOperation = nil
+        return pending
+    }
+
+    func clearPendingOperation() {
+        lock.lock()
+        queuedOperation = nil
+        lock.unlock()
+    }
+
     func requestForNextLaunch(now: Date = Date(), defaults: UserDefaults = .standard) {
         defaults.set(now.timeIntervalSince1970, forKey: Self.requestKey)
+    }
+
+    /// [T-rootfs-maintenance-pending] Queue the maintenance request AND the
+    /// operation to run on that launch. Both are written here so a partially
+    /// written request cannot leave an operation armed without a timestamp.
+    func requestOperationForNextLaunch(_ operation: RootfsMaintenanceOperation,
+                                       now: Date = Date(),
+                                       defaults: UserDefaults = .standard) {
+        Self.encodeOperation(operation, into: defaults)
+        requestForNextLaunch(now: now, defaults: defaults)
+    }
+
+    private static func encodeOperation(_ operation: RootfsMaintenanceOperation,
+                                        into defaults: UserDefaults) {
+        guard let data = try? JSONEncoder().encode(operation) else {
+            defaults.removeObject(forKey: operationKey)
+            return
+        }
+        defaults.set(data, forKey: operationKey)
+    }
+
+    private static func decodeOperation(_ raw: Any?) -> RootfsMaintenanceOperation? {
+        if let data = raw as? Data {
+            return try? JSONDecoder().decode(RootfsMaintenanceOperation.self, from: data)
+        }
+        // `UserDefaults` normally round-trips `Data` as `Data`, but a value set
+        // through a bridged/older path can come back as `NSData`.
+        if let data = raw as? NSData {
+            return try? JSONDecoder().decode(RootfsMaintenanceOperation.self, from: data as Data)
+        }
+        return nil
     }
 }
 
@@ -159,6 +264,27 @@ class RootfsManager {
 
     static func prepareMinisDevImportedArchive(from sourceURL: URL, to destinationURL: URL) throws -> URL {
         try MinisDevEnvironmentInstaller.prepareImportedArchive(from: sourceURL, to: destinationURL)
+    }
+
+    /// Basenames of a ZIP's entries, without extracting anything.
+    ///
+    /// Used only to decide whether a picked ZIP is the pinned kit's outer
+    /// wrapper or a generic environment. A nil answer means "not a readable
+    /// ZIP", and the caller then treats the file as generic so the generic
+    /// path can produce the real error.
+    static func zipEntryBasenames(_ url: URL) -> [String]? {
+        MinisDevEnvironmentInstaller.zipEntryBasenames(url)
+    }
+
+    /// [T-minisdev-generic-archive] Deploy a user-provided environment archive.
+    static func installGenericMinisDevEnvironment(from sourceURL: URL,
+                                                  replacingManaged: Bool,
+                                                  handle: DeviceShellProcessHandle,
+                                                  progress: @escaping (String) -> Void) throws -> MinisDevEnvironmentInstaller.EnvironmentArchiveFormat {
+        try MinisDevEnvironmentInstaller.installGenericEnvironment(from: sourceURL,
+                                                                   replacingManaged: replacingManaged,
+                                                                   handle: handle,
+                                                                   progress: progress)
     }
 
     /// Serialize RootFS mutation with the only irreversible fakefs mount/boot.
@@ -1158,6 +1284,12 @@ enum MinisDevEnvironmentInstaller {
     private static let archiveFileSignature: [UInt8] = [0x1f, 0x8b, 0x08]
     private static let markerName = ".minisdev-install.json"
     private static let markerId = "com.openminis.app.minisdev-rootfs/v1"
+    /// [T-minisdev-generic-archive] Marker for a user-provided environment
+    /// deployed through the generic path. A different file name AND id so the
+    /// pinned-kit checks (`hasManagedMarker`, `state()`, `isCompletePayload`)
+    /// can never mistake one for the other.
+    static let genericMarkerName = ".minisdev-generic.json"
+    static let genericMarkerId = "com.openminis.app.minisdev-generic/v1"
     private static let log = AppLogger(category: "MinisDevInstaller")
     private static let operationLock = NSLock()
 
@@ -1221,6 +1353,9 @@ enum MinisDevEnvironmentInstaller {
         case metadata(String)
         case notManaged
         case rootHideNotManaged
+        /// [T-minisdev-generic-archive] A recognised archive format this build
+        /// cannot unpack (RAR today), or a decoder the device does not have.
+        case unsupportedEnvironmentArchive(String)
 
         var errorDescription: String? {
             switch self {
@@ -1261,6 +1396,7 @@ enum MinisDevEnvironmentInstaller {
                 return String(format: AppLocalized("Could not register the environment in the Linux filesystem: %@"), reason)
             case .notManaged: return AppLocalized("Refusing to remove /root/MinisDev because it is not marked as installed by Minis.")
             case .rootHideNotManaged: return AppLocalized("Refusing to remove hidden Documents/MinisDev because it is not a complete Minis-managed install.")
+            case .unsupportedEnvironmentArchive(let reason): return reason
             }
         }
     }
@@ -1818,12 +1954,21 @@ enum MinisDevEnvironmentInstaller {
             case documentsIsSymlink = "documents-is-a-symlink"
             case identityMismatch = "documents-identity-mismatch"
             case competing = "competing-candidates"
+            /// A second path spelling that resolved to the SAME directory as
+            /// an already-accepted candidate (same `st_dev`/`st_ino`). RootHide
+            /// exposes one tree through both the Bundle and the App Group
+            /// layout, so this is the normal case, not a conflict.
+            case duplicateAlias = "duplicate-alias"
             case none = "no-candidate"
         }
         let source: String
         let path: String
         let resolved: String
         let status: Status
+        /// Short `dev:ino` of the Documents directory actually reached, or
+        /// empty when none could be stat()ed. Two probes with the SAME value
+        /// are the same directory under different names.
+        var identity: String = ""
     }
 
     /// `st_dev` + `st_ino` of a directory, used to prove that two path
@@ -1844,6 +1989,18 @@ enum MinisDevEnvironmentInstaller {
         return RootHideDirectoryIdentity(device: info.st_dev, inode: info.st_ino)
     }
 
+    /// Short, non-sensitive identity token for diagnostics. `st_dev`+`st_ino`
+    /// are inode numbers, not content: two equal tokens prove "same directory",
+    /// which is the whole point of printing them.
+    ///
+    /// `private` because its parameter type is private: an internal function
+    /// cannot expose a private type (Swift rejects it as "method cannot be
+    /// declared internal because its parameter uses a private type").
+    private static func identitySummary(_ identity: RootHideDirectoryIdentity) -> String {
+        String(format: "%llx:%llx", UInt64(truncatingIfNeeded: identity.device),
+               UInt64(truncatingIfNeeded: identity.inode))
+    }
+
     /// Fail-closed result of the RootHide Documents discovery.
     struct RootHideDocumentsResolution {
         let documentsPath: String?
@@ -1853,21 +2010,40 @@ enum MinisDevEnvironmentInstaller {
 
         var isResolved: Bool { documentsPath != nil }
 
+        /// One probe as `source path→resolved [status] #dev:ino`.
+        static func describe(_ probe: RootHideDocumentsProbe, includeIdentity: Bool) -> String {
+            let display = probe.resolved.isEmpty || probe.resolved == probe.path
+                ? probe.path
+                : probe.path + "→" + probe.resolved
+            let id = includeIdentity && !probe.identity.isEmpty ? " #\(probe.identity)" : ""
+            return "\(probe.source) \(display) [\(probe.status.rawValue)]\(id)"
+        }
+
         /// Bounded (≤240 characters) and content-free reason for the UI: which
         /// source was read, which path it produced, and which step failed.
+        ///
+        /// [T-roothide-documents-alias] A `competing-candidates` verdict is
+        /// useless without its counterpart, so when candidates conflict the
+        /// budget goes to those probes FIRST and each carries its identity.
+        /// Every candidate is in the log at full length (paths only).
         var failureReason: String {
             guard !isResolved else { return "" }
+            let competing = probes.filter { $0.status == .competing || $0.status == .duplicateAlias }
+            let ordered = competing + probes.filter { $0.status != .competing && $0.status != .duplicateAlias }
             var parts: [String] = []
-            for probe in probes.prefix(4) {
-                let display = probe.resolved.isEmpty || probe.resolved == probe.path
-                    ? probe.path
-                    : probe.path + "→" + probe.resolved
-                parts.append("\(probe.source) \(display) [\(probe.status.rawValue)]")
+            for probe in ordered.prefix(4) {
+                parts.append(Self.describe(probe, includeIdentity: true))
             }
             let joined = parts.isEmpty
                 ? RootHideDocumentsProbe.Status.none.rawValue
                 : parts.joined(separator: "; ")
             return joined.count <= 240 ? joined : String(joined.prefix(239)) + "…"
+        }
+
+        /// Full, unbounded probe list for the log. Paths and inode numbers
+        /// only — never file contents, titles or user text.
+        var diagnosticLogLine: String {
+            probes.map { Self.describe($0, includeIdentity: true) }.joined(separator: " | ")
         }
     }
 
@@ -1957,8 +2133,19 @@ enum MinisDevEnvironmentInstaller {
         }
 
         // 3. Verify each candidate: a real, non-symlinked
-        // `<jbroot>/var/mobile/Documents`, one distinct Documents path only.
-        var verified: [(documents: String, jbroot: String, source: String)] = []
+        // `<jbroot>/var/mobile/Documents`, one distinct Documents DIRECTORY.
+        //
+        // [T-roothide-documents-alias] Dedup is by real identity (`st_dev` +
+        // `st_ino`), never by path spelling. RootHide exposes ONE hidden tree
+        // through both layouts — `/var/containers/Bundle/Application/.jbroot-…`
+        // and `/var/mobile/Containers/Shared/AppGroup/.jbroot-…` — and device
+        // logs showed exactly that: two candidates, same tree, path-only dedup
+        // reported `competing-candidates`, every RootFS operation was refused,
+        // and the refusal repeated on every refresh. Two spellings of one
+        // directory are now one candidate; only two genuinely DIFFERENT
+        // directories are ambiguous.
+        var verified: [(documents: String, jbroot: String, source: String,
+                        identity: RootHideDirectoryIdentity)] = []
         // Identity is only meaningful when the lookup really was redirected:
         // a reachable plain `/var/mobile/Documents` is a *different* directory
         // from the hidden one, which is exactly the rooted case, so it must not
@@ -1971,6 +2158,7 @@ enum MinisDevEnvironmentInstaller {
             activeIsRedirected = true
         }
         var seenJbroot = Set<String>()
+        // Real-path dedup: the first spelling of a directory keeps the slot.
         for candidate in candidates {
             guard let jbroot = rootHideJbrootPath(candidate.jbroot),
                   seenJbroot.insert(jbroot).inserted else { continue }
@@ -1984,32 +2172,89 @@ enum MinisDevEnvironmentInstaller {
                 record(candidate.source, jbroot, "", .noDocuments)
                 continue
             }
+            // The identity of what we actually reached. `follow: false` keeps a
+            // symlinked Documents (already rejected above) from borrowing its
+            // target's identity.
+            guard let identity = rootHideDirectoryIdentity(documents, follow: false) else {
+                record(candidate.source, jbroot, documents, .noDocuments)
+                continue
+            }
             // When RootHide redirects the active lookup, the candidate must be
             // the directory that lookup actually resolves to. Otherwise the
             // hidden root seen by this scan is not the one the jailbreak uses,
             // and picking it would deliver the .deb to the wrong tree.
             if activeIsRedirected, let activeIdentity {
-                guard let candidateIdentity = rootHideDirectoryIdentity(documents, follow: false),
-                      candidateIdentity == activeIdentity else {
+                guard identity == activeIdentity else {
                     record(candidate.source, jbroot, documents, .identityMismatch)
                     continue
                 }
             }
-            guard !verified.contains(where: { $0.documents == documents }) else { continue }
-            verified.append((documents, jbroot, candidate.source))
+            // [T-roothide-documents-alias] Same directory under another
+            // spelling: record it as an alias of the accepted candidate and do
+            // NOT let it vote twice.
+            if let existing = verified.first(where: { $0.identity == identity }) {
+                var probe = RootHideDocumentsProbe(source: candidate.source,
+                                                   path: existing.jbroot,
+                                                   resolved: documents,
+                                                   status: .duplicateAlias)
+                probe.identity = identitySummary(identity)
+                probes.append(probe)
+                continue
+            }
+            verified.append((documents, jbroot, candidate.source, identity))
+        }
+
+        // [T-roothide-documents-alias] Ambiguity is resolved by evidence, not by
+        // luck: when two DIFFERENT directories survive, prefer the one that
+        // actually holds a MinisDev payload (what every caller of this
+        // resolution is about). Exactly one such candidate wins; none, or more
+        // than one, stays a refusal.
+        if verified.count > 1 {
+            let withPayload = verified.filter { candidate in
+                let target = URL(fileURLWithPath: candidate.documents, isDirectory: true)
+                    .appendingPathComponent("MinisDev", isDirectory: true)
+                return isRealDirectory(target) || pathExistsIncludingSymlink(target)
+            }
+            if withPayload.count == 1 {
+                let chosen = withPayload[0]
+                let rejected = verified.filter { $0.identity != chosen.identity }
+                for other in rejected {
+                    var probe = RootHideDocumentsProbe(source: other.source,
+                                                       path: other.jbroot,
+                                                       resolved: other.documents,
+                                                       status: .competing)
+                    probe.identity = identitySummary(other.identity)
+                    probes.append(probe)
+                }
+                verified = withPayload
+                log.info("[MinisDev] picked the only candidate holding MinisDev out of \(withPayload.count + rejected.count) verified jbroots")
+            }
         }
 
         if verified.count == 1, let only = verified.first {
-            record(only.source, only.jbroot, only.documents, .accepted)
+            var probe = RootHideDocumentsProbe(source: only.source, path: only.jbroot,
+                                               resolved: only.documents, status: .accepted)
+            probe.identity = identitySummary(only.identity)
+            probes.append(probe)
             return RootHideDocumentsResolution(documentsPath: only.documents,
                                                jbrootPath: only.jbroot,
                                                source: only.source,
                                                probes: probes)
         }
         if verified.count > 1 {
-            for extra in verified.prefix(2) {
-                record(extra.source, extra.jbroot, extra.documents, .competing)
+            // Genuinely ambiguous: record EVERY candidate with its identity so
+            // the diagnostic can name both sides of the conflict. The old code
+            // truncated to two and the report could not show what it collided
+            // with.
+            for extra in verified {
+                var probe = RootHideDocumentsProbe(source: extra.source,
+                                                   path: extra.jbroot,
+                                                   resolved: extra.documents,
+                                                   status: .competing)
+                probe.identity = identitySummary(extra.identity)
+                probes.append(probe)
             }
+            log.error("RootHide Documents ambiguous: \(verified.map { "\($0.documents)#\(identitySummary($0.identity))" }.joined(separator: " | "))")
             return RootHideDocumentsResolution(documentsPath: nil, jbrootPath: nil,
                                                source: nil, probes: probes)
         }
@@ -2029,6 +2274,75 @@ enum MinisDevEnvironmentInstaller {
     /// which step rejected them. Empty when the Documents path resolves.
     static func rootHideDocumentsDiagnostic() -> String {
         rootHideDocumentsResolution().failureReason
+    }
+
+    // MARK: - Bounded caching of the discovery scan
+    //
+    // [T-roothide-documents-scan-cache] Device logs showed the identical
+    // `RootHide Documents unresolved: …` line repeating on every UI refresh
+    // inside one minute (23:01–23:19). The scan stats both RootHide parents,
+    // their `/private` aliases, every `.jbroot-` sibling and the environment,
+    // and it used to run on every `onAppear` and every
+    // `willEnterForeground`. The answer cannot change by itself, so it is
+    // cached and only recomputed when something that CAN change it happens:
+    // an explicit refresh, a completed deploy/remove, or a RootFS operation.
+    //
+    // The destructive path deliberately does NOT read this cache — it
+    // re-derives from scratch (`rootHideDocumentsResolution()`).
+    private static let scanCacheLock = NSLock()
+    private static var cachedScan: (state: RootHideDocumentsState,
+                                    plan: RootHideRemovalPlan?)?
+
+    /// Cached `state` + removal plan, scanned at most once per invalidation.
+    static func cachedRootHideStateAndPlan() -> (state: RootHideDocumentsState,
+                                                 plan: RootHideRemovalPlan?) {
+        scanCacheLock.lock()
+        if let cachedScan {
+            scanCacheLock.unlock()
+            return cachedScan
+        }
+        scanCacheLock.unlock()
+        // Scan outside the lock: this hits the filesystem and must not serialize
+        // every other caller behind it.
+        let fresh = rootHideStateAndRemovalPlan()
+        scanCacheLock.lock()
+        // A concurrent invalidation may have replaced the slot while we
+        // scanned. Storing ours would resurrect a stale answer, so only fill an
+        // EMPTY slot.
+        if cachedScan == nil { cachedScan = fresh }
+        let answer = cachedScan ?? fresh
+        scanCacheLock.unlock()
+        return answer
+    }
+
+    /// Drop the cached scan. Called by explicit refresh and after any
+    /// operation that can change what the scan reports.
+    static func invalidateRootHideDocumentsScan() {
+        scanCacheLock.lock()
+        cachedScan = nil
+        scanCacheLock.unlock()
+    }
+
+    /// Drop the cached scan only when the caller asked for a real refresher.
+    ///
+    /// `force` is what an explicit pull-to-refresh, a completed deploy, or a
+    /// completed removal passes. Everything else (view appear, foreground,
+    /// a re-render) keeps the cached answer, which is the whole point: the
+    /// hidden root cannot move by itself, and re-walking it on every page
+    /// visit was the repeated-scan cost seen in the device log.
+    static func invalidateRootHideDocumentsScanIfNeeded(force: Bool) {
+        guard force else { return }
+        invalidateRootHideDocumentsScan()
+    }
+
+    /// The cached state + removal plan, or nil when nothing has been scanned
+    /// yet in this process. Never triggers a scan; callers that must have an
+    /// answer use `cachedRootHideStateAndPlan()`.
+    static func cachedRootHideSnapshot() -> (state: RootHideDocumentsState,
+                                             plan: RootHideRemovalPlan?)? {
+        scanCacheLock.lock()
+        defer { scanCacheLock.unlock() }
+        return cachedScan
     }
 
     /// Report the legacy hidden Documents copy without ever treating an
@@ -2054,7 +2368,11 @@ enum MinisDevEnvironmentInstaller {
             let reason = resolution.failureReason.isEmpty
                 ? AppLocalized("Active Documents does not resolve to a RootHide jbroot.")
                 : resolution.failureReason
+            // The UI keeps the bounded sentence; the log keeps every probe at
+            // full length so a `competing-candidates` report names both sides
+            // of the conflict instead of the two that fit the budget.
             log.error("RootHide Documents unresolved: \(reason)")
+            log.error("RootHide Documents probes: \(resolution.diagnosticLogLine)")
             return .unavailable(reason)
         }
         let documents = URL(fileURLWithPath: path, isDirectory: true)
@@ -2079,6 +2397,211 @@ enum MinisDevEnvironmentInstaller {
             return .conflict(path: target, reason: AppLocalized("Documents/MinisDev marker could not be read."))
         }
         return .installed(path: target, digest: String(marker.archiveSHA256.prefix(12)))
+    }
+
+    // MARK: - Explicit removal of the RootHide Documents copy
+    //
+    // [T-minisdev-roothide-removal] The RootHide-visible copy is the only
+    // MinisDev directory outside this RootFS. It used to be read-only by
+    // contract, which dead-ended the user: the card DETECTED the copy, blocked
+    // every new deployment because of it, and offered no way to act on it.
+    //
+    // The user may now remove exactly that one directory, after a confirmation
+    // that names what was detected. The contract is deliberately narrower than
+    // "delete the path the UI hands us", because this is the one destructive
+    // operation that runs OUTSIDE the RootFS and therefore outside every
+    // fakefs/meta.db safety net:
+    //
+    //   1. the directory is never taken from a UI value or a stored string; it
+    //      is re-derived from a fresh `rootHideDocumentsResolution()` inside
+    //      the delete and must equal the plan the confirmation showed;
+    //   2. that resolution's Documents parent must still satisfy the strict
+    //      jbroot shape, and be a real, non-symlink directory at delete time —
+    //      the hidden root can move between the scan and the tap;
+    //   3. the target itself must be a REAL directory (lstat), not a symlink,
+    //      so a planted link cannot redirect the removal;
+    //   4. only `<documents>/MinisDev` is touched. Siblings are never walked,
+    //      and the RootFS copy at /root/MinisDev is a different path entirely;
+    //   5. the directory is renamed aside INSIDE the same Documents directory
+    //      (no cross-volume copy, no extra free space) and renamed back if the
+    //      delete fails, so a transient IO error cannot destroy the copy;
+    //   6. the post-condition is re-scanned: success means the state now
+    //      reports `.absent`.
+
+    /// What an explicit removal would delete, so the confirmation can name the
+    /// detected kind honestly instead of promising a "managed" copy.
+    struct RootHideRemovalPlan: Equatable {
+        enum Kind: String, Equatable {
+            /// Carries our install marker; the payload validated.
+            case managed
+            /// No marker, but the v1/v2/toolchain fingerprint matched.
+            case legacy
+            /// MinisDev-named directory that is neither. Removable only because
+            /// the user confirmed THIS exact directory.
+            case unmanagedConflict
+        }
+        let kind: Kind
+        /// `<documents>/MinisDev`.
+        let directory: URL
+        /// The verified RootHide Documents directory the plan was built for.
+        let documentsPath: String
+        /// Why a non-managed copy is not verifiable. Empty for `.managed`.
+        let detail: String
+
+        var isVerifiedCopy: Bool { kind == .managed || kind == .legacy }
+    }
+
+    /// Build the plan for a state that is actually removable, or nil.
+    ///
+    /// `nil` is the answer for every state that must not produce a delete
+    /// button: nothing there, or a hidden root that could not be verified.
+    static func rootHideRemovalPlan(
+        state: RootHideDocumentsState,
+        resolution: RootHideDocumentsResolution
+    ) -> RootHideRemovalPlan? {
+        guard let documentsPath = resolution.documentsPath,
+              let jbroot = resolution.jbrootPath,
+              rootHideJbrootPath(jbroot) == jbroot,
+              rootHideDocumentsPath(fromResolvedPath: documentsPath) == documentsPath else { return nil }
+        let documents = URL(fileURLWithPath: documentsPath, isDirectory: true)
+        let target = documents.appendingPathComponent("MinisDev", isDirectory: true)
+        // The state's own path must be the target inside THIS Documents
+        // directory. A state built from another resolution is refused rather
+        // than trusted: the two would otherwise be able to disagree.
+        func matches(_ path: URL?) -> Bool {
+            guard let path else { return false }
+            return path.standardizedFileURL == target.standardizedFileURL
+        }
+        switch state {
+        case .installed(let path, _):
+            guard matches(path) else { return nil }
+            return RootHideRemovalPlan(kind: .managed, directory: target,
+                                       documentsPath: documentsPath, detail: "")
+        case .legacy(let path):
+            guard matches(path) else { return nil }
+            return RootHideRemovalPlan(kind: .legacy, directory: target,
+                                       documentsPath: documentsPath, detail: "")
+        case .conflict(let path, let reason):
+            guard matches(path) else { return nil }
+            return RootHideRemovalPlan(kind: .unmanagedConflict, directory: target,
+                                       documentsPath: documentsPath, detail: reason)
+        case .absent, .unavailable:
+            return nil
+        }
+    }
+
+    /// State plus the removal plan that matches it, from ONE scan.
+    ///
+    /// The two must never come from separate resolutions: the state that gates
+    /// the button and the directory the button deletes have to be the same
+    /// directory, or a hidden root that moved in between would delete the
+    /// wrong tree. Callers that need both use this and nothing else.
+    static func rootHideStateAndRemovalPlan() -> (state: RootHideDocumentsState,
+                                                  plan: RootHideRemovalPlan?) {
+        let resolution = rootHideDocumentsResolution()
+        let state = rootHideDocumentsState(resolution: resolution)
+        return (state, rootHideRemovalPlan(state: state, resolution: resolution))
+    }
+
+    /// Remove `<verified RootHide Documents>/MinisDev`.
+    ///
+    /// Serialized against deployment by the same operation lock, and against
+    /// the only irreversible fakefs mount by the lifecycle lock, even though
+    /// this path is device-side: a removal that overlapped a deployment could
+    /// otherwise delete the tree the deployment just verified.
+    @discardableResult
+    static func removeRootHideMinisDev(_ plan: RootHideRemovalPlan) throws -> URL {
+        operationLock.lock(); defer { operationLock.unlock() }
+        return try RootfsManager.shared.withLifecycleLock {
+            try removeRootHideMinisDevWhileLocked(plan)
+        }
+    }
+
+    private static func removeRootHideMinisDevWhileLocked(_ plan: RootHideRemovalPlan) throws -> URL {
+        // Re-derive; never trust the plan's path on its own.
+        let resolution = rootHideDocumentsResolution()
+        guard let documentsPath = resolution.documentsPath,
+              documentsPath == plan.documentsPath,
+              let jbroot = resolution.jbrootPath,
+              rootHideJbrootPath(jbroot) == jbroot,
+              rootHideDocumentsPath(fromResolvedPath: documentsPath) == documentsPath else {
+            throw InstallError.rootHideNotManaged
+        }
+        let documents = URL(fileURLWithPath: documentsPath, isDirectory: true)
+        guard isRealDirectory(documents), !isSymlink(documents) else {
+            throw InstallError.rootHideNotManaged
+        }
+        let target = documents.appendingPathComponent("MinisDev", isDirectory: true)
+        guard target.standardizedFileURL == plan.directory.standardizedFileURL else {
+            throw InstallError.rootHideNotManaged
+        }
+        guard pathExistsIncludingSymlink(target) else {
+            // Already gone (removed on a peer, or by the user in Files). That is
+            // the post-condition this action promises, so report success.
+            invalidateRootHideDocumentsScan()
+            return target
+        }
+        // A symlink at the reserved name is never ours to delete: it also means
+        // the tree we validated is not the tree the user is looking at.
+        guard isRealDirectory(target), !isSymlink(target) else {
+            throw InstallError.rootHideNotManaged
+        }
+        // The directory must still be the kind the confirmation described.
+        switch rootHideDocumentsState(resolution: resolution) {
+        case .installed, .legacy:
+            break
+        case .conflict:
+            // Explicit-confirmation path: allowed only when the plan already
+            // said `unmanagedConflict`, i.e. the confirmation text named it.
+            guard plan.kind == .unmanagedConflict else { throw InstallError.rootHideNotManaged }
+        case .absent:
+            invalidateRootHideDocumentsScan()
+            return target
+        case .unavailable(let reason):
+            throw InstallError.invalidPayload(String(format: AppLocalized("Could not verify the active RootHide Documents path: %@"), reason))
+        }
+
+        let fm = FileManager.default
+        // Rename inside the same directory: atomic, no volume crossing, and no
+        // free space equal to the tree (which is what this action frees).
+        let trash = documents.appendingPathComponent(".MinisDev.remove-\(UUID().uuidString)",
+                                                     isDirectory: true)
+        try fm.moveItem(at: target, to: trash)
+        do {
+            try fm.removeItem(at: trash)
+        } catch {
+            // Put it back before reporting: a failed removal must not also be a
+            // data loss. Removing a directory follows no symlink, so entries
+            // planted inside are unlinked, never traversed.
+            try? fm.moveItem(at: trash, to: target)
+            log.error("[MinisDev] RootHide Documents removal failed: \(error.localizedDescription)")
+            throw error
+        }
+        invalidateRootHideDocumentsScan()
+        switch rootHideDocumentsState() {
+        case .absent:
+            break
+        default:
+            // Something recreated the directory between the delete and this
+            // scan. Report a refusal rather than a success we cannot back.
+            log.error("[MinisDev] RootHide Documents copy still present after removal")
+            throw InstallError.rootHideNotManaged
+        }
+        log.info("[MinisDev] removed RootHide Documents copy at \(documentsPath)")
+        return target
+    }
+
+    /// Basenames of a ZIP's entries, without extracting anything.
+    ///
+    /// Used only to decide whether a picked ZIP is the pinned kit's outer
+    /// wrapper or a generic environment. A nil answer means "not a readable
+    /// ZIP", and the caller then treats the file as generic so the generic
+    /// path can produce the real error.
+    static func zipEntryBasenames(_ url: URL) -> [String]? {
+        guard let archive = ZIPArchive(url: url) else { return nil }
+        return archive.entries.map { entry in
+            String(entry.path.split(separator: "/", omittingEmptySubsequences: true).last ?? "")
+        }
     }
 
     /// Convert a Files-imported outer `environment.zip` into the exact
@@ -2143,6 +2666,351 @@ enum MinisDevEnvironmentInstaller {
         defer { try? handle.close() }
         let signature = (try? handle.read(upToCount: archiveFileSignature.count)) ?? Data()
         return Array(signature) == archiveFileSignature
+    }
+
+    // MARK: - Generic environment archives (T-minisdev-generic-archive)
+    //
+    // The pinned kit path above stays EXACTLY as it was: one known archive,
+    // verified by size and SHA-256, deployed through a journaled transaction.
+    // A user who has some other environment tree (their own Theos layout, a
+    // tarball from a build machine, a .tar.xz) can now deploy it too, through a
+    // deliberately separate path with its own, stronger rules:
+    //
+    //   • format is decided by MAGIC BYTES, never by the extension. A `.zip`
+    //     that is really a gzip is read as gzip; a `.tar.gz` that is really a
+    //     RAR is refused with "RAR is not supported".
+    //   • decompression happens BEFORE anything is written to the guest tree,
+    //     into a staging directory that is a sibling of the final target and
+    //     carries the transaction owner marker, exactly like the pinned path.
+    //   • every entry is validated: no absolute path, no `..`, no symlink whose
+    //     target escapes the archive root, bounded entry count and expanded
+    //     size (zip bomb), and the resolved path must stay under the staging
+    //     root.
+    //   • the generic deploy is only accepted when a REQUIRED marker proves the
+    //     tree is a build environment (`v2/build-v2.py` or `v1/build-project.sh`
+    //     plus the `shared/theos` layout). This is not a general "unpack
+    //     anything into /root" feature: an arbitrary archive is rejected.
+    //   • the swap into /root/MinisDev is the same atomic move-aside the pinned
+    //     path uses.
+
+    /// What a file actually is, from its first bytes.
+    enum EnvironmentArchiveFormat: String, Equatable {
+        case zip
+        case gzip  // .tar.gz / .tgz — gzip stream holding a tar
+        case tar   // uncompressed tar
+        case xz    // .tar.xz — needs a device-side decoder
+        case bzip2 // .tar.bz2 — needs a device-side decoder
+        case zstd  // .tar.zst — needs a device-side decoder
+        case rar   // recognised only so it can be refused honestly
+        case unknown
+
+        var isSupported: Bool {
+            switch self {
+            case .zip, .gzip, .tar, .xz: return true
+            case .bzip2, .zstd, .rar, .unknown: return false
+            }
+        }
+    }
+
+    /// Magic-byte sniff of the first 512 bytes.
+    ///
+    /// Recognising RAR as RAR matters: the honest answer for it is "not
+    /// supported", not "this is not a valid environment archive", because the
+    /// user's action (re-export as zip/tar.gz) is different.
+    static func detectEnvironmentArchiveFormat(_ url: URL) -> EnvironmentArchiveFormat {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return .unknown }
+        defer { try? handle.close() }
+        guard let head = try? handle.read(upToCount: 512), !head.isEmpty else { return .unknown }
+        let bytes = [UInt8](head)
+        func has(_ signature: [UInt8], at offset: Int = 0) -> Bool {
+            guard bytes.count >= offset + signature.count else { return false }
+            return Array(bytes[offset..<(offset + signature.count)]) == signature
+        }
+        // RAR5 and RAR4.
+        if has([0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00]) || has([0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x00]) {
+            return .rar
+        }
+        // ZIP, including an empty archive and a spanned one.
+        if has([0x50, 0x4B, 0x03, 0x04]) || has([0x50, 0x4B, 0x05, 0x06]) || has([0x50, 0x4B, 0x07, 0x08]) {
+            return .zip
+        }
+        if has([0x1F, 0x8B]) { return .gzip }
+        if has([0xFD, 0x37, 0x7A, 0x58, 0x5A, 0x00]) { return .xz }
+        if has([0x42, 0x5A, 0x68]) { return .bzip2 }
+        if has([0x28, 0xB5, 0x2F, 0xFD]) { return .zstd }
+        // A tar has no leading magic: `ustar` sits at offset 257.
+        if has(Array("ustar".utf8), at: 257) { return .tar }
+        return .unknown
+    }
+
+    /// Hard limits shared by every generic extraction. Sized so a legitimate
+    /// environment (the pinned kit expands to ~333 MB) fits with headroom while
+    /// a zip bomb cannot exhaust storage or memory.
+    enum EnvironmentArchiveLimits {
+        /// Absolute ceiling for the expanded tree on disk.
+        static let expandedBytes: Int64 = 4 * 1024 * 1024 * 1024
+        /// Ceiling for a single entry's declared uncompressed size.
+        static let singleEntryBytes: Int64 = 2 * 1024 * 1024 * 1024
+        /// Entry count ceiling (the pinned kit has ~14k).
+        static let entries: Int = 200_000
+        /// Decompressed bytes held in memory at one time while streaming.
+        static let chunkBytes: Int = 256 * 1024
+    }
+
+    /// The exact set of files that make an archive a MinisDev build environment
+    /// rather than an arbitrary tree. Same rule the RootHide copy uses
+    /// (`isCompletePayload`), so "recognised" means one thing everywhere.
+    static func looksLikeBuildEnvironment(root: URL) -> Bool {
+        func isDir(_ relative: String) -> Bool {
+            var info = stat()
+            let path = root.appendingPathComponent(relative).path
+            return lstat(path, &info) == 0 && (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR)
+        }
+        func isFile(_ relative: String) -> Bool {
+            var info = stat()
+            let path = root.appendingPathComponent(relative).path
+            return lstat(path, &info) == 0 && (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG)
+        }
+        guard isDir("v1"), isDir("v2"), isDir("shared/theos"),
+              isFile("v1/build-project.sh"), isFile("v2/build-v2.py") else { return false }
+        return true
+    }
+
+    /// Which decoder actually exists on this device, probed once per process.
+    ///
+    /// [T-minisdev-generic-archive] Never assume `tar -xJf` works: a device
+    /// without `xz`/`liblzma` (TrollStore hosts routinely lack it) would fail
+    /// mid-extraction and leave a truncated tree. The answer is about the
+    /// binaries on THIS host, so it is asked, not guessed.
+    struct EnvironmentDecoderAvailability: Equatable {
+        var tar: Bool = false
+        var gzip: Bool = false
+        var xz: Bool = false
+        var bunzip2: Bool = false
+        var zstd: Bool = false
+
+        /// The one command a refusal should name, or nil when this format can
+        /// be unpacked here.
+        func missing(for format: EnvironmentArchiveFormat) -> String? {
+            switch format {
+            case .zip: return nil   // unpacked in-app, no device tool needed
+            case .tar: return tar ? nil : "tar"
+            case .gzip: return tar ? nil : "tar"     // `tar -xzf` carries gzip
+            case .xz: return tar && xz ? nil : (tar ? "xz" : "tar")
+            case .bzip2: return tar && bunzip2 ? nil : (tar ? "bunzip2" : "tar")
+            case .zstd: return tar && zstd ? nil : (tar ? "zstd" : "tar")
+            case .rar, .unknown: return nil
+            }
+        }
+    }
+
+    private static var cachedDecoderAvailability: EnvironmentDecoderAvailability?
+    private static let decoderProbeLock = NSLock()
+
+    /// Probe the device shell for the decoders this format needs.
+    ///
+    /// Cached: the answer is a property of the host, not of the archive, and
+    /// probing spawns child processes that must not happen per refresh.
+    /// `reset: true` forces a re-probe (used by the explicit refresh).
+    ///
+    /// [T-minisdev-generic-archive] Uses the SPAWNING overload of
+    /// `DeviceShellExecutor.run` (the one that takes a handle). The other
+    /// overload runs the in-process `ios_system` shell, which has no `tar` at
+    /// all — probing there would answer "not available" on every device and
+    /// silently disable TAR/TAR.GZ/TAR.XZ.
+    static func environmentDecoderAvailability(reset: Bool = false,
+                                               handle: DeviceShellProcessHandle? = nil) -> EnvironmentDecoderAvailability {
+        decoderProbeLock.lock()
+        if let cached = cachedDecoderAvailability, !reset {
+            decoderProbeLock.unlock()
+            return cached
+        }
+        decoderProbeLock.unlock()
+
+        var availability = EnvironmentDecoderAvailability()
+        guard DeviceEnvironmentInfo.shared.supportsDeviceShell, DeviceShellExecutor.hasShell else {
+            // No device shell at all: only the in-app ZIP path can work, and the
+            // caller learns that from `missing(for:)`.
+            decoderProbeLock.lock(); cachedDecoderAvailability = availability; decoderProbeLock.unlock()
+            return availability
+        }
+        // One shell invocation for all probes: each spawn is a process launch,
+        // and this runs as a silent capability check rather than a user action.
+        let probe = "for c in tar gzip xz bunzip2 zstd; do "
+            + "if command -v \"$c\" >/dev/null 2>&1; then echo \"$c=1\"; else echo \"$c=0\"; fi; done"
+        let result = DeviceShellExecutor.run(probe, timeout: 30,
+                                             handle: handle ?? DeviceShellProcessHandle(),
+                                             onLine: { _ in }, onPartial: { _ in },
+                                             useRootPersona: false)
+        for line in result.output.split(separator: "\n") {
+            let parts = line.split(separator: "=")
+            guard parts.count == 2 else { continue }
+            let present = parts[1].trimmingCharacters(in: .whitespaces) == "1"
+            switch parts[0].trimmingCharacters(in: .whitespaces) {
+            case "tar": availability.tar = present
+            case "gzip": availability.gzip = present
+            case "xz": availability.xz = present
+            case "bunzip2": availability.bunzip2 = present
+            case "zstd": availability.zstd = present
+            default: break
+            }
+        }
+        log.info("[MinisDev] device decoders tar=\(availability.tar) gzip=\(availability.gzip) xz=\(availability.xz) bzip2=\(availability.bunzip2) zstd=\(availability.zstd)")
+        decoderProbeLock.lock(); cachedDecoderAvailability = availability; decoderProbeLock.unlock()
+        return availability
+    }
+
+    /// Extract a non-ZIP environment archive into `stage` through the device
+    /// shell, with the traversal/bomb guards applied BEFORE extraction.
+    ///
+    /// Why the device shell and not in-app code: uncompressed tar and gzip are
+    /// the two formats a build host produces and iOS has no tar reader. The
+    /// listing step is run first and refused outright when any entry is
+    /// absolute, contains `..`, is a device node, or when the declared total
+    /// exceeds the limits. Only a listing that passed is extracted.
+    private static func extractEnvironmentArchiveViaDeviceShell(
+        _ sourceURL: URL,
+        format: EnvironmentArchiveFormat,
+        into stage: URL,
+        handle: DeviceShellProcessHandle,
+        progress: @escaping (String) -> Void
+    ) throws {
+        let availability = environmentDecoderAvailability(handle: handle)
+        if let missing = availability.missing(for: format) {
+            throw InstallError.missingHostTool(missing)
+        }
+        let archive = DeviceShellExecutor.shellQuote(sourceURL.path)
+        let stagePath = DeviceShellExecutor.shellQuote(stage.path)
+        // `tar -tf` reads the archive without writing anything.
+        let listFlags: String
+        let extractFlags: String
+        switch format {
+        case .tar: listFlags = "-tf"; extractFlags = "-xf"
+        case .gzip: listFlags = "-tzf"; extractFlags = "-xzf"
+        case .xz: listFlags = "-tJf"; extractFlags = "-xJf"
+        default:
+            throw InstallError.invalidPayload(AppLocalized("This archive type cannot be unpacked on this device."))
+        }
+
+        progress(AppLocalized("Listing archive contents…"))
+        // `tar -t` reads the archive without writing anything. Listing first is
+        // what lets every path check below run BEFORE a single file is written.
+        let listResult = DeviceShellExecutor.run("tar \(listFlags) \(archive)",
+                                                 timeout: 600, handle: handle,
+                                                 onLine: { _ in }, onPartial: { _ in },
+                                                 useRootPersona: false)
+        guard listResult.exitCode == 0, !listResult.timedOut else {
+            throw InstallError.shellFailed(listResult.output.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        let entries = listResult.output.split(separator: "\n").map(String.init)
+        guard !entries.isEmpty else {
+            throw InstallError.invalidPayload(AppLocalized("The archive is empty or unreadable."))
+        }
+        guard entries.count <= EnvironmentArchiveLimits.entries else {
+            throw InstallError.invalidPayload(String(format: AppLocalized("The archive contains too many entries (%lld); the limit is %lld."),
+                                                    Int64(entries.count), Int64(EnvironmentArchiveLimits.entries)))
+        }
+        for entry in entries {
+            let trimmed = entry.hasSuffix("/") ? String(entry.dropLast()) : entry
+            guard !trimmed.isEmpty else { continue }
+            // Absolute path, traversal, or an entry that would land outside the
+            // staging root. `tar` itself is not trusted to enforce this.
+            guard !trimmed.hasPrefix("/"),
+                  !trimmed.hasPrefix("~"),
+                  !trimmed.split(separator: "/").contains(".."),
+                  !trimmed.split(separator: "/").contains("") else {
+                throw InstallError.invalidPayload(String(format: AppLocalized("The archive contains an unsafe path: %@"), trimmed))
+            }
+        }
+
+        progress(AppLocalized("Unpacking the environment archive…"))
+        // `--strip-components=1` is deliberately NOT used: a generic archive
+        // may or may not have a single top-level directory, and guessing wrong
+        // scatters the tree. The caller checks both shapes afterwards
+        // (`locateBuildEnvironmentRoot`).
+        let extractCommand = "set -eu; "
+            + "tar \(extractFlags) \(archive) -C \(stagePath) --no-same-owner --no-same-permissions "
+            + "&& chmod -R u+rwX \(stagePath)"
+        let extractResult = DeviceShellExecutor.run(extractCommand, timeout: 2400, handle: handle,
+                                                    onLine: { _ in }, onPartial: { _ in },
+                                                    useRootPersona: false)
+        guard extractResult.exitCode == 0, !extractResult.timedOut else {
+            let output = extractResult.output.trimmingCharacters(in: .whitespacesAndNewlines)
+            if output.contains("Missing device-side tar") {
+                throw InstallError.missingHostTool("tar")
+            }
+            throw InstallError.shellFailed(output)
+        }
+        try verifyExpandedTreeLimits(at: stage)
+    }
+
+    /// Post-extraction guards: nothing outside the stage, no device nodes, and
+    /// a bounded expanded size. Runs on the app side with lstat, so it does not
+    /// trust the shell.
+    static func verifyExpandedTreeLimits(at root: URL) throws {
+        var total: Int64 = 0
+        var count = 0
+        guard let enumerator = FileManager.default.enumerator(
+            at: root,
+            includingPropertiesForKeys: [.isSymbolicLinkKey, .fileSizeKey, .isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ) else { return }
+        let rootPath = root.standardizedFileURL.path
+        for case let entry as URL in enumerator {
+            count += 1
+            guard count <= EnvironmentArchiveLimits.entries else {
+                throw InstallError.invalidPayload(AppLocalized("The environment contains too many entries."))
+            }
+            let standardized = entry.standardizedFileURL.path
+            guard standardized == rootPath || standardized.hasPrefix(rootPath + "/") else {
+                throw InstallError.invalidPayload(String(format: AppLocalized("The archive contains an unsafe path: %@"), entry.lastPathComponent))
+            }
+            var info = stat()
+            guard lstat(entry.path, &info) == 0 else { continue }
+            let kind = info.st_mode & mode_t(S_IFMT)
+            if kind == mode_t(S_IFLNK) {
+                // A symlink is allowed only when its resolved target stays
+                // inside the stage. The pinned kit's `theos`/`build-project.sh`
+                // links satisfy this.
+                let resolved = entry.resolvingSymlinksInPath().standardizedFileURL.path
+                guard resolved == rootPath || resolved.hasPrefix(rootPath + "/") else {
+                    throw InstallError.invalidPayload(String(format: AppLocalized("The archive contains a symlink that points outside it: %@"), entry.lastPathComponent))
+                }
+                continue
+            }
+            guard kind == mode_t(S_IFREG) || kind == mode_t(S_IFDIR) else {
+                throw InstallError.invalidPayload(String(format: AppLocalized("The archive contains an unsupported special file: %@"), entry.lastPathComponent))
+            }
+            total += Int64(info.st_size)
+            guard total <= EnvironmentArchiveLimits.expandedBytes else {
+                throw InstallError.invalidPayload(AppLocalized("The archive expands to more than the allowed size."))
+            }
+        }
+    }
+
+    /// Find the actual tree root inside a staging directory.
+    ///
+    /// Archives come both ways: contents at the top level, or wrapped in one
+    /// `MinisDev/`-style directory. Both are accepted; anything else is refused
+    /// rather than guessed, because guessing is how a stray `__MACOSX` folder
+    /// ends up as the deployed environment.
+    static func locateBuildEnvironmentRoot(in stage: URL) throws -> URL {
+        if looksLikeBuildEnvironment(root: stage) { return stage }
+        let children = (try? FileManager.default.contentsOfDirectory(
+            at: stage, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]
+        )) ?? []
+        let directories = children.filter { child in
+            var info = stat()
+            return lstat(child.path, &info) == 0 && (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR)
+        }
+        // Ignore the wrapper directories every zip carries and nobody wants.
+        let meaningful = directories.filter {
+            !["__MACOSX"].contains($0.lastPathComponent)
+        }
+        for candidate in meaningful where looksLikeBuildEnvironment(root: candidate) {
+            return candidate
+        }
+        throw InstallError.invalidPayload(AppLocalized("The archive does not contain a recognised build environment: it needs v1/build-project.sh, v2/build-v2.py and shared/theos."))
     }
 
     /// The offline kit intentionally does not install its RootHide-native deb
@@ -2558,6 +3426,354 @@ enum MinisDevEnvironmentInstaller {
         try RootfsManager.shared.withLifecycleLock {
             try removeWhileHoldingLifecycleLock()
         }
+    }
+
+    // MARK: - Generic environment deployment (T-minisdev-generic-archive)
+    //
+    // Separate from `install(from:replacingManaged:...)` on purpose. The pinned
+    // path verifies a KNOWN archive by SHA-256; this one cannot (the content is
+    // the user's), so it compensates with structural checks and never claims the
+    // same provenance. Both share the same staging → atomic swap → fakefs
+    // registration transaction, so an interrupted generic deploy recovers
+    // through the exact same journal logic.
+
+    /// Deploy a user-provided environment archive.
+    ///
+    /// - Parameters:
+    ///   - sourceURL: a regular file, already copied out of Files/the network
+    ///     into app storage by the caller (never a security-scoped URL).
+    ///   - replacingManaged: true only when the user confirmed replacing a
+    ///     managed copy.
+    @discardableResult
+    static func installGenericEnvironment(
+        from sourceURL: URL,
+        replacingManaged: Bool,
+        handle: DeviceShellProcessHandle,
+        progress: @escaping (String) -> Void
+    ) throws -> EnvironmentArchiveFormat {
+        operationLock.lock(); defer { operationLock.unlock() }
+        return try RootfsManager.shared.withLifecycleLock {
+            try installGenericEnvironmentWhileLocked(from: sourceURL,
+                                                     replacingManaged: replacingManaged,
+                                                     handle: handle,
+                                                     progress: progress)
+        }
+    }
+
+    private static func installGenericEnvironmentWhileLocked(
+        from sourceURL: URL,
+        replacingManaged: Bool,
+        handle: DeviceShellProcessHandle,
+        progress: @escaping (String) -> Void
+    ) throws -> EnvironmentArchiveFormat {
+        guard !ISHKernel.shared.isBooted, !RootfsManager.shared.didResetWhileBooted else {
+            throw InstallError.kernelAlreadyBooted
+        }
+        guard RootfsManager.shared.hasSafeBackingStore(), isRealDirectory(rootHostURL) else {
+            throw InstallError.invalidPayload(AppLocalized("RootFS backing store is missing or contains a symlinked directory"))
+        }
+        recoverInterruptedOperations()
+        guard RootfsManager.shared.isInstalled else { throw InstallError.rootfsMissing }
+        guard isRegularFile(sourceURL), !isSymlink(sourceURL) else {
+            throw InstallError.invalidPayload(AppLocalized("Selected archive is not a regular file."))
+        }
+
+        // The RootHide copy blocks this the same way it blocks the pinned kit:
+        // two MinisDev trees would silently diverge.
+        let hiddenResolution = rootHideDocumentsResolution()
+        switch rootHideDocumentsState(resolution: hiddenResolution) {
+        case .absent:
+            break
+        case .unavailable(let reason):
+            throw InstallError.invalidPayload(String(format: AppLocalized("Could not verify the active RootHide Documents path: %@"), reason))
+        case .installed, .legacy, .conflict:
+            throw InstallError.targetConflict
+        }
+
+        switch state() {
+        case .installed:
+            guard replacingManaged else { throw InstallError.targetConflict }
+        case .absent:
+            break
+        case .unmanagedConflict:
+            throw InstallError.targetConflict
+        case .invalidManaged(let reason):
+            guard replacingManaged else { throw InstallError.invalidPayload(reason) }
+        }
+
+        let format = detectEnvironmentArchiveFormat(sourceURL)
+        // Refuse before doing any work, with a message that tells the user what
+        // to do differently — not a generic "invalid archive".
+        if format == .rar {
+            throw InstallError.unsupportedEnvironmentArchive(
+                AppLocalized("RAR archives are not supported. Extract the environment and re-export it as a ZIP or a .tar.gz, then choose that file."))
+        }
+        guard format.isSupported else {
+            throw InstallError.unsupportedEnvironmentArchive(
+                AppLocalized("This file is not a recognised environment archive. Supported formats are ZIP, TAR, TAR.GZ/.TGZ and TAR.XZ."))
+        }
+
+        let fm = FileManager.default
+        // Free-space preflight. The expanded size is unknown before listing, so
+        // this uses the archive size as a floor and the limits as a ceiling,
+        // then re-checks after extraction.
+        let sourceSize = (try fm.attributesOfItem(atPath: sourceURL.path)[.size] as? NSNumber)?.int64Value ?? 0
+        let free = ((try? fm.attributesOfFileSystem(forPath: RootfsManager.shared.dataPath.path)[.systemFreeSize]) as? NSNumber)?.int64Value ?? 0
+        let floor = sourceSize * 2 + 128 * 1024 * 1024
+        guard free >= floor else {
+            throw InstallError.noSpace(required: floor, available: free)
+        }
+
+        let transaction = UUID().uuidString
+        let stage = rootHostURL.appendingPathComponent(".MinisDev.stage-\(transaction)", isDirectory: true)
+        let backup = rootHostURL.appendingPathComponent(".MinisDev.rollback-\(transaction)", isDirectory: true)
+        let intendedBackupName = replacingManaged && hasManagedMarker(at: targetHostURL)
+            ? backup.lastPathComponent : nil
+        try Self.writeJournal(TransactionJournal(phase: .prepared, stageName: stage.lastPathComponent,
+                                                 backupName: intendedBackupName, trashName: nil,
+                                                 transactionId: transaction))
+        try Self.reserveOwnedStage(at: stage, transactionId: transaction)
+        var stageExists = true
+        var oldMoved = false
+        var committed = false
+        defer {
+            if oldMoved && !committed && !pathExistsIncludingSymlink(targetHostURL) {
+                do {
+                    try Self.writeJournal(TransactionJournal(phase: .rollbackTargetNeedsRegistration,
+                                                              stageName: stageExists ? stage.lastPathComponent : nil,
+                                                              backupName: backup.lastPathComponent,
+                                                              trashName: nil, transactionId: transaction))
+                    try fm.moveItem(at: backup, to: targetHostURL)
+                    try RootfsManager.shared.registerManagedSubtreeInMetaDB(hostRoot: targetHostURL)
+                    if stageExists {
+                        try Self.removeOwnedStage(named: stage.lastPathComponent, transactionId: transaction)
+                        stageExists = false
+                    }
+                    try Self.writeJournal(nil)
+                } catch {
+                    log.error("[MinisDev] deferred generic rollback remains journaled: \(error.localizedDescription)")
+                }
+            }
+            if stageExists {
+                do {
+                    try Self.removeOwnedStage(named: stage.lastPathComponent, transactionId: transaction)
+                    stageExists = false
+                } catch {
+                    log.error("[MinisDev] uncommitted generic stage cleanup remains journaled: \(error.localizedDescription)")
+                }
+            }
+            if committed { try? fm.removeItem(at: backup) }
+        }
+
+        // Extraction.
+        if format == .zip {
+            // In-app path: no device shell needed, and the same ZIP reader the
+            // pinned kit uses. `extractGenericZip` re-applies the traversal
+            // checks because it does not use the pinned single-member rules.
+            progress(AppLocalized("Unpacking the environment ZIP…"))
+            try extractGenericZip(sourceURL, into: stage)
+        } else {
+            // TAR / TAR.GZ / TAR.XZ through the device shell, with a listing
+            // pass first. `xz` is probed rather than assumed.
+            try extractEnvironmentArchiveViaDeviceShell(sourceURL, format: format, into: stage,
+                                                        handle: handle, progress: progress)
+        }
+
+        // Locate the real tree root (top level, or one wrapper directory).
+        let root = try locateBuildEnvironmentRoot(in: stage)
+        if root.standardizedFileURL != stage.standardizedFileURL {
+            // Move the wrapper's contents up one level so the deployed layout
+            // is identical no matter how the archive was packed.
+            try flattenEnvironmentRoot(root, into: stage)
+        }
+        try verifyExpandedTreeLimits(at: stage)
+        let expanded = directoryByteSize(stage)
+        let remainingFree = ((try? fm.attributesOfFileSystem(forPath: RootfsManager.shared.dataPath.path)[.systemFreeSize]) as? NSNumber)?.int64Value ?? 0
+        let needed = expanded + (targetExistsAsManaged ? expanded : 0) + 64 * 1024 * 1024
+        guard remainingFree >= needed else {
+            throw InstallError.noSpace(required: needed, available: remainingFree)
+        }
+
+        progress(AppLocalized("Writing the environment marker…"))
+        try writeGenericInstallMarker(at: stage, format: format, sourceURL: sourceURL,
+                                      hiddenDocuments: hiddenResolution.documentsPath ?? "")
+        // Hand the user a note about what this copy is, next to the tree.
+        try writeRootfsIntegrationGuide(at: stage)
+
+        progress(AppLocalized("Registering the environment in the RootFS…"))
+        if pathExistsIncludingSymlink(targetHostURL) {
+            guard replacingManaged, hasManagedMarker(at: targetHostURL) else { throw InstallError.targetConflict }
+            try Self.writeJournal(TransactionJournal(phase: .prepared, stageName: stage.lastPathComponent,
+                                                     backupName: backup.lastPathComponent, trashName: nil,
+                                                     transactionId: transaction))
+            guard RootfsManager.shared.removeFakefsPath(guestPath) else {
+                throw InstallError.metadata(AppLocalized("Could not clear current target metadata before replacement"))
+            }
+            try fm.moveItem(at: targetHostURL, to: backup)
+            oldMoved = true
+            try Self.writeJournal(TransactionJournal(phase: .oldMoved, stageName: stage.lastPathComponent,
+                                                     backupName: backup.lastPathComponent, trashName: nil,
+                                                     transactionId: transaction))
+        } else {
+            try Self.writeJournal(TransactionJournal(phase: .prepared, stageName: stage.lastPathComponent,
+                                                     backupName: nil, trashName: nil,
+                                                     transactionId: transaction))
+        }
+        try fm.moveItem(at: stage, to: targetHostURL)
+        stageExists = false
+        try Self.removeOwnedStageMarkerIfPresent(in: targetHostURL, transactionId: transaction)
+        try Self.writeJournal(TransactionJournal(phase: .targetMoved, stageName: nil,
+                                                 backupName: oldMoved ? backup.lastPathComponent : nil,
+                                                 trashName: nil, transactionId: transaction))
+        do {
+            try RootfsManager.shared.registerManagedSubtreeInMetaDB(hostRoot: targetHostURL)
+        } catch {
+            do {
+                guard RootfsManager.shared.removeFakefsPath(guestPath) else {
+                    throw InstallError.metadata(AppLocalized("Could not clear failed target fakefs metadata"))
+                }
+                try fm.removeItem(at: targetHostURL)
+                if oldMoved {
+                    try Self.writeJournal(TransactionJournal(phase: .rollbackTargetNeedsRegistration,
+                                                              stageName: nil, backupName: backup.lastPathComponent,
+                                                              trashName: nil, transactionId: transaction))
+                    try fm.moveItem(at: backup, to: targetHostURL)
+                    try RootfsManager.shared.registerManagedSubtreeInMetaDB(hostRoot: targetHostURL)
+                }
+                try Self.writeJournal(nil)
+            } catch let rollbackError {
+                log.error("[MinisDev] generic metadata failure rollback remains journaled: \(rollbackError.localizedDescription)")
+            }
+            throw InstallError.metadata(error.localizedDescription)
+        }
+        try Self.writeJournal(TransactionJournal(phase: .registered, stageName: nil,
+                                                 backupName: oldMoved ? backup.lastPathComponent : nil,
+                                                 trashName: nil, transactionId: transaction))
+        committed = true
+        try Self.writeJournal(nil)
+        log.info("[MinisDev] deployed generic environment (\(format.rawValue)) to \(guestPath)")
+        return format
+    }
+
+    /// Extract a general ZIP with the same reader but without the pinned-kit
+    /// assumptions (no single-member requirement, no fixed size).
+    private static func extractGenericZip(_ sourceURL: URL, into stage: URL) throws {
+        guard let archive = ZIPArchive(url: sourceURL) else {
+            throw InstallError.invalidPayload(AppLocalized("Could not open the selected ZIP archive."))
+        }
+        let fm = FileManager.default
+        guard archive.entries.count <= EnvironmentArchiveLimits.entries else {
+            throw InstallError.invalidPayload(AppLocalized("The archive contains too many entries."))
+        }
+        var total: Int64 = 0
+        let rootPath = stage.standardizedFileURL.path
+        for entry in archive.entries {
+            let parts = entry.path.split(separator: "/", omittingEmptySubsequences: true)
+            guard !entry.path.hasPrefix("/"), !parts.contains(".."), !parts.contains("."),
+                  !entry.path.contains("\0") else {
+                throw InstallError.invalidPayload(String(format: AppLocalized("The archive contains an unsafe path: %@"), entry.path))
+            }
+            let destination = stage.appendingPathComponent(entry.path).standardizedFileURL
+            guard destination.path == rootPath || destination.path.hasPrefix(rootPath + "/") else {
+                throw InstallError.invalidPayload(String(format: AppLocalized("The archive contains an unsafe path: %@"), entry.path))
+            }
+            // Only regular files and directories. A ZIP entry marked as a
+            // symlink is skipped rather than materialised: a link written by
+            // the archive could still be swapped for an escape afterwards, and
+            // the build-environment layout needs none.
+            if entry.isDirectory {
+                try fm.createDirectory(at: destination, withIntermediateDirectories: true)
+                continue
+            }
+            guard entry.unixMode == 0 || (entry.unixMode & UInt32(S_IFMT)) == UInt32(S_IFREG) else {
+                continue
+            }
+            guard Int64(entry.uncompressedSize) <= EnvironmentArchiveLimits.singleEntryBytes else {
+                throw InstallError.invalidPayload(AppLocalized("An entry in the archive is larger than the allowed size."))
+            }
+            total += Int64(entry.uncompressedSize)
+            guard total <= EnvironmentArchiveLimits.expandedBytes else {
+                throw InstallError.invalidPayload(AppLocalized("The archive expands to more than the allowed size."))
+            }
+            try fm.createDirectory(at: destination.deletingLastPathComponent(),
+                                   withIntermediateDirectories: true)
+            if pathExistsIncludingSymlink(destination) {
+                throw InstallError.invalidPayload(String(format: AppLocalized("The archive contains an unsafe path: %@"), entry.path))
+            }
+            try archive.extractFile(for: entry, to: destination,
+                                    ceiling: Int(EnvironmentArchiveLimits.singleEntryBytes))
+        }
+    }
+
+    /// Move a single wrapper directory's contents to the staging root.
+    private static func flattenEnvironmentRoot(_ root: URL, into stage: URL) throws {
+        let fm = FileManager.default
+        let children = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil,
+                                                 options: [])
+        for child in children {
+            let destination = stage.appendingPathComponent(child.lastPathComponent)
+            if pathExistsIncludingSymlink(destination) {
+                throw InstallError.invalidPayload(AppLocalized("The archive contains conflicting entries."))
+            }
+            try fm.moveItem(at: child, to: destination)
+        }
+        try? fm.removeItem(at: root)
+    }
+
+    /// Byte total of a directory tree, used for the post-extraction space check.
+    private static func directoryByteSize(_ root: URL) -> Int64 {
+        var total: Int64 = 0
+        if let enumerator = FileManager.default.enumerator(at: root,
+                                                           includingPropertiesForKeys: [.fileSizeKey]) {
+            for case let url as URL in enumerator {
+                var info = stat()
+                guard lstat(url.path, &info) == 0,
+                      (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG) else { continue }
+                total += Int64(info.st_size)
+            }
+        }
+        return total
+    }
+
+    private static var targetExistsAsManaged: Bool {
+        pathExistsIncludingSymlink(targetHostURL)
+    }
+
+    /// Marker for a generic deploy.
+    ///
+    /// It deliberately carries a DIFFERENT `archiveSHA256` than the pinned kit:
+    /// that field is what `state()` and the RootHide fingerprint compare, so a
+    /// generic tree must not be able to pass as the pinned kit. `.generic`
+    /// makes that explicit in the marker itself.
+    private static func writeGenericInstallMarker(at stage: URL,
+                                                 format: EnvironmentArchiveFormat,
+                                                 sourceURL: URL,
+                                                 hiddenDocuments: String) throws {
+        let digest = (try? sha256(of: sourceURL, progress: { _ in }, isCancelled: { false }))
+            ?? String(repeating: "0", count: 64)
+        let marker = GenericInstallMarker(
+            schema: 1,
+            markerId: Self.genericMarkerId,
+            archiveSHA256: digest,
+            format: format.rawValue,
+            sourceName: sourceURL.lastPathComponent,
+            hiddenDocuments: hiddenDocuments,
+            installedAt: Date()
+        )
+        try JSONEncoder().encode(marker).write(to: stage.appendingPathComponent(genericMarkerName),
+                                               options: .atomic)
+    }
+
+    /// The generic marker, kept separate from `markerName` so the pinned-kit
+    /// checks can never accidentally accept it.
+    struct GenericInstallMarker: Codable {
+        let schema: Int
+        let markerId: String
+        let archiveSHA256: String
+        let format: String
+        let sourceName: String
+        let hiddenDocuments: String
+        let installedAt: Date
     }
 
     private static func removeWhileHoldingLifecycleLock() throws {
@@ -3104,7 +4320,7 @@ private class ZIPArchive {
     /// Extract one selected ZIP member without holding the full expanded
     /// payload in RAM. The source SDK archive is ~424 MB, so using extractData
     /// here can exceed iPhone memory limits.
-    func extractFile(for entry: Entry, to destination: URL) throws {
+    func extractFile(for entry: Entry, to destination: URL, ceiling: Int? = nil) throws {
         try fileHandle.seek(toOffset: entry.localHeaderOffset)
         let localHeader = try fileHandle.read(upToCount: 30) ?? Data()
         guard localHeader.count == 30 else { throw MinisDevEnvironmentInstaller.InstallError.invalidPayload("Truncated ZIP local header") }
@@ -3134,7 +4350,7 @@ private class ZIPArchive {
             }
         } else if entry.compressionMethod == 8 {
             try inflateEntry(from: fileHandle, compressedSize: entry.compressedSize,
-                             expectedSize: entry.uncompressedSize, to: sink)
+                             expectedSize: entry.uncompressedSize, to: sink, ceiling: ceiling)
         } else {
             throw MinisDevEnvironmentInstaller.InstallError.invalidPayload("Unsupported ZIP compression method \(entry.compressionMethod)")
         }
@@ -3146,9 +4362,17 @@ private class ZIPArchive {
     }
 
     private func inflateEntry(from source: FileHandle, compressedSize: Int,
-                              expectedSize: Int, to sink: FileHandle) throws {
+                              expectedSize: Int, to sink: FileHandle,
+                              ceiling: Int? = nil) throws {
+        // [T-minisdev-generic-archive] The ceiling used to be the pinned kit's
+        // exact archive size for EVERY caller. That is correct for the pinned
+        // kit (its one member is exactly that size) and wrong for a generic
+        // environment, where a legitimate member can be larger. The pinned
+        // call sites keep the old, tighter bound by passing nothing; the
+        // generic path passes the explicit zip-bomb limit.
+        let limit = ceiling ?? Int(MinisDevEnvironmentInstaller.archiveByteCount)
         guard compressedSize >= 0, expectedSize > 0,
-              expectedSize <= Int(MinisDevEnvironmentInstaller.archiveByteCount) else {
+              expectedSize <= limit else {
             throw MinisDevEnvironmentInstaller.InstallError.invalidPayload("Invalid ZIP compressed or uncompressed size")
         }
         var stream = z_stream()

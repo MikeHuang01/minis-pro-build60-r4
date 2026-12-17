@@ -1070,7 +1070,9 @@ extension AIChatViewModel {
             // [T-agent-model-identity] activeEntryId is now the entry this
             // turn is served on (group fallback inside the call above may
             // have moved it) — record it before any event is consumed.
-            noteEffectiveEntry(activeEntryId)
+            noteEffectiveEntry(activeEntryId,
+                               previousEntryId: fallbackReasons.isEmpty ? nil : prevEntryId,
+                               groupId: activeGroupId)
             // [StreamDiag] (#181) The stream object now exists. Note this is
             // "request accepted / stream handle obtained", NOT first byte — the
             // first actual SSE event is logged by [StreamDiag] event #1 in
@@ -1083,7 +1085,9 @@ extension AIChatViewModel {
             // Returns true if a switch occurred.
             @discardableResult
             func applyFallbackSwitch() async -> Bool {
-                noteEffectiveEntry(activeEntryId)
+                noteEffectiveEntry(activeEntryId,
+                                   previousEntryId: fallbackReasons.isEmpty ? nil : prevEntryId,
+                                   groupId: activeGroupId)
                 guard activeEntryId != prevEntryId, let newEntryId = activeEntryId,
                       let newEntry = ProviderConfigStore.shared.entry(for: newEntryId) else {
                     return false
@@ -1130,7 +1134,26 @@ extension AIChatViewModel {
                         msgIdx = resynced
                         let trailLines = fallbackReasons.map { "⚠️ \($0.model) (\($0.instance)): \($0.reason)" }
                         let instanceLabel = ProviderConfigStore.shared.instance(for: newEntry.providerInstanceId)?.label ?? newEntry.model.provider
-                        let noticeText = trailLines.joined(separator: "\n") + "\n" + AppLocalized("Switched to \(newEntry.model.displayName) (\(instanceLabel))")
+                        let fromLabel: String = {
+                            let source = fallbackReasons.last
+                            let base = source.map { "\($0.model)（\($0.instance)）" }
+                                ?? (prevEntryId.flatMap { ProviderConfigStore.shared.entry(for: $0)?.model.displayName } ?? AppLocalized("previous model"))
+                            guard let groupId = activeGroupId,
+                                  let groupName = ProviderConfigStore.shared.group(for: groupId)?.name,
+                                  !groupName.isEmpty else { return base }
+                            return "\(base) · \(groupName)"
+                        }()
+                        let toBase = "\(newEntry.model.displayName)（\(instanceLabel)）"
+                        let toLabel: String = {
+                            guard let groupId = activeGroupId,
+                                  let groupName = ProviderConfigStore.shared.group(for: groupId)?.name,
+                                  !groupName.isEmpty else { return toBase }
+                            return "\(toBase) · \(groupName)"
+                        }()
+                        let transition = HelperModelIdentity.formatFallbackTransition(
+                            from: fromLabel, to: toLabel,
+                            template: AppLocalized("Switched from %@ to %@ after a rate limit or error"))
+                        let noticeText = trailLines.joined(separator: "\n") + "\n" + transition
                         let infoBlock = AssistantBlock(kind: .info, content: noticeText)
                         messages[msgIdx].blocks.insert(infoBlock, at: 0)
                         // [T-retry-log-sheet] The switch already has an open
@@ -1140,8 +1163,8 @@ extension AIChatViewModel {
                             RetryLogStore.shared.record(RetryLogEvent(
                                 kind: .modelSwitch,
                                 reason: fallbackReasons.map(\.reason).joined(separator: "; "),
-                                model: "\(first.model) (\(first.instance))",
-                                switchedTo: "\(newEntry.model.displayName) (\(instanceLabel))",
+                                model: fromLabel,
+                                switchedTo: toLabel,
                                 outcome: .succeeded
                             ), key: retryLogKey)
                         }

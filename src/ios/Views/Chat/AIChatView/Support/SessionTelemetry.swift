@@ -3,8 +3,8 @@
 //  Minis - chat page (AIChatView)
 //
 //  SessionTelemetry: the figures behind the composer's telemetry strip — the
-//  CURRENT session's cumulative tokens, its cache-hit share and how full the
-//  context window is.
+//  CURRENT session's cumulative tokens, its cache-hit share, how full the
+//  context window is and how fast it has been streaming output.
 //
 //  Map of the AIChatView files: AIChatView/AIChatView.swift.
 //
@@ -42,6 +42,15 @@ import Foundation
 ///  * context — `AIChatViewModel.contextUsage`, built from the newest
 ///    outbound usage report (prompt + cache read + cache creation of the last
 ///    API call) against the model's own window.
+///  * output speed — `AIChatViewModel.sessionOutputTokensPerSecond`, which is
+///    this session's cumulative output tokens over its cumulative streaming
+///    time (`sessionStreamOutputTokens` / `sessionStreamDuration`). Those
+///    counters live on the session's own view model (the cache keeps one vm per
+///    session id), are never persisted and start at zero, so the speed
+///    describes ONE conversation — a reopened session simply has no speed until
+///    it streams again in this launch. It is a provider-independent measurement
+///    of what actually arrived; when nothing has streamed yet the figure does
+///    not exist (nil) instead of reading "0".
 struct SessionTelemetry: Equatable {
     /// Context-window occupancy, mirroring `ContextUsage`: both sides must be
     /// known (> 0) or the segment does not exist.
@@ -74,6 +83,11 @@ struct SessionTelemetry: Equatable {
     let cacheWriteTokens: Int
     /// Context-window occupancy, or nil when either side is unknown.
     let context: Context?
+    /// Cumulative output tokens per second of streaming, or nil when this
+    /// session has not streamed anything yet (no duration, or no output).
+    /// Deliberately optional: a fabricated "0 tok/s" would look like a stalled
+    /// model rather than like "nothing measured yet".
+    let outputTokensPerSecond: Double?
 
     /// Everything this session has moved through the API, cache included.
     /// Matches the sheet's "Input (incl. cache)" + "Output" sections added up.
@@ -92,7 +106,9 @@ struct SessionTelemetry: Equatable {
     }
 
     /// Nothing worth a strip: no tokens moved and no context report.
-    var isEmpty: Bool { totalTokens == 0 && context == nil }
+    var isEmpty: Bool {
+        totalTokens == 0 && context == nil && outputTokensPerSecond == nil
+    }
 
     /// Builds a reading for `sessionId`, or nil when there is nothing honest to
     /// show.
@@ -106,10 +122,16 @@ struct SessionTelemetry: Equatable {
                      cacheRead: Int,
                      cacheWrite: Int,
                      usedContext: Int,
-                     window: Int) -> SessionTelemetry? {
+                     window: Int,
+                     outputTokensPerSecond: Double? = nil) -> SessionTelemetry? {
         guard let sessionId, !sessionId.isEmpty else { return nil }
         // Negative counters can only come from a corrupt reload; clamp rather
         // than let them subtract from a total.
+        // A speed can arrive as 0 (nothing streamed yet) or garbage (a corrupt
+        // or absurd duration); both mean "no honest figure", never a reading.
+        let speed = outputTokensPerSecond.flatMap { value in
+            value.isFinite && value > 0 ? value : nil
+        }
         let reading = SessionTelemetry(
             sessionId: sessionId,
             inputTokens: max(0, input),
@@ -118,7 +140,8 @@ struct SessionTelemetry: Equatable {
             cacheWriteTokens: max(0, cacheWrite),
             context: (usedContext > 0 && window > 0)
                 ? Context(usedTokens: usedContext, windowTokens: window)
-                : nil
+                : nil,
+            outputTokensPerSecond: speed
         )
         return reading.isEmpty ? nil : reading
     }

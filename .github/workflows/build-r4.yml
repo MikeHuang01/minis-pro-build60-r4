@@ -103,7 +103,7 @@ jobs:
       - name: Test RootFS, personalities, per-block copy and streaming regressions
         run: |
           failed=0
-          for test in MinisDevLocalization RootfsActionsContract RootHideReachability MinisDevRootfsInstaller RootfsMaintenanceMode SkillSettingsNavigationInvariant SoulRestore AOJITRepair SummaryCopy BlockquoteCopyAccessory FirstDisplaySeed HeightCacheKey MarkdownPerf SessionDiffPerf StreamPacing ComposerRecovery BackgroundOwnership; do
+          for test in MinisDevLocalization RootfsActionsContract RootHideReachability MinisDevRootfsInstaller MinisDevGenericArchive RootfsMaintenanceOperation RootfsMaintenanceMode SkillSettingsNavigationInvariant CompactionSummaryRecovery HelperSafeResumeRetry SessionLoadAssistantScanReuse SoulRestore AOJITRepair SummaryCopy BlockquoteCopyAccessory FirstDisplaySeed HeightCacheKey MarkdownPerf SessionDiffPerf StreamPacing ComposerRecovery BackgroundOwnership; do
             echo "::group::${test}Tests"
             if ! swift "src/ios/MinisTests/Standalone/${test}Tests.swift"; then
               echo "::error::${test}Tests failed"

@@ -23,6 +23,7 @@ private enum SettingsDestination: Hashable {
     case soul
     // [T-tools-master-switch]
     case tools
+    case subAgents
     // [T-opt-decouple]
     case modelOptimization
     case memory
@@ -34,6 +35,9 @@ private enum SettingsDestination: Hashable {
     case background
     case about
     case permissions
+    case faceIDProtection
+    case backupAndRestore
+    case cloudSync
     case environments
     // [T-mcp-oauth-deeplink]
     case mcpIntegrations
@@ -95,11 +99,11 @@ struct SettingsSheet: View {
                 applyPendingDeepLink()
                 // Legacy flags — kept so older call sites keep working.
                 if deepLink.showEnvironmentVariables {
-                    navPath.append(SettingsDestination.environments)
+                    appendSettingsDestination(.environments)
                     deepLink.showEnvironmentVariables = false
                 }
                 if deepLink.showPermissions {
-                    navPath.append(SettingsDestination.permissions)
+                    appendSettingsDestination(.permissions)
                     deepLink.showPermissions = false
                 }
                 // Restore the user's location after a language-change rebuild.
@@ -113,7 +117,7 @@ struct SettingsSheet: View {
                     UserDefaults.standard.removeObject(forKey: "pendingSettingsReopen")
                     switch dest {
                     case "appearance":
-                        navPath.append(SettingsDestination.appearance)
+                        appendSettingsDestination(.appearance)
                     default:
                         break
                     }
@@ -154,6 +158,8 @@ struct SettingsSheet: View {
                 SoulSettingsView()
             case .tools:
                 ToolsSettingsView()
+            case .subAgents:
+                HelperSettingsView()
             case .modelOptimization:
                 ModelOptimizationSettingsView()
             case .memory:
@@ -181,6 +187,16 @@ struct SettingsSheet: View {
                 EnvironmentVariablesView()
             case .permissions:
                 OffloadPermissionSettingsView()
+            case .faceIDProtection:
+                FaceIDProtectionSettingsView()
+            case .backupAndRestore:
+                BackupAndRestoreView()
+            case .cloudSync:
+                if #available(iOS 17.0, *) {
+                    CloudSyncSettingsV2View()
+                } else {
+                    EmptyView()
+                }
             // [T-mcp-oauth-deeplink] Detail = the list view told to open
             // the server's edit sheet on appear; a deleted/unknown server
             // just lands on the list (no crash, sensible fallback).
@@ -191,36 +207,74 @@ struct SettingsSheet: View {
             }
     }
 
+    /// Every root settings row drives the same typed path used by the native
+    /// NavigationStack and the iOS 14/15 compatibility stack. Keeping the
+    /// append in one place avoids mixing path-driven and closure-driven pushes.
+    private func pushSettings(_ destination: SettingsDestination) {
+        appendSettingsDestination(destination)
+    }
+
+    private func appendSettingsDestination(_ destination: SettingsDestination) {
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            navPath.append(destination)
+        }
+    }
+
+    private func resetSettingsPath() {
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            navPath = []
+        }
+    }
+
+    /// A full-width, accessible disclosure row. Unlike NavigationLink's
+    /// transient List selection, the custom style can only highlight while the
+    /// button is physically pressed; the highlight is derived from isPressed
+    /// and cannot survive release or a navigation update.
+    private func settingsNavigationRow<Label: View>(
+        _ destination: SettingsDestination,
+        id: String,
+        @ViewBuilder label: () -> Label
+    ) -> some View {
+        Button {
+            pushSettings(destination)
+        } label: {
+            HStack(spacing: 8) {
+                label()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(Color(UIColor.tertiaryLabel))
+                    .accessibilityHidden(true)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(SettingsNavigationRowButtonStyle())
+        .foregroundColor(.primary)
+        .accessibilityAddTraits(.isLink)
+        .accessibilityIdentifier(id)
+        .id(id)
+    }
+
     /// Split out of `body` — [T-ios26-settings-hang] the whole sheet used to
     /// be one expression, and iOS 26/27 spent the watchdog budget building it.
     @ViewBuilder
     private var providersSection: some View {
         Section {
-            NavigationLink {
-                LazyDestination {
-                    ProviderInstancesView()
-                }
-            } label: {
+            settingsNavigationRow(.providers, id: "settings.providers") {
                 if #available(iOS 26, *) {
                     Label { Text("Manage Providers") } icon: { SettingsRowIcon(symbol: "key.circle.fill", classic: true) }
                 } else {
                     Label { Text("Manage Providers") } icon: { SettingsRowIcon(symbol: "lock.circle.fill", classic: true) }
                 }
             }
-
-            NavigationLink {
-                LazyDestination {
-                    ModelGroupsView()
-                }
-            } label: {
+            settingsNavigationRow(.modelGroups, id: "settings.modelGroups") {
                 Label { Text("Model Groups") } icon: { SettingsRowIcon(symbol: "gearshape.circle.fill", classic: true) }
             }
-
-            NavigationLink {
-                LazyDestination {
-                    UsageStatsView()
-                }
-            } label: {
+            settingsNavigationRow(.usage, id: "settings.usage") {
                 Label { Text("Token Usage") } icon: { SettingsRowIcon(symbol: "chart.line.uptrend.xyaxis.circle.fill", classic: true) }
             }
         } header: {
@@ -235,11 +289,7 @@ struct SettingsSheet: View {
     @ViewBuilder
     private var appearanceSection: some View {
         Section(header: Text("Appearance")) {
-            NavigationLink {
-                LazyDestination {
-                    AppearanceSettingsView()
-                }
-            } label: {
+            settingsNavigationRow(.appearance, id: "settings.appearance") {
                 Label {
                     Text("Appearance")
                 } icon: {
@@ -255,11 +305,7 @@ struct SettingsSheet: View {
     private var agentSection: some View {
         Section(header: Text("Agent Runtime")) {
             // [T-tools-granular-switches] First row: per-tool switches.
-            NavigationLink {
-                LazyDestination {
-                    ToolsSettingsView()
-                }
-            } label: {
+            settingsNavigationRow(.tools, id: "settings.agent.tools") {
                 Label {
                     Text(AppLocalized("Agent Tools"))
                 } icon: {
@@ -268,15 +314,10 @@ struct SettingsSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
-            .id("settings.agent.tools")
             // [T-sub-agents-v1] Directly under Agent Tools: the two pages
             // are the tool surface (which tools exist) and the delegation
             // surface (who runs a delegated task), so they read as a pair.
-            NavigationLink {
-                LazyDestination {
-                    HelperSettingsView()
-                }
-            } label: {
+            settingsNavigationRow(.subAgents, id: "settings.agent.subagents") {
                 Label {
                     Text(AppLocalized("Sub Agents"))
                 } icon: {
@@ -291,12 +332,7 @@ struct SettingsSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
-            .id("settings.agent.subagents")
-            NavigationLink {
-                LazyDestination {
-                    SkillsManagementView()
-                }
-            } label: {
+            settingsNavigationRow(.skills, id: "settings.agent.skills") {
                 Label {
                     Text("Skills")
                 } icon: {
@@ -305,16 +341,9 @@ struct SettingsSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
-            // [T-skill-settings-row-identity] Keep this row's List identity
-            // stable when settings siblings are inserted or reordered. The
-            // full-width content shape makes icon, title and disclosure-area
-            // taps resolve against the same NavigationLink.
-            .id("settings.agent.skills")
-            NavigationLink {
-                LazyDestination {
-                    SoulSettingsView()
-                }
-            } label: {
+            // [T-skill-settings-row-identity] Stable row identity is retained
+            // independently of the shared Button-based typed-path route.
+            settingsNavigationRow(.soul, id: "settings.agent.soul") {
                 Label {
                     Text("Soul")
                 } icon: {
@@ -323,12 +352,7 @@ struct SettingsSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
-            .id("settings.agent.soul")
-            NavigationLink {
-                LazyDestination {
-                    MemoryManagementView()
-                }
-            } label: {
+            settingsNavigationRow(.memory, id: "settings.agent.memory") {
                 Label {
                     Text("Memory")
                 } icon: {
@@ -337,12 +361,7 @@ struct SettingsSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
-            .id("settings.agent.memory")
-            NavigationLink {
-                LazyDestination {
-                    MCPIntegrationsView()
-                }
-            } label: {
+            settingsNavigationRow(.mcpIntegrations, id: "settings.agent.mcp") {
                 Label {
                     Text("MCP Integrations")
                 } icon: {
@@ -351,12 +370,7 @@ struct SettingsSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
-            .id("settings.agent.mcp")
-            NavigationLink {
-                LazyDestination {
-                    EnvironmentVariablesView()
-                }
-            } label: {
+            settingsNavigationRow(.environments, id: "settings.agent.environmentVariables") {
                 Label {
                     Text("Environment Variables")
                 } icon: {
@@ -365,16 +379,10 @@ struct SettingsSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
-            .id("settings.agent.environmentVariables")
             // [T-background-settings-reachable] Keep the newly reachable page
             // at the end of this section so adding the row never shifts the
-            // existing Skills/Soul/Memory/etc. NavigationLink positions. This
-            // reduces SwiftUI List's positional-cell reuse churn around Skills.
-            NavigationLink {
-                LazyDestination {
-                    EnhancedBackgroundSettingsView()
-                }
-            } label: {
+            // existing Skills/Soul/Memory/etc. positions.
+            settingsNavigationRow(.background, id: "settings.agent.enhancedBackground") {
                 Label {
                     Text(AppLocalized("Enhanced Background Execution"))
                 } icon: {
@@ -383,7 +391,6 @@ struct SettingsSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
-            .id("settings.agent.enhancedBackground")
         }
     }
 
@@ -392,33 +399,21 @@ struct SettingsSheet: View {
     @ViewBuilder
     private var storageSection: some View {
         Section(header: Text("Storage")) {
-            NavigationLink {
-                LazyDestination {
-                    StorageManagementView()
-                }
-            } label: {
+            settingsNavigationRow(.storage, id: "settings.storage") {
                 Label {
                     Text("Storage")
                 } icon: {
                     SettingsRowIcon(symbol: "archivebox", size: 10.5, color: .blue)
                 }
             }
-            NavigationLink {
-                LazyDestination {
-                    SharedFoldersSettingsView()
-                }
-            } label: {
+            settingsNavigationRow(.sharedFolders, id: "settings.sharedFolders") {
                 Label {
                     Text("Shared Folders")
                 } icon: {
                     SettingsRowIcon(symbol: "folder.fill.badge.person.crop", size: 10.5, color: .green)
                 }
             }
-            NavigationLink {
-                LazyDestination {
-                    MountedFoldersSettingsView()
-                }
-            } label: {
+            settingsNavigationRow(.mountedFolders, id: "settings.mountedFolders") {
                 Label {
                     Text("Mount External Folders")
                 } icon: {
@@ -426,13 +421,7 @@ struct SettingsSheet: View {
                 }
             }
             if #available(iOS 17.0, *) {
-                NavigationLink {
-                    LazyDestination {
-                        // v2 is the default sync engine; legacy v1
-                        // settings page is unreachable from here.
-                        CloudSyncSettingsV2View()
-                    }
-                } label: {
+                settingsNavigationRow(.cloudSync, id: "settings.cloudSync") {
                     Label {
                         Text("iCloud Sync")
                     } icon: {
@@ -440,11 +429,7 @@ struct SettingsSheet: View {
                     }
                 }
             }
-            NavigationLink {
-                LazyDestination {
-                    BackupAndRestoreView()
-                }
-            } label: {
+            settingsNavigationRow(.backupAndRestore, id: "settings.backupAndRestore") {
                 Label {
                     // Not just "Backup": this screen is both halves of
                     // the feature, and on a new device restore is the
@@ -464,11 +449,7 @@ struct SettingsSheet: View {
     @ViewBuilder
     private var permissionsSection: some View {
         Section(header: Text("Permissions")) {
-            NavigationLink {
-                LazyDestination {
-                    OffloadPermissionSettingsView()
-                }
-            } label: {
+            settingsNavigationRow(.permissions, id: "settings.permissions") {
                 Label {
                     Text("Permissions")
                 } icon: {
@@ -476,11 +457,7 @@ struct SettingsSheet: View {
                 }
             }
             if BiometricAuth.isAvailable {
-                NavigationLink {
-                    LazyDestination {
-                        FaceIDProtectionSettingsView()
-                    }
-                } label: {
+                settingsNavigationRow(.faceIDProtection, id: "settings.faceIDProtection") {
                     Label {
                         Text("\(BiometricAuth.biometryDisplayName) Protection")
                     } icon: {
@@ -498,11 +475,7 @@ struct SettingsSheet: View {
     @ViewBuilder
     private var logsSection: some View {
         Section(header: Text("Logs")) {
-            NavigationLink {
-                LazyDestination {
-                    LogManagementView()
-                }
-            } label: {
+            settingsNavigationRow(.logs, id: "settings.logs") {
                 Label {
                     Text("Logs")
                 } icon: {
@@ -517,11 +490,7 @@ struct SettingsSheet: View {
     @ViewBuilder
     private var aboutSection: some View {
         Section(header: Text("About")) {
-            NavigationLink {
-                LazyDestination {
-                    AboutView()
-                }
-            } label: {
+            settingsNavigationRow(.about, id: "settings.about") {
                 Label {
                     Text("About Minis")
                 } icon: {
@@ -580,54 +549,54 @@ struct SettingsSheet: View {
         // Reset path so deep links are predictable: a deep link always
         // lands on the requested destination as the only stack entry,
         // not on top of whatever the user was browsing earlier.
-        navPath = []
+        resetSettingsPath()
         switch target {
         case .home:
             break // already at Settings root
         case .providers:
-            navPath.append(SettingsDestination.providers)
+            appendSettingsDestination(.providers)
         case .providerDetail(let id):
-            navPath.append(SettingsDestination.providers)
-            navPath.append(SettingsDestination.providerDetail(instanceId: id))
+            appendSettingsDestination(.providers)
+            appendSettingsDestination(.providerDetail(instanceId: id))
         case .modelGroups:
-            navPath.append(SettingsDestination.modelGroups)
+            appendSettingsDestination(.modelGroups)
         case .modelGroupDetail(let id):
-            navPath.append(SettingsDestination.modelGroups)
-            navPath.append(SettingsDestination.modelGroupDetail(groupId: id))
+            appendSettingsDestination(.modelGroups)
+            appendSettingsDestination(.modelGroupDetail(groupId: id))
         case .usage:
-            navPath.append(SettingsDestination.usage)
+            appendSettingsDestination(.usage)
         case .skills:
-            navPath.append(SettingsDestination.skills)
+            appendSettingsDestination(.skills)
         case .soul:
-            navPath.append(SettingsDestination.soul)
+            appendSettingsDestination(.soul)
         case .tools:
-            navPath.append(SettingsDestination.tools)
+            appendSettingsDestination(.tools)
         case .modelOptimization:
-            navPath.append(SettingsDestination.modelOptimization)
+            appendSettingsDestination(.modelOptimization)
         case .memory:
-            navPath.append(SettingsDestination.memory)
+            appendSettingsDestination(.memory)
         case .storage:
-            navPath.append(SettingsDestination.storage)
+            appendSettingsDestination(.storage)
         case .mountedFolders:
-            navPath.append(SettingsDestination.mountedFolders)
+            appendSettingsDestination(.mountedFolders)
         case .sharedFolders:
-            navPath.append(SettingsDestination.sharedFolders)
+            appendSettingsDestination(.sharedFolders)
         case .logs:
-            navPath.append(SettingsDestination.logs)
+            appendSettingsDestination(.logs)
         case .appearance:
-            navPath.append(SettingsDestination.appearance)
+            appendSettingsDestination(.appearance)
         case .background:
-            navPath.append(SettingsDestination.background)
+            appendSettingsDestination(.background)
         case .about:
-            navPath.append(SettingsDestination.about)
+            appendSettingsDestination(.about)
         case .permissions:
-            navPath.append(SettingsDestination.permissions)
+            appendSettingsDestination(.permissions)
         case .environments:
-            navPath.append(SettingsDestination.environments)
+            appendSettingsDestination(.environments)
         case .mcpIntegrations:
-            navPath.append(SettingsDestination.mcpIntegrations)
+            appendSettingsDestination(.mcpIntegrations)
         case .mcpServerDetail(let id):
-            navPath.append(SettingsDestination.mcpServerDetail(serverId: id))
+            appendSettingsDestination(.mcpServerDetail(serverId: id))
         }
         deepLink.pendingSettingsTarget = nil
     }
@@ -735,23 +704,17 @@ struct SettingsSheet: View {
     }
 }
 
-/// [T-ios27-settings-hang] Defers building a settings destination until it is
-/// pushed. `NavigationLink { Destination() }` evaluates the destination's
-/// initialiser while the ROOT list is being built, and many of these pages hold
-/// `@ObservedObject var x = SomeStore.shared` — so opening Settings used to
-/// initialise a dozen stores on the main thread at once (SkillStore opens
-/// SQLite, reads every SKILL.md and installs bundled skills; MCPStore and
-/// SubAgentStore read their files). On iOS 26/27 that work lands inside the
-/// sheet-presentation layout pass and the tap appears to hang. Only this cheap
-/// wrapper is created up front; the page itself is built when it is opened.
-private struct LazyDestination<Content: View>: View {
-    private let build: () -> Content
-
-    init(@ViewBuilder _ build: @escaping () -> Content) {
-        self.build = build
+/// Settings-only press feedback. The color depends solely on the transient
+/// button state and doesn't alter row geometry or persist as List selection.
+private struct SettingsNavigationRowButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(
+                configuration.isPressed
+                    ? Color.primary.opacity(0.07)
+                    : Color.clear
+            )
     }
-
-    var body: Content { build() }
 }
 
 #Preview {

@@ -218,6 +218,16 @@ check("each top-level quote records its own range, so grouping is explicit",
       renderer.contains("result.addAttribute(.blockquoteQuoteRange,")
       && theme.contains("static let blockquoteQuoteRange")
       && accessory.contains("textStorage.enumerateAttribute(.blockquoteQuoteRange"))
+// Device regression (2026-12-18): a quote after ordinary paragraphs put its
+// copy button over the preamble. The renderer stamped block-local ranges; only
+// a final-message rebase makes both the layout anchor and copied range global.
+check("renderer rebases every blockquote range onto final-message coordinates",
+      renderer.contains("let rawResult = renderBlockSequence(blocks, listDepth: 0, quoteDepth: 0, tightSpacing: false).attributed")
+      && renderer.contains("let result = normalizeBlockquoteQuoteRanges(in: rawResult)")
+      && renderer.contains("private func normalizeBlockquoteQuoteRanges(in raw: NSAttributedString) -> NSAttributedString")
+      && renderer.contains("mutable.enumerateAttribute(.blockquoteQuoteRange, in: fullRange, options: [])")
+      && renderer.contains("mutable.addAttribute(.blockquoteQuoteRange,\n                                 value: NSValue(range: range),")
+      && renderer.contains("range: range)"))
 
 // MARK: [3] The text view places and uses the control.
 

@@ -1,0 +1,127 @@
+#!/usr/bin/env swift
+// Run with `swift src/ios/MinisTests/Standalone/RootfsMaintenanceOperationTests.swift`.
+//
+// [T-rootfs-maintenance-pending] The RootFS reset/backup/restore buttons used to
+// be disabled whenever the kernel was mounted, with no way forward: the user saw
+// a dead control and the only instruction was a caption. A tap now QUEUES the
+// operation for the next cold maintenance launch.
+//
+// What must stay true, and is pinned here:
+//   • the payload rides the SAME one-shot timestamp and therefore the same
+//     10-minute TTL — an expired request must not leave a destructive operation
+//     armed;
+//   • the payload is consumed exactly once, in the same critical path as the
+//     timestamp;
+//   • the buttons are no longer `.disabled(...isBooted...)`;
+//   • nothing claims the app can restart itself.
+import Foundation
+
+let ios = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+func source(_ path: String) -> String {
+    (try? String(contentsOf: ios.appendingPathComponent(path), encoding: .utf8)) ?? ""
+}
+
+let manager = source("iSH/RootfsManager.swift")
+let view = source("Views/Rootfs/RootfsManagementView.swift")
+
+var failures = 0
+func check(_ label: String, _ ok: Bool) {
+    print(ok ? "PASS \(label)" : "FAIL \(label)")
+    if !ok { failures += 1 }
+}
+
+// MARK: - 1. Payload shape
+
+check("the queued operation is a small Codable value",
+      manager.contains("enum RootfsMaintenanceOperation: Codable, Equatable {")
+        && manager.contains("case reset(keepUserData: Bool)")
+        && manager.contains("case restore(backupPath: String)")
+        && manager.contains("case install"))
+check("a restore pins the exact backup the user confirmed",
+      manager.contains("case restore(backupPath: String)")
+        && view.contains("RootfsMaintenanceState.shared.requestOperationForNextLaunch(.restore(backupPath: backup.path))"))
+check("the payload speaks the same labels the buttons use",
+      manager.contains("var localizedTitle: String {")
+        && manager.contains("return keepUserData\n                ? AppLocalized(\"Reset & Backup User Data\")\n                : AppLocalized(\"Reset Rootfs\")"))
+
+// MARK: - 2. Same TTL, same one-shot consumption
+
+check("the payload lives under its own key beside the timestamp key",
+      manager.contains("static let operationKey = \"rootfs.maintenance.operation\"")
+        && manager.contains("static let requestKey = \"rootfs.maintenance.nextLaunchAt\""))
+check("the TTL is still 10 minutes and shared with the timestamp",
+      manager.contains("static let requestTTL: TimeInterval = 10 * 60")
+        && manager.contains("requestedAt <= current && current - requestedAt < requestTTL"))
+check("the payload is consumed in the same critical path as the timestamp",
+      manager.contains("let pendingOperation = Self.decodeOperation(defaults.object(forKey: Self.operationKey))")
+        && manager.contains("defaults.removeObject(forKey: Self.operationKey)")
+        && manager.contains("queuedOperation = shouldActivate ? pendingOperation : nil"))
+check("an expired request discards the payload instead of running it later",
+      manager.contains("queuedOperation = shouldActivate ? pendingOperation : nil"))
+check("the payload is taken exactly once",
+      manager.contains("func takePendingOperation() -> RootfsMaintenanceOperation? {")
+        && manager.contains("let pending = queuedOperation\n        queuedOperation = nil"))
+check("the request writes the payload and the timestamp together",
+      manager.contains("func requestOperationForNextLaunch(_ operation: RootfsMaintenanceOperation,")
+        && manager.contains("Self.encodeOperation(operation, into: defaults)")
+        && manager.contains("requestForNextLaunch(now: now, defaults: defaults)"))
+check("an unreadable payload is ignored rather than guessed",
+      manager.contains("if let data = raw as? Data {")
+        && manager.contains("if let data = raw as? NSData {")
+        && manager.contains("return nil\n    }\n}"))
+
+// MARK: - 3. Buttons are tappable, not silently grey
+
+check("Reset no longer hides behind the kernel state",
+      !view.contains(".disabled(viewModel.isProcessing || ISHKernel.shared.isBooted || RootfsManager.shared.didResetWhileBooted)"))
+check("Reset, Reset & Backup and Restore all route through one decision point",
+      view.contains("Button(action: { viewModel.beginRootfsAction(.reset(keepUserData: false)) })")
+        && view.contains("Button(action: { viewModel.beginRootfsAction(.reset(keepUserData: true)) })")
+        && view.contains("Button(action: { viewModel.beginRootfsAction(.restore) })")
+        && view.contains("func beginRootfsAction(_ operation: RootfsMaintenanceOperation) {"))
+check("only an operation in flight disables those rows",
+      view.components(separatedBy: ".disabled(viewModel.isProcessing)").count - 1 >= 3)
+check("Restore keeps its data prerequisite but not a kernel prerequisite",
+      view.contains(".disabled(viewModel.isProcessing || !viewModel.hasBackup)")
+        && !view.contains(".disabled(viewModel.isProcessing || !viewModel.hasBackup || !viewModel.isInstalled"))
+check("the defer decision is one predicate",
+      view.contains("var requiresMaintenanceForRootfsActions: Bool {")
+        && view.contains("ISHKernel.shared.isBooted || RootfsManager.shared.didResetWhileBooted"))
+check("a tap while mounted opens the queue confirmation instead of running",
+      view.contains("maintenanceQueuePrompt = operation")
+        && view.contains("get: { viewModel.maintenanceQueuePrompt != nil }"))
+
+// MARK: - 4. Honest about who relaunches
+
+check("the confirmation says the app cannot restart itself",
+      view.contains("Minis cannot restart itself: you force-quit it from the app switcher and reopen it within 10 minutes")
+        && view.contains("AppLocalized(\"Queue for the next launch?\")")
+        && view.contains("CompatAlertAction(AppLocalized(\"Queue Operation\"))"))
+check("queuing also arms the existing maintenance gate",
+      view.contains("rootfsMaintenance.requestForNextLaunch()")
+        && view.contains("RootfsMaintenanceState.shared.requestOperationForNextLaunch(operation)"))
+check("the queued state is shown after the alert closes",
+      view.contains("Queued for the next launch: %@")
+        && view.contains("Force-quit Minis now and reopen it within 10 minutes."))
+check("no code claims an automatic in-process restart",
+      !view.contains("relaunchAutomatically")
+        && !view.contains("restartAppNow")
+        && !manager.contains("func shutdownKernel"))
+
+// MARK: - 5. No silent re-scan on every page visit
+
+check("refresh takes a force flag and paints from cache first",
+      view.contains("func refresh(force: Bool = false) {")
+        && view.contains("let cached = RootfsManager.shared.cachedRootHideSnapshot()")
+        && view.contains("if let cached {"))
+check("the background scan only re-derives on force",
+      view.contains("RootfsManager.invalidateRootHideDocumentsScanIfNeeded(force: force)"))
+check("onAppear and foreground no longer force a scan",
+      view.contains(".onAppear {\n            // [T-rootfs-management-first-paint] Not `force`: the cached scan")
+        && view.contains("Foregrounding does NOT re-scan the hidden root"))
+check("a completed operation forces the refresh",
+      view.contains("if forceRefresh { RootfsManager.invalidateRootHideDocumentsScan() }"))
+
+print(failures == 0 ? "PASS RootfsMaintenanceOperation" : "FAILURES \(failures)")
+exit(failures == 0 ? 0 : 1)

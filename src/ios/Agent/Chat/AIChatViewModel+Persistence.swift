@@ -463,25 +463,30 @@ extension AIChatViewModel {
             UserAskNotSentGrouping.annotate(msg.blocks)
         }
 
-        // [BlocksLost] MERGE TRACE — log every text block of the last assistant
-        // message so we can confirm whether the final 839-char (or whatever)
-        // block actually made it through the merge.
-        let assistantMsgCount = loadedUIMessages.filter { $0.role == .assistant }.count
+        // Collect this once for the diagnostic count and the Phase 2b tail
+        // pre-cache below. Re-filtering `loadedUIMessages` immediately before
+        // rendering needlessly walked the same long transcript twice.
+        let assistantMessages = loadedUIMessages.filter { $0.role == .assistant }
+        let assistantMsgCount = assistantMessages.count
         logger.info("[BlocksLost] MERGE totalUIMessages=\(loadedUIMessages.count) assistantMessages=\(assistantMsgCount) sid=\(sessionId.prefix(8))")
         // [T-log-noise-privacy 2026-07-18] Per-assistant / per-block trace rows
         // demoted to debug (they fire for EVERY assistant message on EVERY
         // session load — hundreds of info lines for a long session), and the
         // block descriptors carry lengths only: the old head/tail excerpts put
         // 40 chars of message content per block into the log files.
-        for (aIdx, aMsg) in loadedUIMessages.enumerated() where aMsg.role == .assistant {
+        // The descriptors and DEBUG log are diagnostic-only. Keep their
+        // allocations and per-block scans out of release session loads.
+        #if DEBUG
+        for (assistantIndex, aMsg) in assistantMessages.enumerated() {
             let textBlocks = aMsg.blocks.enumerated().compactMap { (i, b) -> String? in
                 guard b.kind == .text else { return nil }
                 return "[\(i)] len=\(b.content.count)"
             }
             let toolBlocks = aMsg.blocks.filter { $0.kind != .text && $0.kind != .thinking }.count
-            let isLast = aIdx == loadedUIMessages.lastIndex(where: { $0.role == .assistant })
-            logger.debug("[BlocksLost] MERGE assistant[\(aIdx)] totalBlocks=\(aMsg.blocks.count) textBlocks=\(textBlocks.count) toolBlocks=\(toolBlocks) isLast=\(isLast) srcSO=\(aMsg.sourceSortOrder ?? -1)...\(aMsg.lastSourceSortOrder ?? -1) blocks=[\(textBlocks.joined(separator: " "))]")
+            let isLast = assistantIndex == assistantMessages.count - 1
+            logger.debug("[BlocksLost] MERGE assistant[\(assistantIndex)] totalBlocks=\(aMsg.blocks.count) textBlocks=\(textBlocks.count) toolBlocks=\(toolBlocks) isLast=\(isLast) srcSO=\(aMsg.sourceSortOrder ?? -1)...\(aMsg.lastSourceSortOrder ?? -1) blocks=[\(textBlocks.joined(separator: " "))]")
         }
+        #endif
 
         // Finalize any tool blocks still seeded as .running / .streaming — these
         // are orphaned tool_uses whose tool_result user message was never
@@ -784,7 +789,6 @@ extension AIChatViewModel {
         // before — same blocks, same order, same work — so short and medium
         // sessions cannot regress.
         let precacheTail = Self.coldLoadPrecacheTailMessages
-        let assistantMessages = loadedUIMessages.filter { $0.role == .assistant }
         let precacheTargets = assistantMessages.count > precacheTail
             ? Array(assistantMessages.suffix(precacheTail))
             : assistantMessages

@@ -131,7 +131,17 @@ final class MarkdownNSRenderer {
         let t0 = CFAbsoluteTimeGetCurrent()
         let tableCountBefore = tableAttachmentCache.count
 
-        let result = renderBlockSequence(blocks, listDepth: 0, quoteDepth: 0, tightSpacing: false).attributed
+        let rawResult = renderBlockSequence(blocks, listDepth: 0, quoteDepth: 0, tightSpacing: false).attributed
+        // A blockquote is rendered as a standalone block first, so its
+        // `.blockquoteQuoteRange` payload is local to that block. Once blocks
+        // are concatenated (and separators inserted), the attribute is applied
+        // to the right characters in the final storage, but its NSValue payload
+        // still starts at zero. The accessory layer uses that payload as the
+        // quote's copy range AND as its layout anchor: a quote after any
+        // preamble would put its copy glyph over the preamble's first line and
+        // copy the wrong characters. Normalise every payload to the actual
+        // range the attribute covers in the final message.
+        let result = normalizeBlockquoteQuoteRanges(in: rawResult)
         let elapsed = (CFAbsoluteTimeGetCurrent() - t0) * 1000
 
         // Only log noisy cases to keep signal-to-noise high: slow renders, or
@@ -147,6 +157,31 @@ final class MarkdownNSRenderer {
             Self.rendererLogger.info("[RND]\(level) mid=\(mid) rnd=\(rId) blocks=\(blocks.count) tables=\(tableIndex) codeBlocks=\(codeBlockIndex) attrLen=\(result.length) \(String(format: "%.1f", elapsed))ms tableCache=\(tableCountBefore)→\(tableAttachmentCache.count)")
         }
         return result
+    }
+
+    /// Rebase `.blockquoteQuoteRange` payloads onto final-storage coordinates.
+    ///
+    /// Attribute enumeration always reports the true global extent, including
+    /// after `mergeRenderedBlocks` has shifted every appended block. Mutating
+    /// attribute values during enumeration is unsafe, so collect first and
+    /// apply afterwards. Non-contiguous runs of one streaming quote stay
+    /// separate here; `SelectableMarkdownTextView.blockquoteQuotes()` already
+    /// merges their overlapping payload ranges.
+    private func normalizeBlockquoteQuoteRanges(in raw: NSAttributedString) -> NSAttributedString {
+        guard raw.length > 0 else { return raw }
+        let mutable = NSMutableAttributedString(attributedString: raw)
+        let fullRange = NSRange(location: 0, length: mutable.length)
+        var staleRanges: [NSRange] = []
+        mutable.enumerateAttribute(.blockquoteQuoteRange, in: fullRange, options: []) { value, range, _ in
+            guard let stored = (value as? NSValue)?.rangeValue, stored != range else { return }
+            staleRanges.append(range)
+        }
+        for range in staleRanges {
+            mutable.addAttribute(.blockquoteQuoteRange,
+                                 value: NSValue(range: range),
+                                 range: range)
+        }
+        return mutable
     }
 
     fileprivate static let rendererLogger = AppLogger(category: "MarkdownRenderer")

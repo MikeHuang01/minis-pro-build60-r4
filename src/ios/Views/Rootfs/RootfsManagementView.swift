@@ -116,40 +116,61 @@ struct RootfsManagementView: View {
 
             Section(header: Text(LKey("Actions"))) {
                 if !viewModel.isInstalled {
-                    Button(action: { viewModel.install() }) {
+                    Button(action: { viewModel.beginRootfsAction(.install) }) {
                         Label(AppLocalized("Install Rootfs"), systemImage: CompatSymbol.resolve("arrow.down.circle.fill"))
                     }
-                    .disabled(viewModel.isProcessing || ISHKernel.shared.isBooted || RootfsManager.shared.didResetWhileBooted)
+                    .disabled(viewModel.isProcessing)
                 }
 
-                Button(action: { viewModel.showResetConfirmation = true }) {
+                // [T-rootfs-maintenance-pending] These actions are never
+                // silently greyed out. While Linux is mounted they cannot run in
+                // this process (the kernel has no supported unmount), so a tap
+                // now queues the operation for the next cold maintenance launch
+                // instead of leaving a dead control that explains nothing.
+                Button(action: { viewModel.beginRootfsAction(.reset(keepUserData: false)) }) {
                     Label(AppLocalized("Reset Rootfs"), systemImage: CompatSymbol.resolve("arrow.clockwise"))
                 }
-                .disabled(viewModel.isProcessing || ISHKernel.shared.isBooted || RootfsManager.shared.didResetWhileBooted)
+                .disabled(viewModel.isProcessing)
 
-                Button(action: { viewModel.showResetWithBackupConfirmation = true }) {
+                Button(action: { viewModel.beginRootfsAction(.reset(keepUserData: true)) }) {
                     Label(AppLocalized("Reset & Backup User Data"), systemImage: CompatSymbol.resolve("archivebox.fill"))
                 }
-                .disabled(viewModel.isProcessing || ISHKernel.shared.isBooted || RootfsManager.shared.didResetWhileBooted)
+                .disabled(viewModel.isProcessing)
 
-                Button(action: { viewModel.restoreBackup() }) {
+                Button(action: { viewModel.beginRootfsAction(.restore) }) {
                     Label(AppLocalized("Restore User Data"), systemImage: CompatSymbol.resolve("arrow.up.circle.fill"))
                 }
-                .disabled(viewModel.isProcessing || !viewModel.hasBackup || !viewModel.isInstalled
-                          || ISHKernel.shared.isBooted || RootfsManager.shared.didResetWhileBooted)
+                // Restore keeps its data prerequisite (there must be a backup
+                // to restore) but no longer hides behind the kernel state.
+                .disabled(viewModel.isProcessing || !viewModel.hasBackup)
                 .opacity(viewModel.hasBackup ? 1 : 0.55)
 
                 if !viewModel.isInstalled {
                     Text(AppLocalized("Install Rootfs before running Linux tools or managing a MinisDev RootFS copy."))
                         .font(.caption).foregroundColor(.secondary)
                 }
-                if ISHKernel.shared.isBooted || RootfsManager.shared.didResetWhileBooted {
-                    Text(AppLocalized("Quit and reopen Minis, then open Rootfs Management before any chat or terminal to reset or restore RootFS data."))
+                if viewModel.requiresMaintenanceForRootfsActions {
+                    Text(AppLocalized("Linux is mounted in this process, so Reset, Reset & Backup and Restore run on the next cold launch. Tapping one queues it and you then force-quit Minis from the app switcher and reopen it; maintenance mode runs the queued operation automatically. Minis cannot restart itself."))
                         .font(.caption)
                         .foregroundColor(.orange)
+                }
+                if let queued = viewModel.pendingMaintenanceOperation {
+                    Label(String(format: AppLocalized("Queued for the next launch: %@"), queued.localizedTitle),
+                          systemImage: CompatSymbol.resolve("clock.arrow.circlepath"))
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    Text(AppLocalized("Force-quit Minis now and reopen it within 10 minutes. The queued operation runs automatically once; if the window expires it is discarded and nothing changes."))
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+                // Kept as an advanced path: prepare a maintenance launch that
+                // runs nothing on its own (useful when the user wants to look at
+                // the page first).
+                if viewModel.requiresMaintenanceForRootfsActions {
                     Button(AppLocalized("Prepare Maintenance Restart")) {
                         showMaintenanceRestartConfirmation = true
                     }
+                    .font(.caption)
                     .disabled(viewModel.isProcessing || KernelBootThread.isRunning)
                 }
                 if viewModel.hasBackup && !viewModel.isInstalled {
@@ -201,9 +222,15 @@ struct RootfsManagementView: View {
         .navigationTitle(LKey("Rootfs Management"))
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
+            // [T-rootfs-management-first-paint] Not `force`: the cached scan
+            // paints immediately, and a real rescan only happens when something
+            // actually changed it (an operation, or the explicit refresh below).
             viewModel.refresh()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+            // Foregrounding does NOT re-scan the hidden root: the device log
+            // showed the identical discovery failure repeating across
+            // 23:01–23:19 for exactly this reason.
             viewModel.refresh()
         }
         .onDisappear {
@@ -255,8 +282,23 @@ struct RootfsManagementView: View {
                 FileBrowserView(rootPath: RootfsManager.shared.dataPath, rootLabel: "/")
             }
         }
+        // [T-rootfs-maintenance-pending] The confirmation a tap gets while the
+        // kernel is mounted. Not a silent disable, and not a promise that the
+        // app restarts itself: it queues the operation and says who relaunches.
+        .compatAlert(AppLocalized("Queue for the next launch?"),
+                     isPresented: Binding(
+                        get: { viewModel.maintenanceQueuePrompt != nil },
+                        set: { if !$0 { viewModel.maintenanceQueuePrompt = nil } }),
+                     message: viewModel.maintenanceQueuePrompt.map { viewModel.maintenanceQueuePromptMessage(for: $0) } ?? "") {
+            CompatAlertAction(AppLocalized("Cancel"), role: .cancel) {
+                viewModel.maintenanceQueuePrompt = nil
+            }
+            CompatAlertAction(AppLocalized("Queue Operation")) {
+                viewModel.queueRootfsMaintenanceOperation()
+            }
+        }
          .fileImporter(isPresented: $showMinisDevFileImporter,
-                      allowedContentTypes: [.zip, .gzip, .data],
+                      allowedContentTypes: minisDevArchiveContentTypes,
                       allowsMultipleSelection: false) { result in
             switch result {
             case .success(let urls):
@@ -289,6 +331,33 @@ struct RootfsManagementView: View {
                 viewModel.removeMinisDevEnvironment()
             }
         }
+        // [T-minisdev-roothide-removal] Explicit confirmation for the ONE
+        // destructive action that reaches outside this app's RootFS. The body
+        // names the detected kind and the exact directory; the destructive
+        // label repeats it rather than a generic "Remove".
+        .compatAlert(viewModel.rootHideRemovalConfirmationTitle,
+                     isPresented: $viewModel.showRootHideRemovalConfirmation,
+                     message: viewModel.rootHideRemovalConfirmationMessage) {
+            CompatAlertAction(AppLocalized("Cancel"), role: .cancel) {}
+            CompatAlertAction(AppLocalized("Remove Copy"), role: .destructive) {
+                viewModel.removeRootHideMinisDevCopy()
+            }
+        }
+    }
+
+    /// [T-minisdev-generic-archive] What the Files picker lets the user select.
+    ///
+    /// `.data` alone already covers "any file", but it makes the picker look
+    /// like it has no opinion. Listing the archive types keeps `.tar.xz`/`.tar`
+    /// visible on iOS builds that map them, and `.data` stays as the catch-all
+    /// because the DECISION is made from the file's bytes — the extension never
+    /// gates the feature.
+    private var minisDevArchiveContentTypes: [UTType] {
+        var types: [UTType] = [.zip, .gzip, .data]
+        if let xz = UTType(filenameExtension: "xz") { types.insert(xz, at: 2) }
+        if let tar = UTType(filenameExtension: "tar") { types.insert(tar, at: 3) }
+        if let tgz = UTType(filenameExtension: "tgz") { types.insert(tgz, at: 4) }
+        return types
     }
 
     // MARK: - MinisDev card
@@ -306,7 +375,12 @@ struct RootfsManagementView: View {
     // "Advanced". Only an operation in flight disables the controls.
 
     private var minisDevSection: some View {
-        Section(header: Text(LKey("MinisDev Build Environment")),
+        // [T-minisdev-header-casing] "MinisDev环境构建" keeps the product's own
+        // casing. A List section header is uppercased by the inset-grouped
+        // style, which turned it into "MINISDEV 构建环境"; `.textCase(nil)` is
+        // the supported opt-out and matches the other headers in the app that
+        // pin their case (ContentView+SectionHeaders, ModelPicker).
+        Section(header: Text(LKey("MinisDev Build Environment")).textCase(nil),
                 footer: VStack(alignment: .leading, spacing: 6) {
                      Text(AppLocalized("Imports environment.zip or MinisDevOfflineKit.tar.gz from Files. A ZIP is searched for the unique pinned kit archive; its SHA-256 is verified before deployment. The canonical build environment is Linux /root/MinisDev in this RootFS. A verified legacy RootHide Documents copy is detected to avoid duplicate deployment. RootFS Reset deletes the canonical copy; keep the original archive outside RootFS. The included SDK is for personal use; do not upload it publicly."))
                 }, content: {
@@ -355,6 +429,23 @@ struct RootfsManagementView: View {
                                   systemImage: CompatSymbol.resolve("trash"))
                         }
                         .disabled(minisDevControlsDisabled)
+                    }
+
+                    // [T-minisdev-roothide-removal] The old RootHide deployment
+                    // is an obstacle to deploying into this RootFS, so the way
+                    // past it belongs here — next to the deploy actions, not
+                    // buried in "Advanced". It is offered only when a scan
+                    // produced a verified removal plan.
+                    if viewModel.minisDevRootHideRemovalPlan != nil {
+                        CompatRoleButton(.destructive) {
+                            viewModel.showRootHideRemovalConfirmation = true
+                        } label: {
+                            Label(AppLocalized(viewModel.minisDevHasLegacyRootHideCopy
+                                               ? "Remove Legacy RootHide Documents Copy"
+                                               : "Remove RootHide Documents Copy"),
+                                  systemImage: CompatSymbol.resolve("trash.slash"))
+                        }
+                        .disabled(viewModel.isProcessing || viewModel.isMinisDevOperation)
                     }
 
                     if viewModel.isMinisDevOperation {
@@ -605,6 +696,22 @@ class RootfsManagementViewModel: ObservableObject {
     @Published private(set) var isMinisDevOperation = false
     @Published private(set) var minisDevRootHideState: MinisDevEnvironmentInstaller.RootHideDocumentsState = .unavailable("")
     @Published private(set) var isCheckingMinisDevState = false
+    /// [T-minisdev-roothide-removal] What an explicit "remove the old RootHide
+    /// deployment" would delete. Built from the SAME scan as the state above,
+    /// so the directory the confirmation names is the directory the removal
+    /// re-verifies and deletes.
+    @Published private(set) var minisDevRootHideRemovalPlan: MinisDevEnvironmentInstaller.RootHideRemovalPlan?
+    @Published var showRootHideRemovalConfirmation = false
+    /// [T-rootfs-maintenance-pending] The cold-launch operation the user has
+    /// queued. Displayed so the button state can say "queued" instead of
+    /// silently doing nothing.
+    @Published private(set) var pendingMaintenanceOperation: RootfsMaintenanceOperation?
+    /// The action a tap asked for, once the user confirms queuing it.
+    @Published var maintenanceQueuePrompt: RootfsMaintenanceOperation?
+    /// [T-rootfs-maintenance-pending] The result the automatic maintenance run
+    /// produced, kept separately so the maintenance landing screen can show it
+    /// after the operation has finished. Nil until one has run.
+    @Published private(set) var maintenanceRunSummary: String?
 
     private var backupURL: URL?
     private var pendingMinisDevArchiveURL: URL?
@@ -613,6 +720,9 @@ class RootfsManagementViewModel: ObservableObject {
     private var minisDevDownloadDelegate: MinisDevArchiveDownloadDelegate?
     private var minisDevShellHandle: DeviceShellProcessHandle?
     private var pendingArchiveIsTemporary = false
+    /// [T-minisdev-generic-archive] Set when the pending archive is a generic
+    /// environment rather than the pinned kit. Nil means "pinned kit".
+    private var pendingGenericArchiveFormat: MinisDevEnvironmentInstaller.EnvironmentArchiveFormat?
     private var minisDevImportCancelled = false
     private var refreshGeneration = UUID()
 
@@ -682,10 +792,52 @@ class RootfsManagementViewModel: ObservableObject {
         case .unavailable(let reason):
             return String(format: AppLocalized("Could not verify RootHide Documents; deployment is disabled: %@"), reason)
         case .installed, .legacy:
-            return AppLocalized("A complete MinisDev environment already exists in RootHide Documents. New deployment is blocked to avoid a duplicate.")
+            // [T-minisdev-roothide-removal] The copy is still an obstacle to
+            // deployment, but it is no longer a dead end: the card now offers to
+            // remove it, and the message says so instead of only refusing.
+            guard minisDevRootHideRemovalPlan != nil else {
+                return AppLocalized("A complete MinisDev environment already exists in RootHide Documents. New deployment is blocked to avoid a duplicate.")
+            }
+            return AppLocalized("MinisDev already exists in RootHide Documents. Remove that copy first to deploy into this RootFS; both copies cannot be kept in sync.")
         case .conflict(_, let reason):
-            return String(format: AppLocalized("RootHide Documents copy needs manual review: %@"), reason)
+            guard minisDevRootHideRemovalPlan != nil else {
+                return String(format: AppLocalized("RootHide Documents copy needs manual review: %@"), reason)
+            }
+            return String(format: AppLocalized("RootHide Documents has an unverified MinisDev directory that must be reviewed or removed before deployment: %@"), reason)
         case .absent: return nil
+        }
+    }
+
+    /// [T-minisdev-roothide-removal] Whether the card can offer the explicit
+    /// removal. Requires BOTH a removable state and the verified plan built
+    /// from the same scan, so the message and the delete target cannot diverge.
+    var canRemoveRootHideMinisDevCopy: Bool {
+        minisDevRootHideRemovalPlan != nil && !isProcessing && !isMinisDevOperation
+    }
+
+    /// The confirmation body. It names the DETECTED kind rather than claiming a
+    /// clean "managed" copy, and it says what is out of scope, because this is
+    /// the one operation that reaches outside this app's RootFS.
+    var rootHideRemovalConfirmationMessage: String {
+        guard let plan = minisDevRootHideRemovalPlan else { return "" }
+        switch plan.kind {
+        case .managed:
+            return String(format: AppLocalized("Remove the Minis-managed MinisDev environment at %@? Only that directory is deleted. The Linux copy in this RootFS and every sibling file are left untouched."),
+                          plan.directory.path)
+        case .legacy:
+            return String(format: AppLocalized("Remove the verified legacy MinisDev environment at %@? It has no Minis marker, but its build files and toolchain match. Only that directory is deleted; the Linux copy in this RootFS and every sibling file are left untouched."),
+                          plan.directory.path)
+        case .unmanagedConflict:
+            return String(format: AppLocalized("Remove %@? Minis did NOT verify this directory as its own: %@. Only that exact directory is deleted, so anything else you stored inside it is deleted too. Sibling files and the Linux copy in this RootFS are untouched."),
+                          plan.directory.path, plan.detail)
+        }
+    }
+
+    var rootHideRemovalConfirmationTitle: String {
+        switch minisDevRootHideRemovalPlan?.kind {
+        case .managed: return AppLocalized("Remove RootHide Documents Copy?")
+        case .legacy: return AppLocalized("Remove Legacy RootHide Documents Copy?")
+        default: return AppLocalized("Remove Unverified MinisDev Directory?")
         }
     }
 
@@ -808,6 +960,19 @@ class RootfsManagementViewModel: ObservableObject {
     }
 
     var minisDevConfirmationMessage: String {
+        // [T-minisdev-generic-archive] A generic archive is not the pinned kit,
+        // so the confirmation must not quote its digest or promise its size.
+        if let format = pendingGenericArchiveFormat {
+            let free = ((try? FileManager.default.attributesOfFileSystem(
+                forPath: RootfsManager.shared.dataPath.path)[.systemFreeSize]) as? NSNumber)?.int64Value ?? 0
+            let freeText = ByteCountFormatter.string(fromByteCount: free, countStyle: .file)
+            if minisDevIsManaged {
+                return String(format: AppLocalized("Replace the managed environment with this %@ archive at Linux /root/MinisDev? Available: %@. The archive is validated (no path escapes, no symlink escapes, bounded size) and the previous version is retained temporarily for rollback. This is not the pinned Minis kit, so its contents are not checksum-verified."),
+                              format.rawValue.uppercased(), freeText)
+            }
+            return String(format: AppLocalized("Deploy this %@ archive to Linux /root/MinisDev? Available: %@. The archive is validated (no path escapes, no symlink escapes, bounded size). This is not the pinned Minis kit, so its contents are not checksum-verified."),
+                          format.rawValue.uppercased(), freeText)
+        }
         // The selected/downloaded source archive already occupies app tmp by
         // the time this confirmation appears. Report *additional* space from
         // here forward; preflight before copying/downloading includes that
@@ -837,16 +1002,50 @@ class RootfsManagementViewModel: ObservableObject {
         ByteCountFormatter.string(fromByteCount: rootfsSize, countStyle: .file)
     }
 
-    func refresh() {
+    func refresh(force: Bool = false) {
         let generation = UUID()
         refreshGeneration = generation
-        isCheckingMinisDevState = true
         restorePersistedBackupIfAvailable()
+        pendingMaintenanceOperation = RootfsMaintenanceState.shared.pendingOperation()
 
+        // [T-rootfs-maintenance-pending] A cold maintenance launch that was
+        // asked to do something does it here, so the page the user lands on is
+        // also the page that reports it. `runPendingMaintenanceOperationIfAny`
+        // takes (not reads) the operation, which is what makes it one-shot.
+        if pendingMaintenanceOperation != nil, !isProcessing,
+           RootfsMaintenanceState.shared.isActive {
+            runPendingMaintenanceOperationIfAny()
+        }
+
+        // [T-rootfs-management-first-paint] Opening this page must not wait for
+        // a filesystem scan. `isInstalled` is a cheap stat + tag read, so it is
+        // safe to answer now; the MinisDev state (which walks the RootHide
+        // jbroot parents and SHA-checks a 115 MB toolchain) is only scanned on
+        // a cold cache or an explicit refresh.
+        //
+        // Before this change every `onAppear` AND every
+        // `willEnterForeground` re-ran the full scan, and the RootHide
+        // discovery was the part that showed up in device logs as a repeating
+        // `RootHide Documents unresolved:` line.
+        let cached = RootfsManager.shared.cachedRootHideSnapshot()
+        if let cached {
+            minisDevRootHideState = cached.state
+            minisDevRootHideRemovalPlan = cached.plan
+            isCheckingMinisDevState = false
+        } else {
+            isCheckingMinisDevState = true
+            // Show whatever the last successful scan put in the published
+            // slots (possibly empty) and mark the check in flight, so the card
+            // renders immediately with a spinner instead of a blank block.
+        }
         DispatchQueue.global(qos: .utility).async {
             let installed = RootfsManager.shared.isInstalled
             let canonicalState = installed ? MinisDevEnvironmentInstaller.state() : .absent
-            let hiddenState = RootfsManager.minisDevRootHideDocumentsState()
+            // `force` (an explicit pull-to-refresh or a completed operation)
+            // re-derives; otherwise the cached scan is reused, which is what
+            // keeps re-entering the page from re-walking the jbroot parents.
+            RootfsManager.invalidateRootHideDocumentsScanIfNeeded(force: force)
+            let hidden = RootfsManager.shared.cachedRootHideSnapshot() ?? (state: MinisDevEnvironmentInstaller.RootHideDocumentsState.unavailable(""), plan: nil)
             let rootfsSize = installed ? (try? RootfsManager.shared.getRootfsSize()) : nil
             let rootfsManaged: Bool
             switch canonicalState {
@@ -854,7 +1053,7 @@ class RootfsManagementViewModel: ObservableObject {
             case .absent, .unmanagedConflict: rootfsManaged = false
             }
             let hasHiddenCopy: Bool
-            switch hiddenState {
+            switch hidden.state {
             case .installed, .legacy: hasHiddenCopy = true
             case .conflict(let path, _): hasHiddenCopy = path != nil
             case .unavailable, .absent: hasHiddenCopy = false
@@ -864,7 +1063,8 @@ class RootfsManagementViewModel: ObservableObject {
                 guard self.refreshGeneration == generation else { return }
                 self.isInstalled = installed
                 self.minisDevState = canonicalState
-                self.minisDevRootHideState = hiddenState
+                self.minisDevRootHideState = hidden.state
+                self.minisDevRootHideRemovalPlan = hidden.plan
                 self.hasBothMinisDevCopies = rootfsManaged && hasHiddenCopy
                 if let rootfsSize { self.rootfsSize = rootfsSize }
                 self.isCheckingMinisDevState = false
@@ -881,10 +1081,16 @@ class RootfsManagementViewModel: ObservableObject {
             showMinisDevError(reason)
             return
         }
-        let suffix = url.pathExtension.lowercased()
-        guard ["gz", "zip"].contains(suffix) else {
-            showMinisDevError(AppLocalized("Choose environment.zip or the inner MinisDevOfflineKit.tar.gz file."))
+        // [T-minisdev-generic-archive] The format is decided by the bytes, not
+        // the extension, so a `.zip` that is really a `.tar.gz` still works and
+        // an actual RAR is refused with the honest reason.
+        let format = MinisDevEnvironmentInstaller.detectEnvironmentArchiveFormat(url)
+        switch importRoute(for: url, format: format) {
+        case .refused(let reason):
+            showMinisDevError(reason)
             return
+        case .pinnedKit, .generic:
+            break
         }
         // Standard files are read directly into the final staged gzip. Mounted
         // paths need an extra coordinated snapshot before ZIP extraction.
@@ -900,18 +1106,23 @@ class RootfsManagementViewModel: ObservableObject {
         minisDevOperationSucceeded = false
         minisDevImportCancelled = false
         minisDevStatusMessage = AppLocalized("Copying selected archive from Files…")
+        let route = importRoute(for: url, format: format)
+        let suffix = url.pathExtension.lowercased()
         DispatchQueue.global(qos: .userInitiated).async {
             let accessed = url.startAccessingSecurityScopedResource()
             defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+            // Keep the ORIGINAL suffix: a generic archive must reach the
+            // generic installer with its bytes intact rather than being
+            // normalised into a `.tar.gz` it is not.
             let local = FileManager.default.temporaryDirectory
-                .appendingPathComponent("MinisDev-import-\(UUID().uuidString).tar.gz")
+                .appendingPathComponent("MinisDev-import-\(UUID().uuidString).\(suffix.isEmpty ? "bin" : suffix)")
             do {
                 if MountedFolderCoordinator.isUnderMount(url) {
                     let source = FileManager.default.temporaryDirectory
                         .appendingPathComponent("MinisDev-source-\(UUID().uuidString).\(suffix)")
                     defer { try? FileManager.default.removeItem(at: source) }
                     try Self.copyPickedArchive(from: url, to: source)
-                    _ = try RootfsManager.prepareMinisDevImportedArchive(from: source, to: local)
+                    try Self.stageImportedArchive(route: route, from: source, to: local)
                 } else {
                     var coordinatorError: NSError?
                     var copyError: Error?
@@ -919,8 +1130,9 @@ class RootfsManagementViewModel: ObservableObject {
                                                    writingItemAt: local, options: .forReplacing,
                                                    error: &coordinatorError) { coordinatedSource, coordinatedDestination in
                         do {
-                            _ = try RootfsManager.prepareMinisDevImportedArchive(from: coordinatedSource,
-                                                                                 to: coordinatedDestination)
+                            try Self.stageImportedArchive(route: route,
+                                                          from: coordinatedSource,
+                                                          to: coordinatedDestination)
                         } catch { copyError = error }
                     }
                     if let coordinatorError { throw coordinatorError }
@@ -937,7 +1149,16 @@ class RootfsManagementViewModel: ObservableObject {
                     }
                     self.isProcessing = false
                     self.isMinisDevOperation = false
-                    self.beginMinisDevDeployment(localArchive: local, ownsArchive: true)
+                    switch route {
+                    case .pinnedKit:
+                        self.beginMinisDevDeployment(localArchive: local, ownsArchive: true)
+                    case .generic(let genericFormat):
+                        self.beginGenericEnvironmentDeployment(localArchive: local,
+                                                                format: genericFormat,
+                                                                ownsArchive: true)
+                    case .refused:
+                        try? FileManager.default.removeItem(at: local)
+                    }
                 }
             } catch {
                 try? FileManager.default.removeItem(at: local)
@@ -948,6 +1169,66 @@ class RootfsManagementViewModel: ObservableObject {
                     self.showMinisDevError(error.localizedDescription)
                 }
             }
+        }
+    }
+
+    /// Which installer a picked archive goes to.
+    ///
+    /// The pinned kit keeps its exact contract (size + SHA-256). Everything else
+    /// is a generic environment and must pass the structural checks instead. The
+    /// decision is made ONCE, from the bytes, so the copy step and the deploy
+    /// step cannot disagree about what the file is.
+    enum ImportRoute: Equatable {
+        case pinnedKit
+        case generic(MinisDevEnvironmentInstaller.EnvironmentArchiveFormat)
+        case refused(String)
+    }
+
+    static func importRoute(for url: URL,
+                            format: MinisDevEnvironmentInstaller.EnvironmentArchiveFormat) -> ImportRoute {
+        if format == .rar {
+            return .refused(AppLocalized("RAR archives are not supported. Extract the environment and re-export it as a ZIP or a .tar.gz, then choose that file."))
+        }
+        guard format.isSupported else {
+            return .refused(AppLocalized("This file is not a recognised environment archive. Supported formats are ZIP, TAR, TAR.GZ/.TGZ and TAR.XZ."))
+        }
+        let fm = FileManager.default
+        if format == .gzip {
+            let size = (try? fm.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? -1
+            // Only the pinned kit has this exact size. Any other .tar.gz is a
+            // generic environment, which is the whole point of this change.
+            if size == MinisDevEnvironmentInstaller.archiveByteCount {
+                return .pinnedKit
+            }
+        }
+        if format == .zip {
+            // The outer environment archive that CONTAINS the pinned kit still
+            // goes through the pinned path so its SHA-256 is verified. A zip of
+            // any other shape is a generic environment.
+            if let archive = RootfsManager.zipEntryBasenames(url),
+               archive.filter({ $0 == "MinisDevOfflineKit.tar.gz" }).count == 1 {
+                return .pinnedKit
+            }
+        }
+        return .generic(format)
+    }
+
+    /// Stage the picked file exactly as the receiving installer expects it.
+    private static func stageImportedArchive(route: ImportRoute,
+                                             from source: URL,
+                                             to destination: URL) throws {
+        switch route {
+        case .pinnedKit:
+            _ = try RootfsManager.prepareMinisDevImportedArchive(from: source, to: destination)
+        case .generic:
+            // Byte-for-byte: the generic installer re-sniffs the format and
+            // does its own validation, so a normalising copy here would only
+            // hide what the user actually selected.
+            let fm = FileManager.default
+            if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
+            try fm.copyItem(at: source, to: destination)
+        case .refused(let reason):
+            throw MinisDevEnvironmentInstaller.InstallError.invalidPayload(reason)
         }
     }
 
@@ -972,6 +1253,81 @@ class RootfsManagementViewModel: ObservableObject {
         }
         if let coordinatorError { throw coordinatorError }
         if let copyError { throw copyError }
+    }
+
+    /// [T-minisdev-generic-archive] Start a generic environment deploy.
+    ///
+    /// Reaching here means the file's BYTES said zip/tar/tar.gz/tar.xz, so the
+    /// only remaining questions are structural, and the installer answers them
+    /// by validating the staged tree before swapping anything into place.
+    @MainActor
+    private func beginGenericEnvironmentDeployment(localArchive: URL,
+                                                   format: MinisDevEnvironmentInstaller.EnvironmentArchiveFormat,
+                                                   ownsArchive: Bool) {
+        guard !isProcessing else {
+            if ownsArchive { try? FileManager.default.removeItem(at: localArchive) }
+            return
+        }
+        minisDevArchiveName = localArchive.lastPathComponent
+        pendingMinisDevArchiveURL = localArchive
+        pendingArchiveIsTemporary = ownsArchive
+        pendingGenericArchiveFormat = format
+        minisDevState = MinisDevEnvironmentInstaller.state()
+        if isBlockedByExistingRootHideCopy {
+            discardPendingMinisDevArchive()
+            showMinisDevError(AppLocalized("A RootHide Documents MinisDev copy or conflict is present. Review or remove it explicitly before deployment."))
+            return
+        }
+        guard isRootHideTargetResolved else {
+            discardPendingMinisDevArchive()
+            showMinisDevError(AppLocalized("The active RootHide Documents path could not be verified. Deployment is blocked to avoid a duplicate."))
+            return
+        }
+        switch minisDevState {
+        case .installed, .invalidManaged:
+            showMinisDevDeployConfirmation = true
+        case .unmanagedConflict:
+            discardPendingMinisDevArchive()
+            showMinisDevError(AppLocalized("An unmanaged /root/MinisDev folder already exists. It was not changed."))
+        case .absent:
+            showMinisDevDeployConfirmation = true
+        }
+    }
+
+    @MainActor
+    private func confirmGenericEnvironmentDeployment(archive: URL,
+                                                     format: MinisDevEnvironmentInstaller.EnvironmentArchiveFormat) {
+        isProcessing = true
+        isMinisDevOperation = true
+        minisDevOperationSucceeded = false
+        minisDevProgress = nil
+        minisDevStatusMessage = AppLocalized("Validating the environment archive…")
+        let replace = minisDevIsManaged
+        let shellHandle = DeviceShellProcessHandle()
+        minisDevShellHandle = shellHandle
+        DispatchQueue.global(qos: .userInitiated).async {
+            // This deploy owns `archive` from here on.
+            defer { try? FileManager.default.removeItem(at: archive) }
+            do {
+                _ = try RootfsManager.installGenericMinisDevEnvironment(
+                    from: archive,
+                    replacingManaged: replace,
+                    handle: shellHandle) { phase in
+                        DispatchQueue.main.async { self.minisDevStatusMessage = phase }
+                    }
+                DispatchQueue.main.async {
+                    self.finishMinisDevOperation(success: true,
+                                                 message: AppLocalized("Environment deployed to Linux /root/MinisDev."),
+                                                 forceRefresh: true)
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    self.finishMinisDevOperation(success: false,
+                                                 message: error.localizedDescription,
+                                                 forceRefresh: true)
+                }
+            }
+        }
     }
 
     /// Download a direct HTTPS link to the inner `.tar.gz` archive. Do not put
@@ -1091,6 +1447,15 @@ class RootfsManagementViewModel: ObservableObject {
             discardPendingMinisDevArchive()
             return
         }
+        // [T-minisdev-generic-archive] Route by what the archive IS, not by
+        // which button was pressed. The generic path has its own validation and
+        // its own marker, so the two can never be confused downstream.
+        if let format = pendingGenericArchiveFormat {
+            pendingArchiveIsTemporary = false
+            discardPendingArchiveKeepingURL()
+            confirmGenericEnvironmentDeployment(archive: archive, format: format)
+            return
+        }
         isProcessing = true
         isMinisDevOperation = true
         minisDevOperationSucceeded = false
@@ -1148,6 +1513,43 @@ class RootfsManagementViewModel: ObservableObject {
         }
     }
 
+    /// [T-minisdev-roothide-removal] Remove the verified legacy RootHide copy.
+    ///
+    /// The plan is re-validated inside the manager against a fresh scan, so a
+    /// hidden root that moved between the confirmation and this call fails the
+    /// removal instead of deleting the wrong tree. On success the scan cache is
+    /// invalidated and the card re-renders as `.absent`, which is what finally
+    /// unblocks deployment.
+    func removeRootHideMinisDevCopy() {
+        guard let plan = minisDevRootHideRemovalPlan else {
+            showMinisDevError(AppLocalized("The RootHide Documents copy is no longer available for removal."))
+            return
+        }
+        guard !isProcessing, !isMinisDevOperation else { return }
+        isProcessing = true
+        isMinisDevOperation = true
+        minisDevOperationSucceeded = false
+        minisDevStatusMessage = AppLocalized("Removing the RootHide Documents copy…")
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                try MinisDevEnvironmentInstaller.removeRootHideMinisDev(plan)
+                DispatchQueue.main.async {
+                    // Force: the state MUST re-scan, because the whole point of
+                    // the operation was to change what it reports.
+                    self.finishMinisDevOperation(success: true,
+                                                 message: AppLocalized("Legacy RootHide Documents environment removed."),
+                                                 forceRefresh: true)
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    self.finishMinisDevOperation(success: false,
+                                                 message: error.localizedDescription,
+                                                 forceRefresh: true)
+                }
+            }
+        }
+    }
+
     func cancelMinisDevOperation() {
         if let minisDevDownloadTask {
             minisDevDownloadTask.cancel()
@@ -1162,11 +1564,25 @@ class RootfsManagementViewModel: ObservableObject {
     }
 
     func discardPendingMinisDevArchive() {
-        guard let url = pendingMinisDevArchiveURL else { return }
-        if pendingArchiveIsTemporary { try? FileManager.default.removeItem(at: url) }
+        guard pendingMinisDevArchiveURL != nil || pendingGenericArchiveFormat != nil else { return }
+        if let url = pendingMinisDevArchiveURL, pendingArchiveIsTemporary {
+            try? FileManager.default.removeItem(at: url)
+        }
         pendingMinisDevArchiveURL = nil
         pendingArchiveIsTemporary = false
+        pendingGenericArchiveFormat = nil
         minisDevArchiveName = nil
+    }
+
+    /// Clear the pending-archive bookkeeping WITHOUT deleting the file.
+    ///
+    /// The deployment that is about to start owns the file's lifetime from here
+    /// (it removes it in its own `defer`), so dropping the reference must not
+    /// also remove it.
+    private func discardPendingArchiveKeepingURL() {
+        pendingMinisDevArchiveURL = nil
+        pendingArchiveIsTemporary = false
+        pendingGenericArchiveFormat = nil
     }
 
     func discardPendingMinisDevArchiveIfIdle() {
@@ -1179,7 +1595,7 @@ class RootfsManagementViewModel: ObservableObject {
         minisDevStatusMessage = message
     }
 
-    private func finishMinisDevOperation(success: Bool, message: String) {
+    private func finishMinisDevOperation(success: Bool, message: String, forceRefresh: Bool = false) {
         isProcessing = false
         isMinisDevOperation = false
         minisDevShellHandle = nil
@@ -1188,7 +1604,10 @@ class RootfsManagementViewModel: ObservableObject {
         minisDevOperationSucceeded = success
         minisDevStatusMessage = message
         discardPendingMinisDevArchive()
-        refresh()
+        // [T-minisdev-roothide-removal] A completed deploy/remove changed what
+        // the scan reports, so it must not be answered from the cache.
+        if forceRefresh { RootfsManager.invalidateRootHideDocumentsScan() }
+        refresh(force: forceRefresh)
     }
 
     private var availableMinisDevSpace: Int64 {
@@ -1243,6 +1662,88 @@ class RootfsManagementViewModel: ObservableObject {
                 }
             }
         }
+    }
+
+    /// [T-rootfs-maintenance-pending] Whether the destructive RootFS actions must
+    /// be deferred to a cold launch.
+    ///
+    /// True while this process has mounted the kernel, or after a
+    /// reset-while-mounted poisoned it. In both cases the buttons stay tappable
+    /// and the tap queues the operation instead of doing nothing.
+    var requiresMaintenanceForRootfsActions: Bool {
+        ISHKernel.shared.isBooted || RootfsManager.shared.didResetWhileBooted
+    }
+
+    /// Route one RootFS action: run it now when the kernel is not mounted,
+    /// otherwise queue it for the next cold maintenance launch.
+    ///
+    /// This is the only entry point the three buttons use, so "what a tap does"
+    /// is decided in exactly one place.
+    @MainActor
+    func beginRootfsAction(_ operation: RootfsMaintenanceOperation) {
+        guard !isProcessing else { return }
+        switch operation {
+        case .restore:
+            guard hasBackup else {
+                resultMessage = "❌ " + AppLocalized("No backup available")
+                lastOperationSuccess = false
+                return
+            }
+        case .reset, .install:
+            break
+        }
+        guard requiresMaintenanceForRootfsActions, !RootfsMaintenanceState.shared.isActive else {
+            // No kernel mounted (or we are already in maintenance): the action
+            // can run in this process, so keep the existing direct path and its
+            // confirmation.
+            performRootfsActionNow(operation)
+            return
+        }
+        maintenanceQueuePrompt = operation
+    }
+
+    /// The existing in-process paths, unchanged.
+    @MainActor
+    private func performRootfsActionNow(_ operation: RootfsMaintenanceOperation) {
+        switch operation {
+        case .reset(let keepUserData):
+            if keepUserData { showResetWithBackupConfirmation = true } else { showResetConfirmation = true }
+        case .install:
+            install()
+        case .restore:
+            restoreBackup()
+        }
+    }
+
+    /// Confirm and queue the operation for the next cold launch.
+    @MainActor
+    func queueRootfsMaintenanceOperation() {
+        guard let operation = maintenanceQueuePrompt else { return }
+        if operation == .restore, let backup = backupURL {
+            // Pin the exact backup so the maintenance launch restores the one
+            // the user was looking at, not whatever is latest at that time.
+            RootfsMaintenanceState.shared.requestOperationForNextLaunch(.restore(backupPath: backup.path))
+        } else if case .restore = operation {
+            maintenanceQueuePrompt = nil
+            resultMessage = "❌ " + AppLocalized("No backup available")
+            lastOperationSuccess = false
+            return
+        } else {
+            RootfsMaintenanceState.shared.requestOperationForNextLaunch(operation)
+        }
+        pendingMaintenanceOperation = RootfsMaintenanceState.shared.pendingOperation() ?? operation
+        maintenanceQueuePrompt = nil
+        rootfsMaintenance.requestForNextLaunch()
+        lastOperationSuccess = true
+        minisDevStatusMessage = ""
+        resultMessage = "✅ " + String(format: AppLocalized("Queued for the next launch: %@. Force-quit Minis, then reopen it within 10 minutes to run it in maintenance mode."),
+                                       operation.localizedTitle)
+    }
+
+    /// The one-line prompt shown in the confirmation alert body.
+    func maintenanceQueuePromptMessage(for operation: RootfsMaintenanceOperation) -> String {
+        String(format: AppLocalized("Linux is mounted in this process, so %@ cannot run now. Queue it for a cold maintenance launch? Minis cannot restart itself: you force-quit it from the app switcher and reopen it within 10 minutes, and the queued operation runs automatically. Nothing runs if the window expires."),
+               operation.localizedTitle)
     }
 
     func resetRootfs(keepUserData: Bool) {
@@ -1384,6 +1885,66 @@ class RootfsManagementViewModel: ObservableObject {
             return root
         } catch {
             return nil
+        }
+    }
+
+    /// [T-rootfs-maintenance-pending] Run the operation a cold maintenance launch
+/// was queued for.
+    ///
+    /// Called once from the maintenance landing screen. The operation is taken
+    /// (not read), so a second appearance of that screen in the same process
+    /// cannot replay a destructive action. In this process the kernel was never
+    /// booted — that is what maintenance mode guarantees — so the ordinary
+    /// direct paths are safe to use here.
+    @MainActor
+    func runPendingMaintenanceOperationIfAny() {
+        guard !isProcessing else { return }
+        guard let operation = RootfsMaintenanceState.shared.takePendingOperation() else { return }
+        // The published mirror exists only to render the "queued" row; the
+        // operation itself is now owned by this run.
+        pendingMaintenanceOperation = nil
+        maintenanceRunSummary = nil
+        isProcessing = true
+        lastOperationSuccess = false
+        resultMessage = nil
+        statusMessage = operation.localizedTitle
+        DispatchQueue.global(qos: .userInitiated).async {
+            let outcome: Result<String, Error>
+            do {
+                switch operation {
+                case .reset(let keepUserData):
+                    let backup = try RootfsManager.shared.reset(keepUserData: keepUserData)
+                    outcome = .success(backup == nil
+                        ? AppLocalized("RootFS reset complete. Install the RootFS again before using Linux.")
+                        : AppLocalized("RootFS reset with a saved /root backup. Install the RootFS again before restoring it."))
+                case .install:
+                    try RootfsManager.shared.installIfNeeded()
+                    outcome = .success(AppLocalized("Rootfs installed successfully"))
+                case .restore(let backupPath):
+                    let url = URL(fileURLWithPath: backupPath, isDirectory: true)
+                    try RootfsManager.shared.restoreUserData(from: url)
+                    outcome = .success(AppLocalized("User data restored successfully"))
+                }
+            } catch {
+                outcome = .failure(error)
+            }
+            DispatchQueue.main.async {
+                self.isProcessing = false
+                switch outcome {
+                case .success(let message):
+                    self.lastOperationSuccess = true
+                    self.resultMessage = "✅ " + message
+                    // A reset/restore invalidates every cached RootFS-derived
+                    // answer, so re-establish both the install state and the
+                    // MinisDev scan.
+                    RootfsManager.invalidateRootHideDocumentsScan()
+                case .failure(let error):
+                    self.lastOperationSuccess = false
+                    self.resultMessage = "❌ " + error.localizedDescription
+                }
+                self.maintenanceRunSummary = self.resultMessage
+                self.refresh(force: true)
+            }
         }
     }
 

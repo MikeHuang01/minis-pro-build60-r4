@@ -36,11 +36,16 @@ struct HelperBlockInfo {
     /// The child's raw error text, for the detail sheet. Never shown on the
     /// card: it can be a paragraph, and the card has room for a label.
     let errorDetail: String?
+    let retryable: Bool
+    let retryState: String?
+    let retryAttempt: Int
 
     init(title: String, phase: Phase, model: HelperModelIdentity? = nil, agent: String? = nil,
-         errorKind: String? = nil, errorDetail: String? = nil) {
+         errorKind: String? = nil, errorDetail: String? = nil, retryable: Bool = false,
+         retryState: String? = nil, retryAttempt: Int = 0) {
         self.title = title; self.phase = phase; self.model = model; self.agent = agent
         self.errorKind = errorKind; self.errorDetail = errorDetail
+        self.retryable = retryable; self.retryState = retryState; self.retryAttempt = retryAttempt
     }
 
     /// [T-subagent-error-surface] What the status chip should read. A failed
@@ -51,6 +56,7 @@ struct HelperBlockInfo {
         guard case .finished(let status, _, _, _, _, _, _, _) = phase else {
             return HelperBlockInfo.statusLabel("running")
         }
+        if retryState == "automatic" { return AppLocalized("Safely retrying") }
         if status == "failed", let kind = errorKind { return kind }
         return HelperBlockInfo.statusLabel(status)
     }
@@ -122,7 +128,10 @@ struct HelperBlockInfo {
                 childSessionId: obj["child_session_id"] as? String), model: model,
                 agent: block.helperAgentName ?? (obj["agent"] as? String),
                 errorKind: obj["error_kind"] as? String,
-                errorDetail: obj["error_detail"] as? String)
+                errorDetail: obj["error_detail"] as? String,
+                retryable: (obj["retryable"] as? Bool) ?? false,
+                retryState: obj["retry_state"] as? String,
+                retryAttempt: (obj["automatic_retry_attempt"] as? Int) ?? 0)
         }
 
         // Progress line: "◐ Helper · <title> · [tool ·] [status ·] m:ss"
@@ -520,7 +529,7 @@ struct HelperBlockView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(LKey("Stop agent"))
-            } else if isInterrupted(info) {
+            } else if isInterrupted(info) || canManuallyRetry(info) {
                 // [T-sub-agents-resume] Same slot as Stop, and its counterpart:
                 // this is the block's primary control, so what it offers tracks
                 // what the run needs. Once resumed the block turns .running and
@@ -537,7 +546,7 @@ struct HelperBlockView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(resuming)
-                .accessibilityLabel(LKey("Resume sub agent"))
+                .accessibilityLabel(LKey(canManuallyRetry(info) ? "Retry sub agent" : "Resume sub agent"))
             }
             Image(systemName: CompatSymbol.resolve("chevron.right"))
                 .font(.system(size: 11, weight: .semibold))
@@ -555,6 +564,14 @@ struct HelperBlockView: View {
         .onTapGesture { detailBlock = block }
         .onAppear { pulse = true }
         .accessibilityIdentifier("assistantDelegateBlock")
+    }
+
+    private func canManuallyRetry(_ info: HelperBlockInfo) -> Bool {
+        guard info.retryable, info.retryState != "automatic" else { return false }
+        if case .finished(let status, _, _, _, _, _, _, _) = info.phase {
+            return status == "timeout" || status == "failed"
+        }
+        return false
     }
 
     @ViewBuilder
@@ -1195,9 +1212,12 @@ struct HelperDetailCard: View {
         // The exceptions stay visible — these are the cases where the model
         // that ran is NOT the one the strategy picked, which is exactly when a
         // reader needs to be told rather than left to compare two ids.
-        if model.entryFellBack, let to = model.effectiveLabel {
+        if let transition = model.fallbackTransition {
             rows.append((AppLocalized("Switched"),
-                         String(format: AppLocalized("Fell back to %@"), to), mono: false, badge: nil))
+                         HelperModelIdentity.formatFallbackTransition(
+                            from: transition.from, to: transition.to,
+                            template: AppLocalized("Switched from %@ to %@ after a rate limit or error")),
+                         mono: false, badge: nil))
         }
         // [T-subagent-ui-honesty] The pin did not apply. Stated as its own row
         // rather than folded into "Resolved model", because the resolved model

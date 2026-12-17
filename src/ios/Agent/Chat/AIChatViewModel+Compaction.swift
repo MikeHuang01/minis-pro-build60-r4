@@ -1270,6 +1270,14 @@ extension AIChatViewModel {
             statusMsg.content = "Compaction cancelled."
             statusMsg.isCompactLoading = false
             return
+        } catch LLMError.cancelled {
+            // Some providers report Stop as an LLM-level cancellation instead
+            // of propagating Swift CancellationError. It is still user intent,
+            // not a failed summary or a reason to retry/split.
+            logger.info("[Compact] Cancelled by provider after user Stop")
+            statusMsg.content = "Compaction cancelled."
+            statusMsg.isCompactLoading = false
+            return
         } catch {
             // [T-compact-segment-retry-any-error] Reaching here means the
             // segment retry is EXHAUSTED, not that the first attempt failed:
@@ -1375,6 +1383,19 @@ extension AIChatViewModel {
         )
         logger.info("[Compact] Persisting v2 marker: id=\(marker.id.prefix(8)) lcmId=\(lastCompactedMessageId.prefix(8)) lcmHistoryIdx=\(lcmHistoryIdx ?? -1)/agentHistory.count=\(self.agentHistory.count) historyCount=\(historyCount) includesBoundary=\(includesBoundary)")
         await ChatStore.shared.insertCompactMarker(marker)
+        // SQLite writes are atomic, but insertCompactMarker intentionally has
+        // no return value. Do not publish a new in-memory/UI marker unless the
+        // complete summary can be read back from the store. On failure the
+        // previous successful marker remains cached and available for restore.
+        guard let storedMarker = await ChatStore.shared.getCompactMarker(id: marker.id),
+              storedMarker.sessionId == marker.sessionId,
+              storedMarker.summary == marker.summary,
+              storedMarker.lastCompactedMessageId == marker.lastCompactedMessageId else {
+            logger.error("[Compact] marker write verification failed (id=\(marker.id.prefix(8))); retaining previous marker")
+            statusMsg.content = "Compaction failed: could not save the summary."
+            statusMsg.isCompactLoading = false
+            return
+        }
 
         // Phase B: update cache so effectiveAgentHistory() starts using the new summary immediately.
         self.cachedLatestMarker = marker
@@ -1530,7 +1551,8 @@ extension AIChatViewModel {
         messages: [AgentMessage],
         statusMsg: ChatMessage,
         previousSummary: String? = nil,
-        depth: Int = 0
+        depth: Int = 0,
+        allowsStreamRetry: Bool = true
     ) async throws -> String {
         // [T-paste-single-split] agentHistory carries fully-expanded pasted
         // text (consumed at the draft→message boundary), so the summary input
@@ -1544,7 +1566,8 @@ extension AIChatViewModel {
 
         do {
             try Task.checkCancellation()
-            return try await generateCompactSummary(conversationText: conversationText, statusMsg: statusMsg)
+            return try await generateCompactSummary(conversationText: conversationText, statusMsg: statusMsg,
+                                                    allowsStreamRetry: allowsStreamRetry)
         } catch let error where Self.isSegmentRetryableError(error) && messages.count >= 2 && depth < 3 {
             // [T-compact-segment-retry-any-error] Split on ANY non-network,
             // non-cancellation failure — not just a recognised "context too
@@ -1578,9 +1601,11 @@ extension AIChatViewModel {
             // first-pass compaction in screenshots and bug reports.
             statusMsg.content = "Retry segments \(firstHalf.count)+\(secondHalf.count)..."
 
-            let summary1 = try await generateCompactSummaryWithSplitting(messages: firstHalf, statusMsg: statusMsg, depth: depth + 1)
+            let summary1 = try await generateCompactSummaryWithSplitting(messages: firstHalf, statusMsg: statusMsg,
+                                                                         depth: depth + 1, allowsStreamRetry: false)
             try Task.checkCancellation()
-            let summary2 = try await generateCompactSummaryWithSplitting(messages: secondHalf, statusMsg: statusMsg, depth: depth + 1)
+            let summary2 = try await generateCompactSummaryWithSplitting(messages: secondHalf, statusMsg: statusMsg,
+                                                                         depth: depth + 1, allowsStreamRetry: false)
             try Task.checkCancellation()
 
             // Join the partial summaries textually — the caller stores a single
@@ -1631,6 +1656,10 @@ extension AIChatViewModel {
     /// case where trying a smaller payload is worth one attempt.
     static func isSegmentRetryableError(_ error: Error) -> Bool {
         if error is CancellationError { return false }
+        // The stream-retry wrapper carries a no-status transient plus whether
+        // any text was yielded; splitting it would duplicate a request rather
+        // than address an oversized prompt.
+        if error is CompactSummaryStreamFailure { return false }
         if let llm = error as? LLMError {
             switch llm {
             case .cancelled, .networkError:
@@ -1738,7 +1767,31 @@ extension AIChatViewModel {
     ///
     /// Each candidate gets its own attempt, so a model that dies first cannot
     /// consume the budget of the ones after it.
-    private func generateCompactSummary(conversationText: String, statusMsg: ChatMessage? = nil) async throws -> String {
+    static let compactSummaryRetryLimit = 1
+    static let compactSummaryRetryBackoffNanoseconds: UInt64 = 2_000_000_000
+    static let compactSummaryStallLimit: TimeInterval = 120
+    static let compactSummaryOverallLimit: TimeInterval = 900
+
+    /// At most one same-request retry, only before any summary text was
+    /// received. This keeps a stalled, empty stream recoverable without paying
+    /// again for a partial generated summary. Stop always wins over retry.
+    static func compactSummaryRetryDelay(attempt: Int, hasPartialOutput: Bool, isCancelled: Bool) -> UInt64? {
+        guard attempt < compactSummaryRetryLimit, !hasPartialOutput, !isCancelled else { return nil }
+        return compactSummaryRetryBackoffNanoseconds
+    }
+
+    private static func compactSummaryStreamFailure(from error: Error) -> CompactSummaryStreamFailure? {
+        if let failure = error as? CompactSummaryStreamFailure { return failure }
+        if let llm = error as? LLMError,
+           case .transientError(_, let statusCode) = llm,
+           statusCode == nil {
+            return CompactSummaryStreamFailure(underlying: error, hasPartialOutput: false)
+        }
+        return nil
+    }
+
+    private func generateCompactSummary(conversationText: String, statusMsg: ChatMessage? = nil,
+                                        allowsStreamRetry: Bool = true) async throws -> String {
         // Resolve the model entry the same way the chat path does — this falls back to the
         // default group when the session has no binding (e.g. sessions synced from iCloud on
         // another device, whose provider binding doesn't travel with the CloudKit record).
@@ -1754,36 +1807,64 @@ extension AIChatViewModel {
         let candidates = compactFallbackCandidates(startingAt: primary)
         var lastError: Error?
         for (idx, entry) in candidates.enumerated() {
-            do {
-                if idx > 0 {
-                    logger.info("[Compact] falling back to candidate \(idx + 1)/\(candidates.count): \(entry.model.id)")
-                    // Requirement 5: the status line names the model actually
-                    // doing the work, so a long compact on a fallback model is
-                    // not mistaken for the primary being slow.
-                    statusMsg?.content = "Compacting with \(entry.model.displayName)..."
-                }
-                let summary = try await generateCompactSummaryOnce(
-                    conversationText: conversationText, entry: entry, statusMsg: statusMsg)
-                if idx > 0 {
-                    // Requirement 2: a fallback that SUCCEEDS becomes the
-                    // session's effective model, exactly as the agent loop does
-                    // — otherwise the next chat turn would go straight back to
-                    // the model we just proved is unusable.
-                    noteEffectiveEntry(entry.id)
-                    logger.info("[Compact] fallback succeeded on \(entry.model.id) — adopted as effective entry")
-                }
-                return summary
-            } catch let error as LLMError where error.isFallbackable || error.isServerCapacityTransient {
-                // Quota / auth / capacity: this model cannot serve the request
-                // at all, so move on rather than retrying or splitting.
-                Self.compactFailedEntryIds.insert(entry.id)
-                lastError = error
-                logger.warning("[Compact] candidate \(entry.model.id) failed (fallbackable): \(error.localizedDescription)")
-                continue
+            if idx > 0 {
+                logger.info("[Compact] falling back to candidate \(idx + 1)/\(candidates.count): \(entry.model.id)")
+                // Requirement 5: the status line names the model actually
+                // doing the work, so a long compact on a fallback model is
+                // not mistaken for the primary being slow.
+                statusMsg?.content = "Compacting with \(entry.model.displayName)..."
             }
-            // Any other error (size, decode, cancellation, network) belongs to
-            // the caller: splitting or aborting is the right response there, and
-            // walking to another model would not help.
+            // Both the initial request and its one retry share a wall-clock
+            // deadline. A retry never grants another 900 seconds to a stalled
+            // summary. Normal chat streaming has a separate retry policy.
+            let summaryStartedAt = Date()
+            var retryAttempt = 0
+            while true {
+                do {
+                    let summary = try await generateCompactSummaryOnce(
+                        conversationText: conversationText, entry: entry, statusMsg: statusMsg,
+                        overallStartedAt: summaryStartedAt)
+                    if idx > 0 {
+                        // Requirement 2: a fallback that SUCCEEDS becomes the
+                        // session's effective model, exactly as the agent loop does
+                        // — otherwise the next chat turn would go straight back to
+                        // the model we just proved is unusable.
+                        noteEffectiveEntry(entry.id)
+                        logger.info("[Compact] fallback succeeded on \(entry.model.id) — adopted as effective entry")
+                    }
+                    return summary
+                } catch let error as LLMError where error.isFallbackable || error.isServerCapacityTransient {
+                    if Task.isCancelled { throw CancellationError() }
+                    // Quota/auth/capacity failures exhaust this candidate;
+                    // do not reinterpret them as a size or stream retry.
+                    Self.compactFailedEntryIds.insert(entry.id)
+                    lastError = error
+                    logger.warning("[Compact] candidate \(entry.model.id) failed (fallbackable): \(error.localizedDescription)")
+                    break
+                } catch {
+                    if Task.isCancelled { throw CancellationError() }
+                    guard let failure = Self.compactSummaryStreamFailure(from: error),
+                          let llm = failure.underlying as? LLMError,
+                          case .transientError(_, let statusCode) = llm,
+                          statusCode == nil,
+                          allowsStreamRetry,
+                          let delay = Self.compactSummaryRetryDelay(
+                            attempt: retryAttempt,
+                            hasPartialOutput: failure.hasPartialOutput,
+                            isCancelled: Task.isCancelled) else {
+                        if let failure = Self.compactSummaryStreamFailure(from: error) {
+                            throw failure.underlying
+                        }
+                        throw error
+                    }
+                    try Task.checkCancellation()
+                    retryAttempt += 1
+                    logger.warning("[Compact] transient summary stream interruption (no HTTP status); retry \(retryAttempt)/\(Self.compactSummaryRetryLimit) in 2s; no partial text or marker was committed")
+                    statusMsg?.content = "Temporary summary interruption — retrying once..."
+                    try await Task.sleep(nanoseconds: delay)
+                    try Task.checkCancellation()
+                }
+            }
         }
         throw lastError ?? NSError(domain: "Compact", code: -2,
             userInfo: [NSLocalizedDescriptionKey: "All model candidates failed to summarize"])
@@ -1793,7 +1874,8 @@ extension AIChatViewModel {
     private func generateCompactSummaryOnce(
         conversationText: String,
         entry: ModelEntry,
-        statusMsg: ChatMessage? = nil
+        statusMsg: ChatMessage? = nil,
+        overallStartedAt: Date
     ) async throws -> String {
         // [T-opencode-every-entry] Built through the shared factory, with this
         // conversation's live session id. This used to call a hand-written copy
@@ -1908,28 +1990,18 @@ extension AIChatViewModel {
         //                    this is the PRIMARY detector: a stream that keeps
         //                    yielding data, however slowly, never trips it.
         //   overallDeadline — 900s (15 min) wall-clock BACKSTOP for a truly
-        //                    runaway stream. [T-compact-idle-timeout] This used
-        //                    to be 180s and acted as the main judge, which
-        //                    killed perfectly healthy long summaries: a large
-        //                    conversation at ~40 tok/s legitimately needs
-        //                    several minutes while data flows the whole time
-        //                    (Android reproduced the exact failure — cancelled
-        //                    at 150s with 7488 SSE events already received).
-        //                    Android uses the same 120s idle + 900s backstop.
+        //                    runaway stream. The one safe retry shares this
+        //                    same start time rather than resetting the deadline.
         //
         // The deadlines are enforced by a SEPARATE watchdog task, not by checks
         // inside the consuming loop: the failure being fixed is a stream that
         // stops yielding, and an in-loop check never runs in exactly that case
         // (the `for await` is parked on the next element). The watchdog polls a
         // shared timestamp and cancels the consumer when a deadline passes.
-        //
-        // Timestamps are WALL-CLOCK (Date), deliberately not sleep-relative:
-        // compaction can run while the app is backgrounded, where `Task.sleep`
-        // gets stretched by CPU throttling — the trap documented in
-        // AIChatViewModel+SSEStream and fixed the same way in BrowserTabPool.
-        // The watchdog still sleeps, but only to wake up and COMPARE dates, so
-        // a stretched sleep delays detection without corrupting the decision.
-        let progress = CompactStreamProgress(overallLimit: 900, stallLimit: 120)
+        let progress = CompactStreamProgress(
+            overallLimit: Self.compactSummaryOverallLimit,
+            stallLimit: Self.compactSummaryStallLimit,
+            startedAt: overallStartedAt)
 
         let consumeTask = Task { @MainActor () -> String in
             var text = ""
@@ -1952,6 +2024,7 @@ extension AIChatViewModel {
                 switch chunk {
                 case .text(let delta):
                     text += delta
+                    if !delta.isEmpty { await progress.recordText() }
                     statusMsg?.content = "Compacting conversation... (\(text.count) chars)"
                 case .finished, .usage, .started:
                     break
@@ -1965,27 +2038,44 @@ extension AIChatViewModel {
                 try? await Task.sleep(nanoseconds: 5 * 1_000_000_000)
                 if Task.isCancelled { return }
                 if let breach = await progress.breach() {
-                    await MainActor.run { consumeTask.cancel() }
+                    // Record first: otherwise the cancelled consumer can win
+                    // the race and make a watchdog timeout look like user Stop.
                     await progress.recordBreach(breach)
+                    await MainActor.run { consumeTask.cancel() }
                     return
                 }
             }
         }
 
-        let responseText: String
-        do {
-            responseText = try await consumeTask.value
-            watchdog.cancel()
-        } catch {
-            watchdog.cancel()
-            // A cancellation raised BY the watchdog is a timeout, not a user
-            // stop — surface it as such so the caller reports something
-            // actionable instead of a silent "cancelled".
-            if let breach = await progress.breachReason() {
-                logger.error("[Compact] summary stream timed out (\(breach.logLabel))")
-                throw LLMError.transientError(message: breach.userMessage)
+        let responseText: String = try await withTaskCancellationHandler {
+            do {
+                let text = try await consumeTask.value
+                watchdog.cancel()
+                return text
+            } catch {
+                watchdog.cancel()
+                // Stop/session-switch cancellation takes precedence over a
+                // simultaneous timeout, and cancels the unstructured consumer
+                // immediately via the handler below.
+                if Task.isCancelled { throw CancellationError() }
+                let hasPartialOutput = await progress.hasPartialOutput()
+                // A cancellation raised BY the watchdog is a timeout, not a
+                // user stop — surface it as a transient failure for bounded retry.
+                if let breach = await progress.breachReason() {
+                    logger.error("[Compact] summary stream timed out (\(breach.logLabel))")
+                    let timeout = LLMError.transientError(message: breach.userMessage)
+                    throw CompactSummaryStreamFailure(underlying: timeout, hasPartialOutput: hasPartialOutput)
+                }
+                if let llm = error as? LLMError,
+                   case .transientError(_, let statusCode) = llm,
+                   statusCode == nil {
+                    throw CompactSummaryStreamFailure(underlying: error, hasPartialOutput: hasPartialOutput)
+                }
+                throw error
             }
-            throw error
+        } onCancel: {
+            consumeTask.cancel()
+            watchdog.cancel()
         }
 
         guard !responseText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -2043,17 +2133,23 @@ actor CompactStreamProgress {
 
     private let overallLimit: TimeInterval
     private let stallLimit: TimeInterval
-    private let startedAt = Date()
+    private let startedAt: Date
     private var lastChunkAt = Date()
     private var recorded: Breach?
+    private var receivedText = false
 
-    init(overallLimit: TimeInterval, stallLimit: TimeInterval) {
+    init(overallLimit: TimeInterval, stallLimit: TimeInterval, startedAt: Date = Date()) {
         self.overallLimit = overallLimit
         self.stallLimit = stallLimit
+        self.startedAt = startedAt
     }
 
     /// Called for every chunk — resets the stall clock.
     func touch() { lastChunkAt = Date() }
+
+    /// Metadata-only chunks do not prove that any billable summary text arrived.
+    func recordText() { receivedText = true }
+    func hasPartialOutput() -> Bool { receivedText }
 
     /// Non-nil once a deadline has passed. Wall-clock, so a watchdog whose
     /// sleep was stretched by background throttling still decides correctly;
@@ -2071,4 +2167,11 @@ actor CompactStreamProgress {
     /// apart from a user-initiated Stop (both arrive as CancellationError).
     func recordBreach(_ b: Breach) { recorded = b }
     func breachReason() -> Breach? { recorded }
+}
+
+/// Carries partial-output knowledge from a single stream attempt to the retry
+/// policy without retaining or persisting the incomplete text.
+private struct CompactSummaryStreamFailure: Error {
+    let underlying: Error
+    let hasPartialOutput: Bool
 }

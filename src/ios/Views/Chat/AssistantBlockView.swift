@@ -2429,26 +2429,37 @@ struct ThinkingLevelSheetView: View {
     }
 
     private func thinkingRow(level: ThinkingLevel, isSelected: Bool) -> some View {
-        Button {
+        // [T-thinking-sheet-native-icons] One icon language for the whole list.
+        // Every row used to draw the `ThinkingIcon` PNG; that asset renders
+        // heavier and warmer than the system glyphs around it, so on device the
+        // "Off" row (tinted down to 40% opacity) looked like a native label
+        // while the tiers under it looked bold/highlighted. A plain outlined
+        // `lightbulb` at the same size and weight as the row text fixes that:
+        // secondary grey says "off", primary says "available", and the only
+        // colour left in the row is the selected blue checkmark.
+        let isOff = level == .off
+        let ink: Color = isOff ? .secondary : .primary
+        return Button {
             onSelect(level)
         } label: {
-            HStack {
-                Image("ThinkingIcon")
-                    .resizable()
-                    .frame(width: 16, height: 16)
-                    .opacity(level == .off ? 0.4 : 1.0)
-                    .accessibilityHidden(usesComposerStyle)
+            HStack(spacing: 12) {
+                Image(systemName: CompatSymbol.resolve("lightbulb"))
+                    .font(.system(size: 16, weight: .regular))
+                    .foregroundColor(ink)
+                    .frame(width: 20, alignment: .center)
+                    .accessibilityHidden(true)
                 Text(level.displayName)
-                    .foregroundColor(.primary)
-                Spacer()
+                    .font(.body)
+                    .foregroundColor(ink)
+                Spacer(minLength: 8)
                 if isSelected {
                     Image(systemName: CompatSymbol.resolve("checkmark"))
+                        .font(.system(size: 16, weight: .semibold))
                         .foregroundColor(.blue)
-                        .accessibilityHidden(usesComposerStyle)
+                        .accessibilityHidden(true)
                 }
             }
             .contentShape(Rectangle())
-            .foregroundColor(.primary)
         }
         .modifier(ThinkingLevelRowInteraction(composerStyle: usesComposerStyle, isSelected: isSelected))
     }

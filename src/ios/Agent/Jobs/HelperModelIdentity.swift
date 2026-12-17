@@ -54,6 +54,15 @@ struct HelperModelIdentity: Equatable, Codable {
     var effectiveProviderType: String?
     var effectiveModelId: String?
     var effectiveModelName: String?
+    /// First confirmed fallback source, snapshotted before the effective
+    /// entry changes. Optional for compatibility with historical payloads.
+    var fallbackFromEntryId: String?
+    var fallbackFromProviderLabel: String?
+    var fallbackFromProviderType: String?
+    var fallbackFromModelId: String?
+    var fallbackFromModelName: String?
+    var fallbackFromGroupName: String?
+    var effectiveGroupName: String?
     // 3. effective — response side
     var responseModel: String?
     /// "response" | "request" | nil (not confirmed yet / never reported).
@@ -133,11 +142,35 @@ struct HelperModelIdentity: Equatable, Codable {
     mutating func merge(_ live: EffectiveModelRecord?) {
         guard let live else { return }
         if let eid = live.entryId, !eid.isEmpty {
+            if fallbackFromEntryId == nil, let old = effectiveEntryId, old != eid {
+                fallbackFromEntryId = old
+                fallbackFromProviderLabel = effectiveProviderLabel
+                fallbackFromProviderType = effectiveProviderType
+                fallbackFromModelId = effectiveModelId
+                fallbackFromModelName = effectiveModelName
+                fallbackFromGroupName = effectiveGroupName ?? modelGroupName
+            } else if fallbackFromEntryId == nil, let resolved = resolvedEntryId, resolved != eid {
+                fallbackFromEntryId = resolved
+                fallbackFromProviderLabel = resolvedProviderLabel
+                fallbackFromProviderType = resolvedProviderType
+                fallbackFromModelId = resolvedModelId
+                fallbackFromModelName = resolvedModelName
+                fallbackFromGroupName = modelGroupName
+            }
             effectiveEntryId = eid
             effectiveProviderLabel = live.providerLabel
             effectiveProviderType = live.providerType
             effectiveModelId = live.modelId
             effectiveModelName = live.modelName
+            effectiveGroupName = live.groupName ?? effectiveGroupName
+        }
+        if fallbackFromEntryId == nil, let from = live.fallbackFromEntryId {
+            fallbackFromEntryId = from
+            fallbackFromProviderLabel = live.fallbackFromProviderLabel
+            fallbackFromProviderType = live.fallbackFromProviderType
+            fallbackFromModelId = live.fallbackFromModelId
+            fallbackFromModelName = live.fallbackFromModelName
+            fallbackFromGroupName = live.fallbackFromGroupName
         }
         if let rm = live.responseModel, !rm.isEmpty {
             responseModel = rm
@@ -154,6 +187,8 @@ struct HelperModelIdentity: Equatable, Codable {
         "model_resolved_id", "model_resolved_name",
         "model_effective", "model_effective_entry_id", "model_effective_provider", "model_effective_provider_type",
         "model_effective_id", "model_effective_name", "model_effective_source", "model_response",
+        "model_fallback_from_entry_id", "model_fallback_from_provider", "model_fallback_from_provider_type",
+        "model_fallback_from_id", "model_fallback_from_name", "model_fallback_from_group", "model_effective_group",
         "model_group_unavailable",
     ]
 
@@ -180,6 +215,13 @@ struct HelperModelIdentity: Equatable, Codable {
         put("model_effective_name", effectiveModelName)
         put("model_effective_source", effectiveSource)
         put("model_response", responseModel)
+        put("model_fallback_from_entry_id", fallbackFromEntryId)
+        put("model_fallback_from_provider", fallbackFromProviderLabel)
+        put("model_fallback_from_provider_type", fallbackFromProviderType)
+        put("model_fallback_from_id", fallbackFromModelId)
+        put("model_fallback_from_name", fallbackFromModelName)
+        put("model_fallback_from_group", fallbackFromGroupName)
+        put("model_effective_group", effectiveGroupName)
         // Emitted only when true, matching HelperRunner's envelope: an
         // ordinary result stays byte-identical to before this feature.
         if modelGroupUnavailable { d["model_group_unavailable"] = true }
@@ -218,6 +260,13 @@ struct HelperModelIdentity: Equatable, Codable {
         effectiveProviderType = s("model_effective_provider_type")
         effectiveModelId = s("model_effective_id")
         effectiveModelName = s("model_effective_name")
+        fallbackFromEntryId = s("model_fallback_from_entry_id")
+        fallbackFromProviderLabel = s("model_fallback_from_provider")
+        fallbackFromProviderType = s("model_fallback_from_provider_type")
+        fallbackFromModelId = s("model_fallback_from_id")
+        fallbackFromModelName = s("model_fallback_from_name")
+        fallbackFromGroupName = s("model_fallback_from_group")
+        effectiveGroupName = s("model_effective_group")
         responseModel = s("model_response")
         effectiveSource = s("model_effective_source")
         if effectiveModelId == nil, responseModel == nil, let line = s("model_effective") {
@@ -314,6 +363,33 @@ struct HelperModelIdentity: Equatable, Codable {
         return "\(name)（\(provider)）"
     }
 
+    static func formatFallbackTransition(from: String, to: String, template: String) -> String {
+        String(format: template, from, to)
+    }
+
+    static func fallbackEndpoint(model: String?, provider: String?, group: String?) -> String? {
+        guard let model = model?.trimmingCharacters(in: .whitespacesAndNewlines), !model.isEmpty else { return nil }
+        var label = model
+        if let provider = provider?.trimmingCharacters(in: .whitespacesAndNewlines), !provider.isEmpty {
+            label += "（\(provider)）"
+        }
+        if let group = group?.trimmingCharacters(in: .whitespacesAndNewlines), !group.isEmpty {
+            label += " · \(group)"
+        }
+        return label
+    }
+
+    var fallbackTransition: (from: String, to: String)? {
+        guard entryFellBack,
+              let from = Self.fallbackEndpoint(model: fallbackFromModelName ?? resolvedModelName ?? fallbackFromModelId ?? resolvedModelId,
+                                               provider: fallbackFromProviderLabel ?? resolvedProviderLabel,
+                                               group: fallbackFromGroupName ?? modelGroupName),
+              let to = Self.fallbackEndpoint(model: effectiveModelName ?? effectiveModelId,
+                                             provider: effectiveProviderLabel,
+                                             group: effectiveGroupName ?? modelGroupName) else { return nil }
+        return (from, to)
+    }
+
     static func shortName(_ s: String, max: Int) -> String {
         guard s.count > max, max >= 5 else { return s }
         let head = max / 2
@@ -343,6 +419,13 @@ struct EffectiveModelRecord: Equatable {
     var modelId: String?
     var modelName: String?
     var responseModel: String?
+    var groupName: String?
+    var fallbackFromEntryId: String?
+    var fallbackFromProviderLabel: String?
+    var fallbackFromProviderType: String?
+    var fallbackFromModelId: String?
+    var fallbackFromModelName: String?
+    var fallbackFromGroupName: String?
 }
 
 // MARK: - Construction from live config
@@ -401,10 +484,27 @@ extension AIChatViewModel {
     /// `entryId` — after group fallback moved it, this is the backup entry.
     /// A change of entry drops the previously reported response model: it
     /// named a different provider's answer.
-    func noteEffectiveEntry(_ entryId: String?) {
+    func noteEffectiveEntry(_ entryId: String?, previousEntryId: String? = nil, groupId: String? = nil) {
         guard let entryId, !entryId.isEmpty else { return }
         if lastEffectiveModel?.entryId == entryId { return }
         guard var rec = EffectiveModelRecord.make(entryId: entryId) else { return }
+        if let groupId { rec.groupName = ProviderConfigStore.shared.group(for: groupId)?.name }
+        if let fromId = previousEntryId ?? lastEffectiveModel?.entryId, fromId != entryId {
+            // Prefer the cached source snapshot: its provider may have been
+            // deleted/disabled while fallback was resolving, so a fresh store
+            // lookup is not guaranteed to exist.
+            let from = lastEffectiveModel?.entryId == fromId
+                ? lastEffectiveModel
+                : EffectiveModelRecord.make(entryId: fromId)
+            if let from {
+                rec.fallbackFromEntryId = from.entryId
+                rec.fallbackFromProviderLabel = from.providerLabel
+                rec.fallbackFromProviderType = from.providerType
+                rec.fallbackFromModelId = from.modelId
+                rec.fallbackFromModelName = from.modelName
+                rec.fallbackFromGroupName = from.groupName ?? rec.groupName
+            }
+        }
         rec.responseModel = nil
         lastEffectiveModel = rec
         logger.info("[ModelIdentity] effective entry=\(entryId) model=\(rec.modelId ?? "?") provider=\(rec.providerLabel ?? "?") sid=\(sessionId?.prefix(8) ?? "nil")")

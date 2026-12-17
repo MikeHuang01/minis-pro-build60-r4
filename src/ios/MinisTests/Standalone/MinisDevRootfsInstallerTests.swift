@@ -160,8 +160,14 @@ check("RootHide hidden Documents state validates active path, pinned marker and 
         && rootfs.contains("let target = documents.appendingPathComponent(\"MinisDev\", isDirectory: true)")
         && rootfs.contains("? .legacy(path: target)")
         && rootfs.contains("isCompletePayload(at: target)"))
-check("RootHide Documents copies are read-only and expose no removal API",
-        !rootfs.contains("removeRootHideMinisDev")
+// [T-minisdev-roothide-removal] This used to assert that NO removal API
+// existed, which is what dead-ended the user. The replacement contract is
+// narrower than a plain delete and is spelled out in RootHideReachabilityTests:
+// re-derived target, strict jbroot shape, real non-symlink directory, only
+// `<documents>/MinisDev`, rename-aside rollback, `.absent` post-condition.
+check("RootHide Documents removal exists but stays inside the verified plan",
+        rootfs.contains("static func removeRootHideMinisDev(_ plan: RootHideRemovalPlan) throws -> URL {")
+        && rootfs.contains("static func rootHideRemovalPlan(")
         && !rootfs.contains("removeMinisDevRootHideDocuments")
         && !view.contains("removeLegacyRootHideMinisDev")
         && !view.contains("removeHiddenRootHideMinisDev")
@@ -177,13 +183,18 @@ check("RootfsManager exposes read-only RootHide status and archive-import wrappe
         rootfs.contains("static func minisDevRootHideDocumentsState()")
          && rootfs.contains("static func minisDevRootHideDocumentsDiagnostic() -> String")
          && rootfs.contains("MinisDevEnvironmentInstaller.rootHideDocumentsDiagnostic()")
-         && !rootfs.contains("static func removeMinisDevRootHideDocuments")
-         && rootfs.contains("static func prepareMinisDevImportedArchive(from sourceURL: URL, to destinationURL: URL)"))
+         && rootfs.contains("static func prepareMinisDevImportedArchive(from sourceURL: URL, to destinationURL: URL)")
+         && rootfs.contains("static func minisDevRootHideDocumentsState() -> MinisDevEnvironmentInstaller.RootHideDocumentsState"))
+// [T-minisdev-generic-archive] `extractFile`/`inflateEntry` gained an optional
+// `ceiling`: the pinned kit keeps its exact-archive-size bound (nil argument),
+// while the generic path passes the explicit zip-bomb limit. The streaming
+// property is what this check is about, so it pins that, not the arity.
 check("ZIP import streams stored and deflated payloads without allocating the whole kit",
-        rootfs.contains("func extractFile(for entry: Entry, to destination: URL) throws")
+        rootfs.contains("func extractFile(for entry: Entry, to destination: URL, ceiling: Int? = nil) throws")
         && rootfs.contains("while remaining > 0")
         && rootfs.contains("inflateEntry(from: fileHandle, compressedSize: entry.compressedSize,")
-        && rootfs.contains("expectedSize: entry.uncompressedSize, to: sink)"))
+        && rootfs.contains("expectedSize: entry.uncompressedSize, to: sink, ceiling: ceiling)")
+        && rootfs.contains("let limit = ceiling ?? Int(MinisDevEnvironmentInstaller.archiveByteCount)"))
 
 // [T-roothide-documents-discovery] Deployment must not re-decide the RootHide
 // destination on its own. The state that gates the deployment, the directory

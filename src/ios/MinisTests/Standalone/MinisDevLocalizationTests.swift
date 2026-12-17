@@ -52,6 +52,29 @@ for literal in ["progress(\"", "InstallError.invalidPayload(\"", "InstallError.m
     precondition(!all.contains(literal), "Unlocalized MinisDev message: \(literal)")
 }
 
+// [T-minisdev-header-casing] The card's Section header is rendered by a List,
+// whose inset-grouped style uppercases header text — on device the Chinese
+// title read "MINISDEV 构建环境". The catalog keeps the product's own casing
+// ("MinisDev环境构建" / "MinisDev環境構建"), and the view opts out of the
+// transform with `.textCase(nil)`; both halves are required, so pin both.
+let header = section(view, from: "private var minisDevSection: some View {", to: "minisDevStatusRow")
+precondition(!header.isEmpty, "Missing MinisDev section header")
+precondition(header.contains("Text(LKey(\"MinisDev Build Environment\")).textCase(nil)"),
+             "MinisDev header must opt out of the section-header uppercase transform")
+func translatedValue(_ key: String, _ language: String) -> String? {
+    let entry = strings[key] as? [String: Any]
+    let localizations = entry?["localizations"] as? [String: Any]
+    let row = localizations?[language] as? [String: Any]
+    let unit = row?["stringUnit"] as? [String: String]
+    return unit?["state"] == "translated" ? unit?["value"] : nil
+}
+precondition(translatedValue("MinisDev Build Environment", "en") == "MinisDev Build Environment",
+             "English stays the key text")
+precondition(translatedValue("MinisDev Build Environment", "zh-Hans") == "MinisDev环境构建",
+             "Simplified Chinese header casing changed")
+precondition(translatedValue("MinisDev Build Environment", "zh-Hant") == "MinisDev環境構建",
+             "Traditional Chinese header casing changed")
+
 for key in keys.sorted() {
     let entry = strings[key] as? [String: Any]
     let translations = entry?["localizations"] as? [String: Any]

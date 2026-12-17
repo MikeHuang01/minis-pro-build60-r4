@@ -71,6 +71,32 @@ final class HelperModelIdentityTests: XCTestCase {
         XCTAssertEqual(other.compactLine(maxModel: 40), "Claude Sonnet 5 → claude-haiku-4-5-20251001")
     }
 
+    func testFallbackTransitionPreservesSourceAndGroupAcrossPayloadRecovery() throws {
+        var id = resolved()
+        id.modelGroupName = "Original group"
+        id.merge(served(entry: "backup/gpt", model: "gpt-6.1-sol", name: "GPT 6.1 Sol",
+                        provider: "Openminds", response: "gpt-6.1-sol"))
+        id.effectiveGroupName = "Backup group"
+        XCTAssertEqual(id.fallbackFromEntryId, "inst-53/claude-sonnet-5")
+        XCTAssertEqual(id.fallbackTransition?.from, "Claude Sonnet 5（Anthropic (53)） · Original group")
+        XCTAssertEqual(id.fallbackTransition?.to, "GPT 6.1 Sol（Openminds） · Backup group")
+        let payload = id.payload()
+        let recovered = try XCTUnwrap(HelperModelIdentity(payload: payload))
+        XCTAssertEqual(recovered.fallbackTransition?.from, id.fallbackTransition?.from)
+        XCTAssertEqual(recovered.fallbackTransition?.to, id.fallbackTransition?.to)
+        XCTAssertEqual(HelperModelIdentity.formatFallbackTransition(from: "A", to: "B", template: "From %@ to %@"),
+                       "From A to B")
+    }
+
+    func testLegacyPayloadDefaultsFallbackSourceToNil() throws {
+        let legacy = try XCTUnwrap(HelperModelIdentity(payload: [
+            "model_resolved_entry_id": "a", "model_resolved_name": "Model A",
+            "model_effective_entry_id": "b", "model_effective_name": "Model B"
+        ]))
+        XCTAssertNil(legacy.fallbackFromEntryId)
+        XCTAssertNil(legacy.fallbackTransition, "unknown historical source must not be invented")
+    }
+
     func testEntryChangeDropsStaleResponseModel() {
         // Mirrors AIChatViewModel.noteEffectiveEntry: a fallback to another
         // entry must not keep the previous provider's reported model.

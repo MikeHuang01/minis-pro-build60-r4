@@ -714,6 +714,18 @@ struct ContentView: View {
                     Label(AppLocalized("Open Rootfs Management"), systemImage: CompatSymbol.resolve("externaldrive"))
                 }
                 .buttonStyle(Compat14BorderedProminentButtonStyle())
+                // [T-rootfs-maintenance-pending] If the user queued an operation
+                // before force-quitting, this launch opens the Rootfs page,
+                // which is where the operation runs and where its result is
+                // shown. The landing screen holds no copy of that state: doing
+                // so duplicated the view model's result rows.
+                if RootfsMaintenanceState.shared.pendingOperation() != nil {
+                    Text(AppLocalized("A RootFS operation is queued for this launch. Open Rootfs Management to let it run; its result appears there."))
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Button(AppLocalized("Exit Maintenance Mode")) {
                     rootfsMaintenance.exit()
                 }
@@ -723,6 +735,13 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(ChatColors.background.ignoresSafeArea())
             .navigationTitle(AppLocalized("Maintenance"))
+            .task {
+                // One-shot: the view model consumes the queued operation, so a
+                // second appearance in this process cannot replay it.
+                if RootfsMaintenanceState.shared.pendingOperation() != nil {
+                    activeToolSheet = .rootfsManagement
+                }
+            }
         }
     }
 

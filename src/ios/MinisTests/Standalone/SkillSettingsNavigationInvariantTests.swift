@@ -1,10 +1,8 @@
 #!/usr/bin/env swift
-// [T-skill-settings-navigation-invariant] The supplied recording shows a
-// native Settings List row selected before a horizontal push to the Skills
-// List. Pin stable identities and a common full-width target for the Agent
-// Runtime NavigationLinks, and keep newly added rows from moving Skills' list
-// position. The frame/layout observations below belong in review notes rather
-// than source assertions; animated UIKit/SwiftUI behavior still needs a device.
+// [T-skill-settings-navigation-invariant] Root settings rows must use one
+// typed-path Button action rather than closure NavigationLinks. This pins the
+// route contract, pressed-only visual state and Settings-scoped animation
+// suppression. Animated UIKit/SwiftUI behavior still needs a device.
 //
 // Run: swift SkillSettingsNavigationInvariantTests.swift
 import Foundation
@@ -28,49 +26,110 @@ func check(_ label: String, _ condition: Bool) {
 let settings = source("Views/Settings/SettingsSheet.swift")
 let skills = source("Views/Skills/SkillsManagementView.swift")
 
-print("[1] Agent Runtime row stability and tap targets")
+print("[1] Shared typed-path root row contract")
 let agentSection = section(settings, from: "private var agentSection: some View {", to: "private var storageSection: some View {") ?? ""
+let rootSections = [
+    section(settings, from: "private var providersSection: some View {", to: "private var appearanceSection: some View {") ?? "",
+    section(settings, from: "private var appearanceSection: some View {", to: "private var agentSection: some View {") ?? "",
+    agentSection,
+    section(settings, from: "private var storageSection: some View {", to: "private var permissionsSection: some View {") ?? "",
+    section(settings, from: "private var permissionsSection: some View {", to: "private var logsSection: some View {") ?? "",
+    section(settings, from: "private var logsSection: some View {", to: "private var aboutSection: some View {") ?? "",
+    section(settings, from: "private var aboutSection: some View {", to: "private func applyPendingDeepLink() {") ?? "",
+].joined(separator: "\n")
 let stableAgentIDs = [
     "settings.agent.tools", "settings.agent.subagents", "settings.agent.skills",
     "settings.agent.soul", "settings.agent.memory", "settings.agent.mcp",
     "settings.agent.environmentVariables", "settings.agent.enhancedBackground",
 ]
-let idPositions = stableAgentIDs.compactMap { agentSection.range(of: ".id(\"\($0)\")")?.lowerBound }
-check("every Agent Runtime NavigationLink has an explicit stable identity",
+let idPositions = stableAgentIDs.compactMap { agentSection.range(of: "id: \"\($0)\"")?.lowerBound }
+check("every Agent Runtime row has an explicit stable identity",
       stableAgentIDs.count == 8 && idPositions.count == stableAgentIDs.count)
 check("Agent Runtime identities follow the visual row order",
       idPositions.elementsEqual(idPositions.sorted { $0 < $1 }))
-let links = agentSection.components(separatedBy: "NavigationLink {").dropFirst()
-check("all Agent Runtime NavigationLinks have a shared full-width rectangular hit area",
-      links.count == 8 && links.allSatisfy {
-          $0.contains(".frame(maxWidth: .infinity, alignment: .leading)")
-          && $0.contains(".contentShape(Rectangle())")
-      })
-let skillsID = agentSection.range(of: ".id(\"settings.agent.skills\")")
-let addedBackgroundID = agentSection.range(of: ".id(\"settings.agent.enhancedBackground\")")
+check("root settings sections no longer use closure NavigationLinks or LazyDestination",
+      !rootSections.contains("NavigationLink {") && !rootSections.contains("LazyDestination"))
+let rootRouteNames = [
+    "providers", "modelGroups", "usage", "appearance", "tools", "subAgents",
+    "skills", "soul", "memory", "mcpIntegrations", "environments", "background",
+    "storage", "sharedFolders", "mountedFolders", "cloudSync", "backupAndRestore",
+    "permissions", "faceIDProtection", "logs", "about",
+]
+let rootRowsHaveRoutes = rootRouteNames.allSatisfy {
+    rootSections.contains("settingsNavigationRow(.\($0),")
+}
+check("each visible root destination is exposed by the shared typed-path row helper",
+      rootRouteNames.count == 21 && rootRowsHaveRoutes)
+let destinationSwitch = section(settings,
+                                from: "fileprivate func settingsDestination(_ dest: SettingsDestination)",
+                                to: "private func pushSettings(_ destination: SettingsDestination)") ?? ""
+let eachRootRouteHasDestination = rootRouteNames.allSatisfy {
+    destinationSwitch.contains("case .\($0):")
+}
+check("each root path value still resolves to a destination view",
+      eachRootRouteHasDestination)
+let rootRowIDs = [
+    "settings.providers", "settings.modelGroups", "settings.usage", "settings.appearance",
+    "settings.agent.tools", "settings.agent.subagents", "settings.agent.skills", "settings.agent.soul",
+    "settings.agent.memory", "settings.agent.mcp", "settings.agent.environmentVariables",
+    "settings.agent.enhancedBackground", "settings.storage", "settings.sharedFolders",
+    "settings.mountedFolders", "settings.cloudSync", "settings.backupAndRestore",
+    "settings.permissions", "settings.faceIDProtection", "settings.logs", "settings.about",
+]
+let rootIDsAreStableAndDistinct = rootRowIDs.allSatisfy { rootSections.contains("id: \"\($0)\"") }
+    && Set(rootRowIDs).count == rootRowIDs.count
+check("all root rows retain distinct stable identities", rootIDsAreStableAndDistinct)
+let skillsID = agentSection.range(of: "id: \"settings.agent.skills\"")
+let addedBackgroundID = agentSection.range(of: "id: \"settings.agent.enhancedBackground\"")
 check("the new Background row follows Skills, preserving existing row positions",
       skillsID != nil && addedBackgroundID != nil && skillsID!.lowerBound < addedBackgroundID!.lowerBound)
 
-print("\n[2] Normal and deep-link routes still reach the same Skills page")
-let skillRow = section(agentSection,
-                       from: "NavigationLink {\n                LazyDestination {\n                    SkillsManagementView()\n                }\n            } label: {",
-                       to: "            .id(\"settings.agent.skills\")") ?? ""
-let destination = section(settings,
-                           from: "fileprivate func settingsDestination(_ dest: SettingsDestination)",
-                           to: "private var providersSection: some View {") ?? ""
+print("\n[2] Path append, highlight and disclosure invariants")
+let sharedRow = section(settings, from: "private func settingsNavigationRow<Label: View>(", to: "private var providersSection: some View {") ?? ""
+let appendAction = section(settings, from: "private func appendSettingsDestination(", to: "private func resetSettingsPath()") ?? ""
+let buttonStyle = section(settings, from: "private struct SettingsNavigationRowButtonStyle:", to: "#Preview") ?? ""
+check("shared row button invokes the centralized route helper and keeps a full-width target",
+      sharedRow.contains("Button {") && sharedRow.contains("pushSettings(destination)")
+      && sharedRow.contains(".contentShape(Rectangle())")
+      && sharedRow.contains(".accessibilityIdentifier(id)")
+      && sharedRow.contains(".accessibilityAddTraits(.isLink)"))
+check("all Settings path appends are centralized through a disabled-animation transaction",
+      appendAction.contains("Transaction(animation: nil)")
+      && appendAction.contains("transaction.disablesAnimations = true")
+      && appendAction.contains("withTransaction(transaction)")
+      && appendAction.contains("navPath.append(destination)"))
+let directPathAppends = settings.components(separatedBy: "navPath.append(").count - 1
 let pendingRoute = section(settings,
                             from: "private func applyPendingDeepLink() {",
                             to: "fileprivate static func makeFeedbackEmailURL()") ?? ""
+check("deep links use the same centralized append/reset path contract",
+      directPathAppends == 1 && pendingRoute.contains("resetSettingsPath()")
+      && !pendingRoute.contains("navPath.append("))
+check("rows show native-style disclosure chevron hidden from duplicate accessibility speech",
+      sharedRow.contains("Image(systemName: \"chevron.right\")")
+      && sharedRow.contains(".accessibilityHidden(true)"))
+check("pressed feedback is derived only from Button isPressed without layout mutation",
+      buttonStyle.contains("configuration.isPressed")
+      && buttonStyle.contains("Color.primary.opacity(0.07)")
+      && !buttonStyle.contains("scaleEffect") && !buttonStyle.contains("offset("))
+
+print("\n[3] Normal and deep-link routes still reach the same Skills page")
+let skillRow = section(agentSection,
+                       from: "settingsNavigationRow(.skills, id: \"settings.agent.skills\") {",
+                       to: "// [T-skill-settings-row-identity]") ?? ""
+let destination = section(settings,
+                           from: "fileprivate func settingsDestination(_ dest: SettingsDestination)",
+                           to: "private func pushSettings(_ destination: SettingsDestination)") ?? ""
 check("the visible Skills row keeps its label/icon and uses the stable identity",
       skillRow.contains("Text(\"Skills\")")
       && skillRow.contains("SettingsRowIcon(symbol: \"puzzlepiece.extension\"")
-      && agentSection.contains(".id(\"settings.agent.skills\")"))
+      && agentSection.contains("id: \"settings.agent.skills\""))
 check("the .skills Settings destination builds SkillsManagementView",
       destination.contains("case .skills:\n                SkillsManagementView()"))
 check("a Skills deep link appends SettingsDestination.skills",
-      pendingRoute.contains("case .skills:\n            navPath.append(SettingsDestination.skills)"))
+      pendingRoute.contains("case .skills:\n            appendSettingsDestination(.skills)"))
 
-print("\n[3] Skills List and searchable navigation geometry")
+print("\n[4] Skills List and searchable navigation geometry")
 let skillsRoot = section(skills, from: "struct SkillsManagementView: View {", to: "private func forceSyncAllSkills()") ?? ""
 check("the Settings destination uses a native inset-grouped List",
       skillsRoot.contains("        List {") && skillsRoot.contains(".compatInsetGroupedList()"))
@@ -88,7 +147,7 @@ check("the Settings Skills root is not wrapped in another NavigationStack/View",
       && !skillsRoot.contains("CompatNavigationStack"))
 check("only explicit import/browser actions add presentations to Skills",
       skillsRoot.contains(".sheet(isPresented: $showImportSheet)")
-      && skillsRoot.contains(".fullScreenCover(isPresented: $showSkillsBrowser"))
+      && skillsRoot.contains(".fullScreenCover(isPresented: $showSkillsBrowser)"))
 
 print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

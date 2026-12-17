@@ -259,6 +259,35 @@ check("stopping runtime JIT is a neutral action, not a red full row",
       !section.contains(".foregroundColor(.red)")
       && section.contains("Label(LKey(\"Stop Using Runtime JIT\"), systemImage: CompatSymbol.resolve(\"bolt.slash\"))"))
 
+// MARK: - [2d] The visible title is the acronym
+//
+// A device pass showed "Runtime JIT" spending the title row on a name the page
+// already has, squeezing the status badge on a phone. The rename is a TEXT
+// change only: the key stays "Runtime JIT" (so both hosts — Rootfs and Tools —
+// keep rendering the same section) and no capability logic moves.
+let catalogData = try? Data(contentsOf: root.appendingPathComponent("Localizable.xcstrings"))
+let catalog = (try? JSONSerialization.jsonObject(with: catalogData ?? Data())) as? [String: Any] ?? [:]
+func localized(_ key: String, _ language: String) -> String? {
+    guard let strings = catalog["strings"] as? [String: Any],
+          let entry = strings[key] as? [String: Any],
+          let localizations = entry["localizations"] as? [String: Any],
+          let row = localizations[language] as? [String: Any],
+          let unit = row["stringUnit"] as? [String: String],
+          unit["state"] == "translated" else { return nil }
+    return unit["value"]
+}
+check("the card's visible title is JIT in every shipped language",
+      localized("Runtime JIT", "en") == "JIT"
+      && localized("Runtime JIT", "zh-Hans") == "JIT"
+      && localized("Runtime JIT", "zh-Hant") == "JIT")
+check("card row and section header still share that one key",
+      section.components(separatedBy: "AppLocalized(\"Runtime JIT\")").count - 1 == 2)
+check("no second title key was invented in code",
+      !section.contains("AppLocalized(\"JIT\")") && !section.contains("LKey(\"JIT\")"))
+check("the rename is text only: the capability wiring is untouched",
+      section.contains("RuntimeJITCapability.modeState(facts)")
+      && section.contains("@AppStorage(LinuxAcceleration.modeKey) private var mode"))
+
 // MARK: - [3] Build facts behind the reasons
 check("TrollStore entitlements carry the executable-memory keys",
       entitlements.contains("<key>dynamic-codesigning</key>")

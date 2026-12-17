@@ -21,6 +21,13 @@ func code(_ text: String) -> String {
         .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
         .joined(separator: "\n")
 }
+/// The text between two anchors, or "" when either is missing (a missing
+/// anchor must fail the assertion that uses it, never crash the run).
+func between(_ text: String, _ start: String, _ end: String) -> String {
+    guard let s = text.range(of: start),
+          let e = text.range(of: end, range: s.upperBound..<text.endIndex) else { return "" }
+    return String(text[s.upperBound..<e.lowerBound])
+}
 
 // The composer's data remains model-derived, and Off plus the declared tiers
 // are rendered by ThinkingLevelSheetView without inventing a ladder.
@@ -60,7 +67,25 @@ check("picker uses composer-only native inset grouped list", sheet.contains("Thi
 check("existing model picker keeps default appearance", sheet.contains("usesComposerStyle: Bool = false") && source("Views/Providers/SessionModelPicker.swift").contains("ThinkingLevelSheetView("))
 check("legacy picker row retains its original default button style", sheet.contains("ThinkingLevelRowInteraction(composerStyle: usesComposerStyle") && sheet.contains("if composerStyle") && sheet.contains("content\n        }"))
 check("Off and enabled tiers are separate groups", sheet.contains("thinkingRow(level: .off") && sheet.contains("if !enabledLevels.isEmpty") && sheet.contains("ForEach(enabledLevels"))
-check("each level keeps its icon and selected blue check", sheet.contains("Image(\"ThinkingIcon\")") && sheet.contains("CompatSymbol.resolve(\"checkmark\")") && sheet.contains(".foregroundColor(.blue)"))
+// [T-thinking-sheet-native-icons] A device screenshot showed the "Off" row
+// looking native and the tiers under it looking bold/highlighted: every row
+// drew the `ThinkingIcon` PNG, which reads heavier and warmer than the system
+// glyphs beside it. The picker now draws ONE native outlined bulb at the same
+// size/weight as the row text, and greys only the off row.
+let thinkingSheet = between(sheet, "struct ThinkingLevelSheetView: View {", "// MARK: - Tool Copy Button")
+check("the picker body was extracted for the icon assertions", !thinkingSheet.isEmpty)
+check("every level row draws the native outlined bulb, not the PNG asset",
+      thinkingSheet.contains("Image(systemName: CompatSymbol.resolve(\"lightbulb\"))")
+      && thinkingSheet.contains(".font(.system(size: 16, weight: .regular))")
+      && !thinkingSheet.contains("Image(\"ThinkingIcon\")"))
+check("off and available rows differ by grey only, never by colour or weight",
+      thinkingSheet.contains("let ink: Color = isOff ? .secondary : .primary")
+      && thinkingSheet.contains(".foregroundColor(ink)")
+      && !thinkingSheet.contains(".opacity(level == .off"))
+check("each level keeps its text and the selected blue check",
+      thinkingSheet.contains("Text(level.displayName)")
+      && thinkingSheet.contains("CompatSymbol.resolve(\"checkmark\")")
+      && thinkingSheet.contains(".foregroundColor(.blue)"))
 check("page body installs new composer host", chat.contains("@State var showComposerThinkingSheet = false") && chat.contains(".background(composerThinkingSheetHost)"))
 check("old top badge and sheet host are removed", !code(nav).contains("thinkingLevelBadge") && !code(nav).contains("thinkingLevelSheetHost") && !chat.contains("showThinkingLevelSheet"))
 check("top model/provider and environment information remain", code(nav).contains("Text(modelName)") && code(nav).contains("detail.providerLabel") && code(nav).contains("environmentTag"))

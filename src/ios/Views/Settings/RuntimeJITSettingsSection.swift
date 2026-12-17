@@ -11,7 +11,7 @@
 //  The first version put the whole status SENTENCE in the trailing column of
 //  the title row:
 //
-//      HStack { Text("Runtime JIT"); Spacer(); Text(statusTitle) }
+//      HStack { Text("JIT"); Spacer(); Text(statusTitle) }
 //
 //  On a phone that column is ~40% of the row, so "On — the ARM64 translator
 //  runs guest code" wrapped into four short lines of green text squeezed next
@@ -61,6 +61,13 @@ struct RuntimeJITSettingsSection: View {
             // explanation and the facts underneath it, all left aligned.
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    // [T-runtime-jit-short-title] The card is titled with the
+                    // acronym alone ("JIT"): "Runtime JIT" was the same name
+                    // twice next to a page already called JIT, and the long
+                    // title competed with the status badge on a phone. The key
+                    // ("Runtime JIT") is unchanged and shared with the section
+                    // header below, so both pages that host this section — the
+                    // Rootfs page and Settings › Tools — move together.
                     Text(AppLocalized("Runtime JIT"))
                         .font(.subheadline.weight(.semibold))
                     Spacer(minLength: 8)

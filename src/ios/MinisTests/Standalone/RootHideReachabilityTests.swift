@@ -133,21 +133,43 @@ check("a redirected active Documents lookup must match the candidate identity",
       rootfs.contains("let activeIdentity = rootHideDirectoryIdentity(\"/var/mobile/Documents\", follow: true)")
         && rootfs.contains("literal != activeIdentity")
         && rootfs.contains("if activeIsRedirected, let activeIdentity {")
-        && rootfs.contains("candidateIdentity == activeIdentity else {")
+        && rootfs.contains("guard identity == activeIdentity else {")
         && rootfs.contains(".identityMismatch"))
-check("discovery fails closed when candidates compete",
+// [T-roothide-documents-alias] Path-only dedup reported two spellings of ONE
+// tree (Bundle/Application and Shared/AppGroup) as `competing-candidates`,
+// which blocked every RootFS operation and repeated on every refresh. Dedup is
+// now by real identity, an alias is named as such, and a genuine conflict is
+// resolved by evidence (which candidate actually holds a MinisDev payload).
+check("candidates are deduplicated by real device+inode, not by path spelling",
+      rootfs.contains("guard let identity = rootHideDirectoryIdentity(documents, follow: false) else {")
+        && rootfs.contains("if let existing = verified.first(where: { $0.identity == identity }) {")
+        && rootfs.contains("status: .duplicateAlias")
+        && rootfs.contains("var identity: String = \"\"")
+        && rootfs.contains("static func identitySummary(_ identity: RootHideDirectoryIdentity) -> String {"))
+check("a genuine multi-directory conflict prefers the candidate holding a MinisDev payload",
+      rootfs.contains("let withPayload = verified.filter { candidate in")
+        && rootfs.contains("return isRealDirectory(target) || pathExistsIncludingSymlink(target)")
+        && rootfs.contains("if withPayload.count == 1 {")
+        && rootfs.contains("verified = withPayload"))
+check("discovery fails closed only when candidates genuinely compete",
       rootfs.contains("if verified.count == 1, let only = verified.first {")
         && rootfs.contains("if verified.count > 1 {")
         && rootfs.contains(".competing)")
         && rootfs.contains("record(\"jbroot-scan\"")
         && rootfs.contains("documentsPath: nil, jbrootPath: nil,"))
+check("the conflict diagnostic names every candidate and its identity",
+      rootfs.contains("log.error(\"RootHide Documents ambiguous: \\(")
+        && rootfs.contains("static func describe(_ probe: RootHideDocumentsProbe, includeIdentity: Bool) -> String {")
+        && rootfs.contains("var diagnosticLogLine: String {")
+        && rootfs.contains("log.error(\"RootHide Documents probes: \\(resolution.diagnosticLogLine)\")")
+        && rootfs.contains("let competing = probes.filter { $0.status == .competing || $0.status == .duplicateAlias }"))
 check("environment source never bypasses the jbroot shape check",
       rootfs.contains("for key in [\"JBROOT\", \"ROOTHIDE_JBROOT\", \"jbroot\"]")
         && rootfs.contains("guard rootHideJbrootPath(normalized) != nil else {")
         && rootfs.contains(".notAJbroot)"))
 check("failure reason names each probe and stays bounded for the UI label",
       rootfs.contains("var failureReason: String {")
-        && rootfs.contains("for probe in probes.prefix(4) {")
+        && rootfs.contains("for probe in ordered.prefix(4) {")
         && rootfs.contains("return joined.count <= 240 ? joined : String(joined.prefix(239)) + \"…\"")
         && rootfs.contains("record(\"active-documents\", \"/var/mobile/Documents\", resolved.path,")
         && rootfs.contains("case activeUnreadable = \"active-documents-unreadable\"")
@@ -184,14 +206,55 @@ check("v2 pin is written only after the strict shape check",
 check("production explicitly recognizes Bundle/Application and AppGroup jbroot layouts",
       rootfs.contains("^/var/containers/Bundle/Application/\\.jbroot-")
         && rootfs.contains("^/var/mobile/Containers/Shared/AppGroup/\\.jbroot-"))
-check("all RootHide Documents MinisDev states remain read-only with no removal UI or API",
-      !view.contains("removeLegacyRootHideMinisDev")
-        && !view.contains("showLegacyRootHideRemovalConfirmation")
-        && !view.contains("removeHiddenRootHideMinisDev")
-        && !view.contains("showHiddenRootHideRemovalConfirmation")
-        && !rootfs.contains("removeRootHideMinisDev")
-        && !rootfs.contains("removeMinisDevRootHideDocuments")
-        && view.contains("minisDevHasLegacyRootHideCopy"))
+// [T-minisdev-roothide-removal] The old contract was "read-only, no removal
+// API", which dead-ended the user: the copy was detected, blocked every new
+// deployment, and could not be acted on. The new contract is "explicit removal
+// of exactly one verified directory", and it is narrower than a plain delete:
+// re-derived inside the delete, strict jbroot shape re-checked, real directory
+// (not a symlink), only `<documents>/MinisDev`, rename-aside rollback, and the
+// post-condition is `.absent`.
+check("the RootHide copy can be removed, but only through the verified plan",
+      rootfs.contains("static func removeRootHideMinisDev(_ plan: RootHideRemovalPlan) throws -> URL {")
+        && rootfs.contains("static func removeRootHideMinisDevWhileLocked(_ plan: RootHideRemovalPlan) throws -> URL {")
+        && rootfs.contains("static func rootHideRemovalPlan(")
+        && rootfs.contains("struct RootHideRemovalPlan: Equatable {")
+        && view.contains("func removeRootHideMinisDevCopy()"))
+check("the removal re-derives the target instead of trusting the plan path",
+      rootfs.contains("// Re-derive; never trust the plan's path on its own.")
+        && rootfs.contains("documentsPath == plan.documentsPath")
+        && rootfs.contains("guard target.standardizedFileURL == plan.directory.standardizedFileURL else {")
+        && rootfs.contains("rootHideDocumentsPath(fromResolvedPath: documentsPath) == documentsPath"))
+check("the removal refuses a symlink or a name outside the verified Documents",
+      rootfs.contains("guard isRealDirectory(documents), !isSymlink(documents) else {")
+        && rootfs.contains("guard isRealDirectory(target), !isSymlink(target) else {")
+        && rootfs.contains("throw InstallError.rootHideNotManaged"))
+check("an unverified conflict directory requires the explicit confirmation kind",
+      rootfs.contains("case .unmanagedConflict")
+        && rootfs.contains("guard plan.kind == .unmanagedConflict else { throw InstallError.rootHideNotManaged }"))
+check("the removal is rename-aside with rollback and re-scans the post-condition",
+      rootfs.contains("let trash = documents.appendingPathComponent(\".MinisDev.remove-\\(UUID().uuidString)\"")
+        && rootfs.contains("try? fm.moveItem(at: trash, to: target)")
+        && rootfs.contains("invalidateRootHideDocumentsScan()")
+        && rootfs.contains("log.error(\"[MinisDev] RootHide Documents copy still present after removal\")"))
+check("the removal UI names the detected kind and the exact directory",
+      view.contains("var rootHideRemovalConfirmationMessage: String {")
+        && view.contains("func removeRootHideMinisDevCopy()")
+        && view.contains("Remove Legacy RootHide Documents Copy")
+        && view.contains("showRootHideRemovalConfirmation")
+        && view.contains("canRemoveRootHideMinisDevCopy"))
+check("the discovery scan is cached and only re-derived on an explicit refresh",
+      rootfs.contains("static func cachedRootHideStateAndPlan()")
+        && rootfs.contains("static func cachedRootHideSnapshot()")
+        && rootfs.contains("static func invalidateRootHideDocumentsScanIfNeeded(force: Bool) {")
+        && rootfs.contains("guard force else { return }")
+        && view.contains("func refresh(force: Bool = false) {"))
+check("a completed deploy or removal invalidates the cached scan",
+      view.contains("if forceRefresh { RootfsManager.invalidateRootHideDocumentsScan() }")
+        && view.contains("finishMinisDevOperation(success: true,\n                                                 message: AppLocalized(\"Legacy RootHide Documents environment removed.\"),\n                                                 forceRefresh: true)"))
+check("legacy and managed RootHide copies are still recognised for display",
+      view.contains("minisDevHasLegacyRootHideCopy")
+        && rootfs.contains("? .legacy(path: target)")
+        && rootfs.contains("isCompletePayload(at: target)"))
 // The controls are deliberately no longer greyed out for an unresolved RootHide
 // state (a dead-looking button explains nothing). Instead every entry point
 // answers the tap with the concrete reason, which now carries the discovery
@@ -203,7 +266,7 @@ check("unresolved RootHide state blocks both entry points with a reason, not a d
         && view.contains("guard isRootHideTargetResolved else {")
         && view.contains("if isBlockedByExistingRootHideCopy {")
         && view.contains("viewModel.isProcessing || viewModel.isMinisDevOperation"))
-check("both legacy and marker-managed RootHide copies block Files and URL deployment",
+check("both legacy and marker-managed RootHide copies still block deployment until removed",
       view.contains("case .installed, .legacy, .conflict, .unavailable: return true")
         && view.contains("if case .installed = minisDevRootHideState { return true }")
         && view.contains("if case .legacy = minisDevRootHideState { return true }")
@@ -218,9 +281,13 @@ check("RootHide Downloads is still checked as a non-symlink writable directory",
       rootfs.contains("hidden Downloads is a symlink")
         && rootfs.contains("test ! -L ")
         && rootfs.contains("test -w "))
-check("managed RootHide removal is not offered; canonical RootFS removal remains",
-      !view.contains("Remove RootHide Documents Copy")
-        && view.contains("Remove MinisDev Environment")
+// [T-minisdev-roothide-removal] Supersedes the pinned "no removal" assertion.
+// The RootFS copy still has its own separate removal, and the RootHide button
+// is labelled for the RootHide copy so the two can never be confused.
+check("the RootFS copy keeps its own removal and the RootHide copy has a distinct one",
+      view.contains("Remove MinisDev Environment")
+        && view.contains("Remove RootHide Documents Copy")
+        && view.contains("Remove Legacy RootHide Documents Copy")
         && rootfs.contains("static func remove() throws"))
 
 // MARK: - Device-free behaviour of the discovery rule

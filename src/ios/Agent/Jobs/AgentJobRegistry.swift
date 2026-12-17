@@ -153,6 +153,9 @@ final class AgentJob: Identifiable {
     /// the run was not continuous — its tool context was lost midway, and the
     /// elapsed/turn counts below cover only the resumed part.
     var wasResumed = false
+    /// Automatic safe-resume retry count for a child timeout/transient error.
+    /// This is intentionally bounded by HelperRunner's retry policy.
+    var automaticRetryAttempt = 0
     /// [T-agent-model-identity] tier / resolved / effective model of a child
     /// job. Seeded by the producer at start, merged with the child's live
     /// `lastEffectiveModel` while it runs and once more at finish.
@@ -409,6 +412,8 @@ final class AgentJobRegistry: ObservableObject {
     @Published private(set) var jobs: [String: AgentJob] = [:]
     /// runSessionId → jobId, for closing jobs from the loop-end notification.
     private var jobBySession: [String: String] = [:]
+    /// Guards simultaneous auto/manual restart requests for a persisted child.
+    private var helperResumeClaims: Set<String> = []
     private var loopEndObserver: Any?
     private var activityObserver: Any?
 
@@ -541,6 +546,16 @@ final class AgentJobRegistry: ObservableObject {
     /// Every job, newest first.
     func list() -> [AgentJob] {
         jobs.values.sorted { $0.createdAt > $1.createdAt }
+    }
+
+    func claimHelperResume(childSessionId: String) -> Bool {
+        guard !helperResumeClaims.contains(childSessionId) else { return false }
+        helperResumeClaims.insert(childSessionId)
+        return true
+    }
+
+    func releaseHelperResume(childSessionId: String) {
+        helperResumeClaims.remove(childSessionId)
     }
 
     /// Running/pending child-session jobs of `parent` — the capsule's data.

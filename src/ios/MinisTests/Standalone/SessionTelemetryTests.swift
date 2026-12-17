@@ -1,7 +1,7 @@
 #!/usr/bin/env swift
-// [T-ios-composer-telemetry] The composer's dashboard strip shows three
-// figures for the CURRENT session: cumulative tokens, the provider-reported
-// cache hit, and how much of the context window is in use.
+// [T-ios-composer-telemetry] The composer's dashboard strip shows four figures
+// for the CURRENT session: cumulative tokens, the provider-reported cache hit,
+// how much of the context window is in use, and how fast output streamed.
 //
 // The risky parts are not the arithmetic but the honesty rules around it:
 //
@@ -12,6 +12,8 @@
 //       input), not an estimate,
 //   [4] the strip reads session-scoped state only, is rebuilt per session and
 //       is quiet while a session is still loading.
+//   [5] the output speed is a measurement, not a default: 0 / negative /
+//       non-finite values mean "nothing measured yet" and produce no segment.
 //
 // Run: swift SessionTelemetryTests.swift
 import Foundation
@@ -37,6 +39,7 @@ struct Reading {
     let cacheWrite: Int
     let used: Int
     let window: Int
+    let outputSpeed: Double?
 
     var total: Int { input + output + cacheRead + cacheWrite }
     var billableInput: Int { input + cacheRead + cacheWrite }
@@ -49,16 +52,17 @@ struct Reading {
         guard hasContext else { return nil }
         return min(100, max(0, Int((Double(used) / Double(window) * 100).rounded())))
     }
-    var isEmpty: Bool { total == 0 && !hasContext }
+    var isEmpty: Bool { total == 0 && !hasContext && outputSpeed == nil }
 }
 
 func make(_ sessionId: String?, input: Int, output: Int, cacheRead: Int, cacheWrite: Int,
-          used: Int, window: Int) -> Reading? {
+          used: Int, window: Int, outputSpeed: Double? = nil) -> Reading? {
     guard let sessionId, !sessionId.isEmpty else { return nil }
+    let speed = outputSpeed.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
     let reading = Reading(sessionId: sessionId,
                           input: max(0, input), output: max(0, output),
                           cacheRead: max(0, cacheRead), cacheWrite: max(0, cacheWrite),
-                          used: used, window: window)
+                          used: used, window: window, outputSpeed: speed)
     return reading.isEmpty ? nil : reading
 }
 
@@ -156,12 +160,58 @@ check("tapping the strip opens the existing usage sheet",
       && source("Views/Chat/AIChatView/AIChatView.swift").contains("TokenUsageSheet(vm: cached.vm)"))
 check("the strip cannot fabricate a percentage of its own",
       !bar.contains("usedTokens: 0") && bar.contains("telemetry.context"))
+check("the strip renders this session's measured output speed",
+      inputBar.contains("outputTokensPerSecond: vm.sessionOutputTokensPerSecond")
+      && model.contains("let outputTokensPerSecond: Double?")
+      && bar.contains("telemetry.outputTokensPerSecond"))
+check("the model sanitises the speed instead of the view guessing",
+      model.contains("value.isFinite && value > 0 ? value : nil")
+      && model.contains("outputTokensPerSecond == nil"))
+check("the speed uses the same figure and unit as the usage sheet",
+      bar.contains("Self.speed(speed)") && bar.contains("\"%.1f tok/s\"")
+      && source("Views/Chat/AIChatView/Sheets/TokenUsageSheet.swift")
+            .contains("String(format: \"%.1f tok/s\", speed)"))
+check("the dashboard is centred, not pinned to the leading edge",
+      bar.contains("Spacer(minLength: 0)\n            dashboard\n            Spacer(minLength: 0)"))
+check("a narrow phone scales the whole strip instead of truncating a figure",
+      bar.contains("var text = Text(verbatim: \"\")")
+      && bar.contains(".minimumScaleFactor(0.8)"))
+check("output speed is omitted, not faked, while nothing has streamed",
+      bar.contains("if let speed = telemetry.outputTokensPerSecond {"))
 check("the strip carries one VoiceOver sentence, not loose fragments",
       bar.contains(".accessibilityElement(children: .ignore)")
       && bar.contains(".accessibilityValue(Text(verbatim: spokenValue))"))
 check("session counters are zeroed before a reload rebuilds them",
       source("Agent/Chat/AIChatViewModel+Persistence.swift").contains("sessionInputTokens = 0")
       && source("Agent/Chat/AIChatViewModel+Persistence.swift").contains("sessionCacheWriteTokens = 0"))
+
+// MARK: - [5] Output speed: a measurement, never a default
+
+// Nothing streamed yet: no speed segment (a printed "0.0 tok/s" would read as
+// a stalled model rather than as "not measured").
+check("no streaming yet → no speed segment",
+      make("s1", input: 100, output: 0, cacheRead: 0, cacheWrite: 0, used: 0, window: 0,
+           outputSpeed: 0)?.outputSpeed == nil)
+check("a zero speed never invents a strip of its own",
+      make("s1", input: 0, output: 0, cacheRead: 0, cacheWrite: 0, used: 0, window: 0,
+           outputSpeed: 0) == nil)
+check("negative speed is dropped",
+      make("s1", input: 10, output: 10, cacheRead: 0, cacheWrite: 0, used: 0, window: 0,
+           outputSpeed: -4)?.outputSpeed == nil)
+check("non-finite speed is dropped",
+      make("s1", input: 10, output: 10, cacheRead: 0, cacheWrite: 0, used: 0, window: 0,
+           outputSpeed: Double.infinity)?.outputSpeed == nil
+      && make("s1", input: 10, output: 10, cacheRead: 0, cacheWrite: 0, used: 0, window: 0,
+              outputSpeed: Double.nan)?.outputSpeed == nil)
+check("a real speed survives unchanged",
+      abs((make("s1", input: 10, output: 800, cacheRead: 0, cacheWrite: 0, used: 0, window: 0,
+                outputSpeed: 32.5)?.outputSpeed ?? 0) - 32.5) < 0.0001)
+
+// Formatting is the sheet's ("32.5 tok/s"), so the strip and the sheet agree.
+func speedLabel(_ value: Double) -> String { String(format: "%.1f tok/s", value) }
+check("speed formatting: 32.5", speedLabel(32.5) == "32.5 tok/s")
+check("speed formatting rounds to one decimal", speedLabel(32.46) == "32.5 tok/s")
+check("speed formatting: 8", speedLabel(8) == "8.0 tok/s")
 
 print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

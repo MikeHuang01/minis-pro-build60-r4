@@ -548,6 +548,10 @@ extension AIChatView {
     ///  * `contextUsage`, the published reading built from the newest outbound
     ///    usage report against the model's window (nil when the provider never
     ///    reported one — then the strip simply has no context segment).
+    ///  * `sessionOutputTokensPerSecond`, the session's cumulative output over
+    ///    its cumulative streaming time. It is 0 until the first stream lands;
+    ///    passing it through unchanged lets `SessionTelemetry.make` drop that
+    ///    non-reading instead of printing "0.0 tok/s".
     ///
     /// `isLoadingSession` is part of the gate because the counters are cleared
     /// a dozen lines into the load: between "new session id is set" and "old
@@ -563,7 +567,11 @@ extension AIChatView {
             cacheRead: vm.sessionCacheReadTokens,
             cacheWrite: vm.sessionCacheWriteTokens,
             usedContext: usage?.usedTokens ?? 0,
-            window: usage?.windowTokens ?? 0
+            window: usage?.windowTokens ?? 0,
+            // [T-ios-composer-telemetry-speed] The model sanitises this (0 /
+            // non-finite → nil), so the view never decides whether the number
+            // is real.
+            outputTokensPerSecond: vm.sessionOutputTokensPerSecond
         )
     }
 }

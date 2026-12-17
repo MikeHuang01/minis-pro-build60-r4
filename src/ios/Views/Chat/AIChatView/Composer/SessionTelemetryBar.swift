@@ -3,8 +3,8 @@
 //  Minis - chat page (AIChatView)
 //
 //  SessionTelemetryBar: the one-line status strip under the composer showing
-//  this session's cumulative tokens, its provider-reported cache hit and how
-//  much of the context window is in use.
+//  this session's cumulative tokens, its provider-reported cache hit, how much
+//  of the context window is in use and how fast output has been streaming.
 //
 //  Map of the AIChatView files: AIChatView/AIChatView.swift.
 //
@@ -13,7 +13,8 @@ import SwiftUI
 
 /// [T-ios-composer-telemetry] A dashboard strip in the DSH idiom: a single
 /// hairline row of monospaced `label value` pairs separated by faint dots,
-/// pinned under the composer where a status line belongs.
+/// centred under the composer where a status line belongs (it used to hug the
+/// leading edge, which made it read like a caption on the input field).
 ///
 /// Deliberately dumb: it renders exactly the reading it is handed, so the
 /// "which session / is this number real" decisions live in
@@ -37,7 +38,7 @@ struct SessionTelemetryBar: View {
 
     /// The strip either is a button (details reachable from the dashboard) or a
     /// readout; VoiceOver gets ONE element with a sentence either way, because
-    /// three loose number fragments read as noise.
+    /// four loose number fragments read as noise.
     @ViewBuilder
     private func labelled<Content: View>(_ content: Content) -> some View {
         let element = content
@@ -67,39 +68,68 @@ struct SessionTelemetryBar: View {
 
     private var strip: some View {
         HStack(spacing: 0) {
-            segment(LKey("Tokens"), SessionTelemetry.compact(telemetry.totalTokens),
-                    tint: ChatColors.secondaryText)
-            if let hit = telemetry.cacheHitPercent {
-                dot
-                segment(LKey("Cache"), String(format: "%.0f%%", hit),
-                        tint: ChatColors.secondaryText)
-            }
-            if let context = telemetry.context {
-                dot
-                segment(LKey("Context"), "\(context.percent)%", tint: tint(for: context))
-            }
+            // [T-ios-composer-telemetry-speed] Centre the dashboard under the
+            // composer. It used to hug the leading edge behind a trailing
+            // Spacer; as a status line it belongs on the composer's own axis,
+            // and the balanced Spacers keep it centred at every width.
+            Spacer(minLength: 0)
+            dashboard
             Spacer(minLength: 0)
         }
         .font(.system(size: 10, weight: .medium, design: .monospaced))
         .lineLimit(1)
-        .minimumScaleFactor(0.85)
-        .padding(.horizontal, 26)
+        // The whole strip is ONE Text, so a narrow phone scales every figure
+        // together instead of truncating the last one (which is the speed).
+        // 0.8 is the floor: below that the 10 pt monospaced digits stop being
+        // legible. The four segments fit a 375 pt phone at nearly full size, so
+        // the floor only engages on genuinely narrow layouts.
+        .minimumScaleFactor(0.8)
+        .padding(.horizontal, 20)
         .padding(.top, 1)
         .padding(.bottom, 5)
+    }
+
+    /// Token · cache · context · output speed, as a single attributable string.
+    /// Every optional segment appears only when the session actually has that
+    /// figure, exactly like `SessionTelemetry` decides it.
+    private var dashboard: Text {
+        var parts: [Text] = [
+            pair(LKey("Tokens"), SessionTelemetry.compact(telemetry.totalTokens),
+                 tint: ChatColors.secondaryText)
+        ]
+        if let hit = telemetry.cacheHitPercent {
+            parts.append(pair(LKey("Cache"), String(format: "%.0f%%", hit),
+                              tint: ChatColors.secondaryText))
+        }
+        if let context = telemetry.context {
+            parts.append(pair(LKey("Context"), "\(context.percent)%", tint: tint(for: context)))
+        }
+        if let speed = telemetry.outputTokensPerSecond {
+            parts.append(pair(LKey("Output"), Self.speed(speed), tint: ChatColors.secondaryText))
+        }
+        var text = Text(verbatim: "")
+        for (index, part) in parts.enumerated() {
+            if index > 0 {
+                text = text + Text(verbatim: " · ")
+                    .foregroundColor(ChatColors.tertiaryText.opacity(0.6))
+            }
+            text = text + part
+        }
+        return text
     }
 
     /// One `label value` pair. The label is localized; the figure is verbatim
     /// because it is already formatted (locale-aware number formatting would
     /// re-render "12.3K" as "12,3K" while the sheet beside it says "12.3K").
-    private func segment(_ label: LocalizedStringKey, _ value: String, tint: Color) -> Text {
+    private func pair(_ label: LocalizedStringKey, _ value: String, tint: Color) -> Text {
         Text(label).foregroundColor(ChatColors.tertiaryText)
             + Text(verbatim: " " + value).foregroundColor(tint)
     }
 
-    private var dot: some View {
-        Text(verbatim: " · ")
-            .font(.system(size: 10, weight: .medium, design: .monospaced))
-            .foregroundColor(ChatColors.tertiaryText.opacity(0.6))
+    /// "32.5 tok/s" — one decimal, the same figure and unit the usage sheet's
+    /// "Output Speed" row prints, so the strip and the sheet never disagree.
+    static func speed(_ value: Double) -> String {
+        String(format: "%.1f tok/s", value)
     }
 
     /// Same pressure thresholds as the composer glow (`ContextUsage`), so the
@@ -123,6 +153,10 @@ struct SessionTelemetryBar: View {
         if let context = telemetry.context {
             parts.append(String(format: AppLocalized("context %@ used", comment: "VoiceOver: context window occupancy"),
                                 String(format: "%d%%", context.percent)))
+        }
+        if let speed = telemetry.outputTokensPerSecond {
+            parts.append(String(format: AppLocalized("Output %@ tok/s", comment: "VoiceOver: output streaming speed"),
+                                String(format: "%.1f", speed)))
         }
         return parts.joined(separator: ", ")
     }
