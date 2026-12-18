@@ -44,6 +44,11 @@ import UIKit
 
 /// Non-editable, selectable UITextView subclass for rendering Markdown as NSAttributedString.
 final class SelectableMarkdownTextView: UITextView, UIGestureRecognizerDelegate {
+    // Finite equivalent of TextKit's "unbounded" vertical sizing. The runtime
+    // setSize guard already caps .greatestFiniteMagnitude to this value; use
+    // the cap at call sites to avoid repeatedly sending 1.79e308 through UIKit.
+    static let textContainerUnboundedHeight: CGFloat = 10_000_000
+
     var attachmentViews: [UIView] = []
     var committedRenderKey: MarkdownRenderKey?
 
@@ -98,7 +103,7 @@ final class SelectableMarkdownTextView: UITextView, UIGestureRecognizerDelegate 
         if let cache = legacyIntrinsicCache, abs(cache.width - width) < 0.5, cache.length == length {
             return CGSize(width: UIView.noIntrinsicMetric, height: cache.height)
         }
-        let height = ceil(sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
+        let height = ceil(sizeThatFits(CGSize(width: width, height: Self.textContainerUnboundedHeight)).height)
         legacyIntrinsicCache = (width, length, height)
         return CGSize(width: UIView.noIntrinsicMetric, height: height)
     }

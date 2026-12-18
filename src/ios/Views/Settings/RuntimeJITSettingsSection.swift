@@ -54,62 +54,56 @@ struct RuntimeJITSettingsSection: View {
     /// `JITSetupSheet`'s binding: whether a debugger is attached right now.
     @State private var debuggerAttached: Bool?
     @State private var showSetup = false
+    @State private var showDiagnostics = false
 
     var body: some View {
         Section {
-            // One card row: title + badge on a single compact line, then the
-            // explanation and the facts underneath it, all left aligned.
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    // [T-runtime-jit-short-title] The card is titled with the
-                    // acronym alone ("JIT"): "Runtime JIT" was the same name
-                    // twice next to a page already called JIT, and the long
-                    // title competed with the status badge on a phone. The key
-                    // ("Runtime JIT") is unchanged and shared with the section
-                    // header below, so both pages that host this section — the
-                    // Rootfs page and Settings › Tools — move together.
-                    Text(AppLocalized("Runtime JIT"))
-                        .font(.subheadline.weight(.semibold))
-                    Spacer(minLength: 8)
-                    statusBadge
-                }
+            Toggle(isOn: jitEnabledBinding) {
+                Label(AppLocalized("Runtime JIT"),
+                      systemImage: CompatSymbol.resolve("bolt.fill"))
+            }
 
-                if let detail = statusDetail {
-                    Text(detail)
-                        .font(.caption)
+            HStack(alignment: .firstTextBaseline) {
+                Text(AppLocalized("Status"))
+                    .foregroundColor(.secondary)
+                Spacer(minLength: 8)
+                Text(statusSummary)
+                    .foregroundColor(facts.map { statusColor(for: $0) } ?? .secondary)
+                    .multilineTextAlignment(.trailing)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if isProbing && facts == nil {
+                HStack(spacing: 6) {
+                    ProgressView().compatControlSize(.mini)
+                    Text(AppLocalized("Checking this device…"))
+                        .font(.caption2)
                         .foregroundColor(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                if isProbing && facts == nil {
-                    HStack(spacing: 6) {
-                        ProgressView().compatControlSize(.mini)
-                        Text(AppLocalized("Checking this device…"))
-                            .font(.caption2)
-                            .foregroundColor(.secondary)
-                    }
-                }
-
-                if facts != nil, let route = resolvedRoute {
-                    factRow(AppLocalized("Route"), RuntimeJITCapability.title(for: route))
-                }
-
-                // Signature facts stay visible, but labelled for what they
-                // are: a diagnostic. A platform-application signature alone has
-                // never been enough to execute memory on iOS 26+, and this row
-                // must not imply otherwise. Left aligned with the rest of the
-                // card, not pushed to the trailing edge.
-                if let facts {
-                    factRow(AppLocalized("Signature"),
-                            "platform-application \(facts.platformApplication ? "✓" : "✗")  ·  no-sandbox \(facts.noSandbox ? "✓" : "✗")",
-                            monospaced: true)
                 }
             }
 
-            // The action offered is the honest one for the current state:
-            // change the mode when a route exists, explain (and offer the attach
-            // flow) when it does not.
-            actionButton
+            DisclosureGroup(isExpanded: $showDiagnostics) {
+                VStack(alignment: .leading, spacing: 6) {
+                    if let detail = statusDetail {
+                        Text(detail)
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let facts, let route = resolvedRoute {
+                        factRow(AppLocalized("Route"), RuntimeJITCapability.title(for: route))
+                    }
+                    if let facts {
+                        factRow(AppLocalized("Signature"),
+                                "platform-application \(facts.platformApplication ? "✓" : "✗")  ·  no-sandbox \(facts.noSandbox ? "✓" : "✗")",
+                                monospaced: true)
+                    }
+                }
+            } label: {
+                Text(AppLocalized("JIT details"))
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
         } header: {
             Text(AppLocalized("Runtime JIT"))
         } footer: {
@@ -193,27 +187,41 @@ struct RuntimeJITSettingsSection: View {
         refresh()
     }
 
+    /// Do not let a green switch claim success before the executable-memory
+    /// probe proves a route exists. The existing setup sheet remains the path
+    /// for unavailable installs; choosing Off is always immediate.
+    private var jitEnabledBinding: Binding<Bool> {
+        Binding(
+            get: { mode == LinuxAcceleration.jit },
+            set: { enabled in
+                guard enabled else {
+                    mode = LinuxAcceleration.optimized
+                    refresh()
+                    return
+                }
+                guard let facts,
+                      RuntimeJITCapability.resolve(facts).isAvailable else {
+                    showSetup = true
+                    return
+                }
+                enable()
+            })
+    }
+
     // MARK: - Presentation helpers
 
-    /// The short badge that sits on the title row. Deliberately one or two
-    /// words: the sentence that explains the state lives on its own line below.
-    @ViewBuilder
-    private var statusBadge: some View {
-        if let facts {
-            let color = statusColor(for: facts)
-            Text(RuntimeJITCapability.badge(for: RuntimeJITCapability.modeState(facts)))
-                .font(.caption2.weight(.semibold))
-                .foregroundColor(color)
-                .lineLimit(1)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .compatBackground(color.opacity(0.15), in: Capsule())
-        } else if isProbing {
-            ProgressView().compatControlSize(.mini)
-        } else {
-            Text(verbatim: "—")
-                .font(.caption2)
-                .foregroundColor(.secondary)
+    /// Short human-readable status stays in the primary visual hierarchy;
+    /// detailed reasons and route/signature diagnostics are folded below.
+    private var statusSummary: String {
+        guard let facts else {
+            return isProbing ? AppLocalized("Checking…") : AppLocalized("Status unavailable")
+        }
+        switch RuntimeJITCapability.modeState(facts) {
+        case .active(.debugger): return AppLocalized("Enabled (debugger connected)")
+        case .active(.selfMap): return AppLocalized("Enabled")
+        case .pendingLaunch: return AppLocalized("Takes effect next launch")
+        case .requestedUnavailable: return AppLocalized("Enabled, but executable memory is unavailable")
+        case .off: return AppLocalized("Disabled")
         }
     }
 
@@ -248,39 +256,6 @@ struct RuntimeJITSettingsSection: View {
             return nil
         case .off:
             return RuntimeJITCapability.resolve(facts).route
-        }
-    }
-
-    @ViewBuilder
-    private var actionButton: some View {
-        if let facts {
-            let capability = RuntimeJITCapability.resolve(facts)
-            if facts.requestsJIT {
-                // Turning JIT off deletes no data: it is a preference change, so
-                // it keeps the normal accent colour and the row's usual weight
-                // instead of a full-width red row.
-                Button {
-                    mode = LinuxAcceleration.optimized
-                    refresh()
-                } label: {
-                    Label(LKey("Stop Using Runtime JIT"), systemImage: CompatSymbol.resolve("bolt.slash"))
-                        .font(.subheadline)
-                }
-            } else if capability.isAvailable {
-                Button {
-                    enable()
-                } label: {
-                    Label(LKey("Use Runtime JIT"), systemImage: CompatSymbol.resolve("bolt.fill"))
-                        .font(.subheadline)
-                }
-            } else {
-                Button {
-                    showSetup = true
-                } label: {
-                    Label(LKey("Set Up JIT…"), systemImage: CompatSymbol.resolve("wrench.and.screwdriver"))
-                        .font(.subheadline)
-                }
-            }
         }
     }
 

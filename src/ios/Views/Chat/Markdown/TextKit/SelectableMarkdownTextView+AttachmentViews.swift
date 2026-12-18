@@ -127,6 +127,11 @@ extension SelectableMarkdownTextView {
             }
             return
         }
+        // Attachments have no meaningful geometry at a zero/non-finite width.
+        // Waiting here avoids both degenerate ensureLayout work and restoring
+        // the initial negative height that UITextView derives from its insets.
+        let containerWidth = self.textContainer.size.width
+        guard containerWidth.isFinite, containerWidth >= 1 else { return }
         // [AttachHotPath] Dedupe: when nothing relevant changed since the last
         // successful call AND the existing view map already covers every
         // attachment in storage, there is nothing to do — every branch in the
@@ -186,15 +191,21 @@ extension SelectableMarkdownTextView {
         }
 
         let fullRange = NSRange(location: 0, length: textStorage.length)
-        let containerWidth = self.textContainer.size.width
 
         // Ensure TextKit has laid out all glyphs including trailing attachments.
         // UIKit may have clamped textContainer height to the current bounds, which
         // causes glyphs beyond that height to have zero bounding rects. Temporarily
         // expand to infinite height for both ensureLayout and boundingRect queries.
         let savedContainerHeight = self.textContainer.size.height
-        if savedContainerHeight < CGFloat.greatestFiniteMagnitude {
-            self.textContainer.size.height = CGFloat.greatestFiniteMagnitude
+        // A negative/inset-only initial height is not a meaningful restore
+        // target. Normalize it to the same finite unbounded sentinel used for
+        // measurement; this prevents every attachment refresh from re-feeding
+        // 0x-8 / 0x-16 to NSTextContainerSetSizeGuard.
+        let unboundedHeight = Self.textContainerUnboundedHeight
+        let restoreHeight = savedContainerHeight.isFinite && savedContainerHeight >= 1
+            ? min(savedContainerHeight, unboundedHeight) : unboundedHeight
+        if self.textContainer.size.height != unboundedHeight {
+            self.textContainer.size.height = unboundedHeight
         }
         // [T-attachment-zero-origin 2026-05-23] Invalidate glyph properties
         // (not just layout) for the full range before ensureLayout. Otherwise
@@ -506,8 +517,8 @@ extension SelectableMarkdownTextView {
         // Restore textContainer height after all boundingRect queries are done.
         // Only when it actually changed — see layoutSubviews for why we avoid
         // redundant setSize: calls.
-        if self.textContainer.size.height != savedContainerHeight {
-            self.textContainer.size.height = savedContainerHeight
+        if self.textContainer.size.height != restoreHeight {
+            self.textContainer.size.height = restoreHeight
         }
 
         attachmentViews = newViews

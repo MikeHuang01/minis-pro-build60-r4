@@ -228,43 +228,39 @@ check("every writer of the mode reads the same key, so the pages cannot disagree
       && !section.contains("\"agent.linux.acceleration.mode\"")
       && !rootfsPage.contains("LinuxAcceleration"))
 
-// MARK: - [2c] Compact card layout ([T-rootfs-ui-jit-card])
-//
-// A device screenshot showed the opposite of what these five checks pin: the
-// status SENTENCE sat in the title row's trailing column, so on a phone it
-// wrapped into a stack of short green lines beside the title; the signature
-// diagnostics were pushed to the right edge the same way; and "Stop Using
-// Runtime JIT" was a full-width red row even though turning JIT off destroys
-// nothing. Short badge on the title row, explanation on its own left-aligned
-// line, neutral action.
+// MARK: - [2c] Switch + status row layout
 
-let titleRow = between(section, "HStack(alignment: .firstTextBaseline, spacing: 8) {", "Spacer(minLength: 8)")
-let detailLine = between(section, "private var statusDetail: String?", "/// The route this process uses")
 let factRowBody = between(section, "private func factRow(", "/// What one probe pass collects")
+check("Runtime JIT is presented as a toggle bound to the shared mode",
+      section.contains("Toggle(isOn: jitEnabledBinding)")
+      && section.contains("get: { mode == LinuxAcceleration.jit }")
+      && section.contains("mode = LinuxAcceleration.optimized"))
+check("status has a separate colored status row",
+      section.contains("Text(AppLocalized(\"Status\"))")
+      && section.contains("Text(statusSummary)")
+      && section.contains("statusColor(for: $0)"))
+check("unavailable JIT remains honest and offers the setup sheet",
+      section.contains("RuntimeJITCapability.resolve(facts).isAvailable")
+      && section.contains("showSetup = true")
+      && section.contains("JITSetupSheet(attached: $debuggerAttached)"))
+check("route, signature and verbose status details are folded under DisclosureGroup",
+      section.contains("DisclosureGroup(isExpanded: $showDiagnostics)")
+      && !factRowBody.isEmpty && !factRowBody.contains("Spacer(") && !factRowBody.contains("HStack"))
+check("status summary covers active, pending, unavailable and disabled modes",
+      section.contains("case .active(.debugger)")
+      && section.contains("case .pendingLaunch")
+      && section.contains("case .requestedUnavailable")
+      && section.contains("case .off"))
 
-check("the title row carries a short badge, never the status sentence",
-      section.contains("RuntimeJITCapability.badge(for: RuntimeJITCapability.modeState(facts))")
-      && !code(section).contains("Text(statusTitle)")
-      && !titleRow.isEmpty && !titleRow.contains("modeState") && !titleRow.contains("title(for:"))
-check("the state explanation is its own full-width, left-aligned line",
-      !detailLine.isEmpty && !detailLine.contains("Spacer")
-      && section.contains(".fixedSize(horizontal: false, vertical: true)"))
-check("route and signature are left-aligned label/value pairs",
-      !factRowBody.isEmpty && !factRowBody.contains("Spacer(") && !factRowBody.contains("HStack"))
-check("every badge is one or two words, not a sentence",
-      capability.contains("static func badge(for mode: ModeState) -> String")
-      && between(capability, "static func badge(for mode: ModeState) -> String", "static func title(for route: Route)")
-            .components(separatedBy: "AppLocalized(\"").count - 1 == 4)
-check("stopping runtime JIT is a neutral action, not a red full row",
-      !section.contains(".foregroundColor(.red)")
-      && section.contains("Label(LKey(\"Stop Using Runtime JIT\"), systemImage: CompatSymbol.resolve(\"bolt.slash\"))"))
-
-// MARK: - [2d] The visible title is the acronym
+// MARK: - [2d] The visible title is the full name
 //
-// A device pass showed "Runtime JIT" spending the title row on a name the page
-// already has, squeezing the status badge on a phone. The rename is a TEXT
-// change only: the key stays "Runtime JIT" (so both hosts — Rootfs and Tools —
-// keep rendering the same section) and no capability logic moves.
+// The fourth device pass (2026-12-18) showed the acronym-only title was the
+// wrong call for the new switch layout the user asked for: reference design
+// (Rootfs page, dark) reads "Runtime JIT" with a toggle and a "status" line
+// underneath. So the catalog values are back to the full name in all three
+// shipped languages. Still a TEXT change only: the key stays "Runtime JIT"
+// (both hosts — Rootfs and Tools — keep rendering the same section) and no
+// capability logic moves.
 let catalogData = try? Data(contentsOf: root.appendingPathComponent("Localizable.xcstrings"))
 let catalog = (try? JSONSerialization.jsonObject(with: catalogData ?? Data())) as? [String: Any] ?? [:]
 func localized(_ key: String, _ language: String) -> String? {
@@ -276,10 +272,15 @@ func localized(_ key: String, _ language: String) -> String? {
           unit["state"] == "translated" else { return nil }
     return unit["value"]
 }
-check("the card's visible title is JIT in every shipped language",
-      localized("Runtime JIT", "en") == "JIT"
-      && localized("Runtime JIT", "zh-Hans") == "JIT"
-      && localized("Runtime JIT", "zh-Hant") == "JIT")
+check("the card's visible title is the full name in every shipped language",
+      localized("Runtime JIT", "en") == "Runtime JIT"
+      && localized("Runtime JIT", "zh-Hans") == "运行时 JIT"
+      && localized("Runtime JIT", "zh-Hant") == "執行階段 JIT")
+// The two Chinese titles must still be real translations, not the English
+// string pasted over: the switch row is the only place a user reads the name.
+check("the Chinese titles are translated, not copied from English",
+      !(localized("Runtime JIT", "zh-Hans") ?? "").contains("Runtime")
+      && !(localized("Runtime JIT", "zh-Hant") ?? "").contains("Runtime"))
 check("card row and section header still share that one key",
       section.components(separatedBy: "AppLocalized(\"Runtime JIT\")").count - 1 == 2)
 check("no second title key was invented in code",

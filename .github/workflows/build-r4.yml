@@ -533,12 +533,27 @@ jobs:
 
           Source: ${{ github.sha }}
 
-          - MinisDev: RootHide Files ZIP/GZIP import, RootHide legacy detection/removal, and duplicate-install guards.
-          - RootFS: persistent /root backup and restore, visible reset/backup/restore controls, and localized guidance.
-          - AOJIT: package-database-aware install controls and separately confirmed same-series compatible versions.
-          - Settings: a single Enhanced Background Execution entry.
-          - Chat: copy the delegate result summary from the result card; remove per-block copy rows.
-          - Bounded composer recovery and separate background grant ownership.
+          This build covers the 2026-12-18 device pass (fourth round).
+
+          - MinisDev: deployment no longer stays blocked. The RootHide scan
+            cache had no producer, so the card reported an empty
+            \"could not verify\" reason forever and refused every import.
+          - RootFS: the actions area is one entry point with a plain-language
+            choice (reset / reset + back up / restore) instead of three
+            adjacent buttons; the \"prepare maintenance restart\" step is gone.
+          - JIT: the section is a switch with one status line, titled
+            \"Runtime JIT\" again, and the status names the route in words.
+          - Settings: the LLM provider rows use the same icon language as the
+            rest of the page; the thinking sheet no longer greys out \"Off\"
+            against a bold-looking list.
+          - About: back to the official layout (no contributor block).
+          - Appearance: thinking indicator option reads \"Minis Pro\".
+          - Chat: a sub agent's fallback row wraps instead of being clipped.
+
+          Earlier rounds, still included: blockquote copy anchoring, settings
+          navigation without transition ghosts, AOJIT package-database-aware
+          repairs, single-entry background execution, bounded compaction retry,
+          and safe sub agent resume.
 
           Device behavior, including performance and package availability, depends on the local environment.
 

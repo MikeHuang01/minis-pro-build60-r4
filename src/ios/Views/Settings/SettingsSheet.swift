@@ -244,6 +244,7 @@ struct SettingsSheet: View {
         } label: {
             HStack(spacing: 8) {
                 label()
+                    .font(.body)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: "chevron.right")
                     .font(.system(size: 13, weight: .semibold))
@@ -266,16 +267,16 @@ struct SettingsSheet: View {
         Section {
             settingsNavigationRow(.providers, id: "settings.providers") {
                 if #available(iOS 26, *) {
-                    Label { Text("Manage Providers") } icon: { SettingsRowIcon(symbol: "key.circle.fill", classic: true) }
+                    Label { Text("Manage Providers") } icon: { SettingsRowIcon(symbol: "key.fill", size: 10.5, color: Color(UIColor.systemIndigo)) }
                 } else {
-                    Label { Text("Manage Providers") } icon: { SettingsRowIcon(symbol: "lock.circle.fill", classic: true) }
+                    Label { Text("Manage Providers") } icon: { SettingsRowIcon(symbol: "lock.fill", size: 10.5, color: Color(UIColor.systemIndigo)) }
                 }
             }
             settingsNavigationRow(.modelGroups, id: "settings.modelGroups") {
-                Label { Text("Model Groups") } icon: { SettingsRowIcon(symbol: "gearshape.circle.fill", classic: true) }
+                Label { Text("Model Groups") } icon: { SettingsRowIcon(symbol: "gearshape.fill", size: 10.5, color: .orange) }
             }
             settingsNavigationRow(.usage, id: "settings.usage") {
-                Label { Text("Token Usage") } icon: { SettingsRowIcon(symbol: "chart.line.uptrend.xyaxis.circle.fill", classic: true) }
+                Label { Text("Token Usage") } icon: { SettingsRowIcon(symbol: "chart.line.uptrend.xyaxis", size: 10.5, color: .green) }
             }
         } header: {
             Text("LLM Providers")

@@ -1,6 +1,305 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Reset or Restore Linux Data" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reset or Restore Linux Data"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重置或恢复 Linux 数据"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重設或還原 Linux 資料"
+          }
+        }
+      }
+    },
+    "Delete the entire Linux filesystem and restore factory state. All files in /root and installed packages will be lost." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete the entire Linux filesystem and restore factory state. All files in /root and installed packages will be lost."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除整个 Linux 文件系统并恢复出厂状态。/root 中的所有文件和已安装软件包都会丢失。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪除整個 Linux 檔案系統並還原為原廠狀態。/root 中的所有檔案和已安裝套件都會遺失。"
+          }
+        }
+      }
+    },
+    "Back up /root to app storage first, then reset the Linux filesystem. You can restore that data later." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Back up /root to app storage first, then reset the Linux filesystem. You can restore that data later."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "先将 /root 备份到 App 存储，再重置 Linux 文件系统。之后可以恢复这些数据。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "先將 /root 備份到 App 儲存空間，再重設 Linux 檔案系統。之後可以還原這些資料。"
+          }
+        }
+      }
+    },
+    "Restore /root from the most recent backup. A backup must already exist." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restore /root from the most recent backup. A backup must already exist."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从最近一次备份恢复 /root。必须已有备份。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "從最近一次備份還原 /root。必須已有備份。"
+          }
+        }
+      }
+    },
+    "The Linux filesystem is mounted in this process and cannot safely be reset or restored now. Minis cannot restart itself. Force-quit it from the app switcher and reopen it within 10 minutes; the queued operation runs once in maintenance mode. If the time expires, the operation is discarded and nothing changes." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The Linux filesystem is mounted in this process and cannot safely be reset or restored now. Minis cannot restart itself. Force-quit it from the app switcher and reopen it within 10 minutes; the queued operation runs once in maintenance mode. If the time expires, the operation is discarded and nothing changes."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Linux 文件系统已在当前进程中挂载，现在无法安全重置或恢复。Minis 无法自行重启。请从应用切换器中强制退出，并在 10 分钟内重新打开；排队的操作将在维护模式下自动运行一次。若超时，操作会被丢弃，不会更改任何内容。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Linux 檔案系統已在目前程序中掛載，現在無法安全地重設或還原。Minis 無法自行重新啟動。請從 App 切換器中強制結束，並在 10 分鐘內重新開啟；排隊的操作會在維護模式中自動執行一次。若逾時，操作會被捨棄，不會變更任何內容。"
+          }
+        }
+      }
+    },
+    "Why is a cold restart required?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Why is a cold restart required?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "为什么需要冷启动？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "為什麼需要冷啟動？"
+          }
+        }
+      }
+    },
+    "Force-quit Minis in the app switcher, then open it again within 10 minutes." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Force-quit Minis in the app switcher, then open it again within 10 minutes."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请从应用切换器中强制退出 Minis，并在 10 分钟内重新打开。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請從 App 切換器中強制結束 Minis，並在 10 分鐘內重新開啟。"
+          }
+        }
+      }
+    },
+    "Choose a RootFS operation" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose a RootFS operation"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择 RootFS 操作"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇 RootFS 操作"
+          }
+        }
+      }
+    },
+    "JIT details" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "JIT details"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "JIT 详情"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "JIT 詳細資訊"
+          }
+        }
+      }
+    },
+    "Status unavailable" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Status unavailable"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "状态不可用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "狀態無法使用"
+          }
+        }
+      }
+    },
+    "Enabled (debugger connected)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enabled (debugger connected)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已开启（已连接调试器）"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已啟用（已連接除錯器）"
+          }
+        }
+      }
+    },
+    "Takes effect next launch" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Takes effect next launch"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下次启动生效"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下次啟動生效"
+          }
+        }
+      }
+    },
+    "Enabled, but executable memory is unavailable" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enabled, but executable memory is unavailable"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已开启，但无法获取可执行内存"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已啟用，但無法取得可執行記憶體"
+          }
+        }
+      }
+    },
     "Debugger-attached executable memory" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -622,19 +921,19 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "JIT"
+            "value" : "Runtime JIT"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "JIT"
+            "value" : "运行时 JIT"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "JIT"
+            "value" : "執行階段 JIT"
           }
         }
       }

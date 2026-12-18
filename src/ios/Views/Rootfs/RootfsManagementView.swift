@@ -10,9 +10,11 @@ import UniformTypeIdentifiers
 
 struct RootfsManagementView: View {
     @ObservedObject private var rootfsMaintenance = RootfsMaintenanceGate.shared
-    @State private var showMaintenanceRestartConfirmation = false
     @StateObject private var viewModel = RootfsManagementViewModel()
     @State private var showFileBrowser = false
+    @State private var showRootfsActions = false
+    @State private var showMaintenanceDetails = false
+    @State private var rootfsActionAfterDismiss: (() -> Void)?
     @State private var showMinisDevFileImporter = false
     /// [T-rootfs-ui-minisdev-card] The card's reference details start folded:
     /// the single diagnosis and the actions are what it shows first.
@@ -122,56 +124,43 @@ struct RootfsManagementView: View {
                     .disabled(viewModel.isProcessing)
                 }
 
-                // [T-rootfs-maintenance-pending] These actions are never
-                // silently greyed out. While Linux is mounted they cannot run in
-                // this process (the kernel has no supported unmount), so a tap
-                // now queues the operation for the next cold maintenance launch
-                // instead of leaving a dead control that explains nothing.
-                Button(action: { viewModel.beginRootfsAction(.reset(keepUserData: false)) }) {
-                    Label(AppLocalized("Reset Rootfs"), systemImage: CompatSymbol.resolve("arrow.clockwise"))
+                Button(action: { showRootfsActions = true }) {
+                    Label(AppLocalized("Reset or Restore Linux Data"),
+                          systemImage: CompatSymbol.resolve("arrow.triangle.2.circlepath"))
                 }
                 .disabled(viewModel.isProcessing)
-
-                Button(action: { viewModel.beginRootfsAction(.reset(keepUserData: true)) }) {
-                    Label(AppLocalized("Reset & Backup User Data"), systemImage: CompatSymbol.resolve("archivebox.fill"))
+                .sheet(isPresented: $showRootfsActions, onDismiss: {
+                    let action = rootfsActionAfterDismiss
+                    rootfsActionAfterDismiss = nil
+                    action?()
+                }) {
+                    rootfsActionSelector
                 }
-                .disabled(viewModel.isProcessing)
-
-                Button(action: { viewModel.beginRestoreRootfsAction() }) {
-                    Label(AppLocalized("Restore User Data"), systemImage: CompatSymbol.resolve("arrow.up.circle.fill"))
-                }
-                // Restore keeps its data prerequisite (there must be a backup
-                // to restore) but no longer hides behind the kernel state.
-                .disabled(viewModel.isProcessing || !viewModel.hasBackup)
-                .opacity(viewModel.hasBackup ? 1 : 0.55)
 
                 if !viewModel.isInstalled {
                     Text(AppLocalized("Install Rootfs before running Linux tools or managing a MinisDev RootFS copy."))
                         .font(.caption).foregroundColor(.secondary)
                 }
                 if viewModel.requiresMaintenanceForRootfsActions {
-                    Text(AppLocalized("Linux is mounted in this process, so Reset, Reset & Backup and Restore run on the next cold launch. Tapping one queues it and you then force-quit Minis from the app switcher and reopen it; maintenance mode runs the queued operation automatically. Minis cannot restart itself."))
-                        .font(.caption)
-                        .foregroundColor(.orange)
+                    DisclosureGroup(isExpanded: $showMaintenanceDetails) {
+                        Text(AppLocalized("The Linux filesystem is mounted in this process and cannot safely be reset or restored now. Minis cannot restart itself. Force-quit it from the app switcher and reopen it within 10 minutes; the queued operation runs once in maintenance mode. If the time expires, the operation is discarded and nothing changes."))
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } label: {
+                        Text(AppLocalized("Why is a cold restart required?"))
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
                 }
                 if let queued = viewModel.pendingMaintenanceOperation {
                     Label(String(format: AppLocalized("Queued for the next launch: %@"), queued.localizedTitle),
                           systemImage: CompatSymbol.resolve("clock.arrow.circlepath"))
                         .font(.caption)
-                        .foregroundColor(.secondary)
-                    Text(AppLocalized("Force-quit Minis now and reopen it within 10 minutes. The queued operation runs automatically once; if the window expires it is discarded and nothing changes."))
+                        .foregroundColor(.green)
+                    Text(AppLocalized("Force-quit Minis in the app switcher, then open it again within 10 minutes."))
                         .font(.caption2)
-                        .foregroundColor(.secondary)
-                }
-                // Kept as an advanced path: prepare a maintenance launch that
-                // runs nothing on its own (useful when the user wants to look at
-                // the page first).
-                if viewModel.requiresMaintenanceForRootfsActions {
-                    Button(AppLocalized("Prepare Maintenance Restart")) {
-                        showMaintenanceRestartConfirmation = true
-                    }
-                    .font(.caption)
-                    .disabled(viewModel.isProcessing || KernelBootThread.isRunning)
+                        .foregroundColor(.orange)
                 }
                 if viewModel.hasBackup && !viewModel.isInstalled {
                     Text(AppLocalized("Install Rootfs again before restoring the saved user data."))
@@ -210,11 +199,6 @@ struct RootfsManagementView: View {
                     Text(AppLocalized("• Reset: Delete everything\n• Backup: Save /root directory\n• Restore: Recover saved data"))
                         .font(.caption)
                         .foregroundColor(.secondary)
-                    if ISHKernel.shared.isBooted || RootfsManager.shared.didResetWhileBooted {
-                        Text(AppLocalized("Restart Minis before installing, resetting, or restoring RootFS data. The Linux filesystem is mounted for this process."))
-                            .font(.caption)
-                            .foregroundColor(.orange)
-                    }
                 }
             }
         }
@@ -256,25 +240,6 @@ struct RootfsManagementView: View {
             CompatAlertAction(AppLocalized("Reset & Backup"), role: .destructive) {
                 viewModel.resetRootfs(keepUserData: true)
 
-            }
-        }
-        .compatAlert(AppLocalized("Prepare maintenance restart?"),
-                     isPresented: $showMaintenanceRestartConfirmation,
-                     message: AppLocalized("This only affects the next launch and expires in 10 minutes. Stop active sessions and backups, then force-quit Minis from the app switcher and reopen it. The first screen will stay on the session list so RootFS is not mounted.")) {
-            CompatAlertAction(AppLocalized("Cancel"), role: .cancel) {}
-            CompatAlertAction(AppLocalized("Prepare Restart")) {
-                guard SessionActivityTracker.shared.busySessions.isEmpty,
-                      !BackupRunController.shared.isRunning,
-                      !viewModel.isProcessing else {
-                    MinisToast.show(AppLocalized("Stop active sessions, backups, and RootFS operations before entering maintenance mode."))
-                    return
-                }
-                guard !KernelBootThread.isRunning else {
-                    MinisToast.show(AppLocalized("A RootFS boot is in progress. Wait for it to finish, then prepare the maintenance restart."))
-                    return
-                }
-                rootfsMaintenance.requestForNextLaunch()
-                MinisToast.show(AppLocalized("Maintenance restart is ready. Force-quit Minis, then reopen it within 10 minutes."), duration: 4)
             }
         }
         .sheet(isPresented: $showFileBrowser) {
@@ -341,6 +306,76 @@ struct RootfsManagementView: View {
             CompatAlertAction(AppLocalized("Cancel"), role: .cancel) {}
             CompatAlertAction(AppLocalized("Remove Copy"), role: .destructive) {
                 viewModel.removeRootHideMinisDevCopy()
+            }
+        }
+    }
+
+    /// A single entry point keeps the Actions section simple, while the
+    /// descriptions make the consequences of each Linux-data operation clear.
+    private var rootfsActionSelector: some View {
+        CompatNavigationStack {
+            List {
+                Section {
+                    Button(action: {
+                        rootfsActionAfterDismiss = {
+                            viewModel.beginRootfsAction(.reset(keepUserData: false))
+                        }
+                        showRootfsActions = false
+                    }) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Label(AppLocalized("Reset Rootfs"), systemImage: CompatSymbol.resolve("arrow.clockwise"))
+                            Text(AppLocalized("Delete the entire Linux filesystem and restore factory state. All files in /root and installed packages will be lost."))
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(viewModel.isProcessing)
+
+                    Button(action: {
+                        rootfsActionAfterDismiss = {
+                            viewModel.beginRootfsAction(.reset(keepUserData: true))
+                        }
+                        showRootfsActions = false
+                    }) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Label(AppLocalized("Reset & Backup User Data"), systemImage: CompatSymbol.resolve("archivebox.fill"))
+                            Text(AppLocalized("Back up /root to app storage first, then reset the Linux filesystem. You can restore that data later."))
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(viewModel.isProcessing)
+
+                    Button(action: {
+                        rootfsActionAfterDismiss = {
+                            viewModel.beginRestoreRootfsAction()
+                        }
+                        showRootfsActions = false
+                    }) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Label(AppLocalized("Restore User Data"), systemImage: CompatSymbol.resolve("arrow.up.circle.fill"))
+                            Text(AppLocalized("Restore /root from the most recent backup. A backup must already exist."))
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(viewModel.isProcessing || !viewModel.hasBackup)
+                    .opacity(viewModel.hasBackup ? 1 : 0.55)
+                }
+            }
+            .compatInsetGroupedList()
+            .navigationTitle(AppLocalized("Choose a RootFS operation"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .compatTopBarTrailing) {
+                    Button(AppLocalized("Done")) { showRootfsActions = false }
+                }
             }
         }
     }
@@ -1047,7 +1082,22 @@ class RootfsManagementViewModel: ObservableObject {
             // re-derives; otherwise the cached scan is reused, which is what
             // keeps re-entering the page from re-walking the jbroot parents.
             MinisDevEnvironmentInstaller.invalidateRootHideDocumentsScanIfNeeded(force: force)
-            let hidden = MinisDevEnvironmentInstaller.cachedRootHideSnapshot() ?? (state: MinisDevEnvironmentInstaller.RootHideDocumentsState.unavailable(""), plan: nil)
+            // [T-minisdev-scan-producer] This used to call only
+            // `cachedRootHideSnapshot()`, which READS the cache and never fills
+            // it, and nothing else in the app ever called
+            // `cachedRootHideStateAndPlan()`. The slot therefore stayed nil for
+            // the life of the process, the `??` fallback below turned that into
+            // `.unavailable("")`, and the card showed "Could not verify RootHide
+            // Documents" with an EMPTY reason forever — blocking every import
+            // and download even after a reinstall (the cache is per process, so
+            // a fresh install simply started empty again). The device screenshot
+            // of the fourth pass is exactly that empty-suffix message.
+            //
+            // `cachedRootHideStateAndPlan()` is the one function that scans and
+            // then fills the slot (and reuses it when it is already filled), so
+            // it is what this call site must use: the first paint stays cheap
+            // because the main-thread path above still only READS the cache.
+            let hidden = MinisDevEnvironmentInstaller.cachedRootHideStateAndPlan()
             let rootfsSize = installed ? (try? RootfsManager.shared.getRootfsSize()) : nil
             let rootfsManaged: Bool
             switch canonicalState {

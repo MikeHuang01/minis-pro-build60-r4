@@ -167,42 +167,43 @@ let actionsMarker = "Section(header: Text(LKey(\"Actions\")))"
 check("Actions section is a direct, unconditional List child",
       !list.isEmpty && containsDirectChild(actionsMarker, in: list))
 let actions = block(after: actionsMarker, in: management)
-// [T-rootfs-maintenance-pending] The three actions used to open their alerts
-// directly and were `.disabled` while the kernel was mounted. A tap now goes
-// through ONE decision point, which either runs the action or queues it for a
-// cold maintenance launch. The rows stay present and unconditional, which is
-// what this contract is about; only the tap target changed.
-let resetButtonMarker = "Button(action: { viewModel.beginRootfsAction(.reset(keepUserData: false)) }) {"
-let backupButtonMarker = "Button(action: { viewModel.beginRootfsAction(.reset(keepUserData: true)) }) {"
-let restoreButtonMarker = "Button(action: { viewModel.beginRestoreRootfsAction() }) {"
-check("Reset action is defined directly in Actions", containsDirectChild(resetButtonMarker, in: actions))
-check("Reset & Backup action is defined directly in Actions", containsDirectChild(backupButtonMarker, in: actions))
-check("Restore action is defined directly in Actions", containsDirectChild(restoreButtonMarker, in: actions))
-check("Reset button label uses AppLocalized", actions.contains("Label(AppLocalized(\"Reset Rootfs\")"))
-check("Reset & Backup button label uses AppLocalized",
-      actions.contains("Label(AppLocalized(\"Reset & Backup User Data\")"))
-check("Restore button label uses AppLocalized", actions.contains("Label(AppLocalized(\"Restore User Data\")"))
-
-let restoreDetails: String = {
-    guard let range = actions.range(of: restoreButtonMarker) else { return "" }
-    let tail = String(actions[range.upperBound...])
-    guard let opacity = tail.range(of: ".opacity") else { return tail }
-    return String(tail[..<opacity.lowerBound])
-}()
+let selector = block(after: "private var rootfsActionSelector: some View {", in: management)
+check("Actions section has one clear entry point for Linux data operations",
+      actions.contains("Label(AppLocalized(\"Reset or Restore Linux Data\")"))
+        && actions.contains("showRootfsActions = true"))
+// The three explanatory choices live in the selector rather than competing
+// side-by-side in the main Actions section. Keep their production call sites
+// pinned here because each action has different data-loss semantics.
+let resetAction = "viewModel.beginRootfsAction(.reset(keepUserData: false))"
+let backupAction = "viewModel.beginRootfsAction(.reset(keepUserData: true))"
+let restoreAction = "viewModel.beginRestoreRootfsAction()"
+check("Reset action is defined in the selector", selector.contains(resetAction))
+check("Reset & Backup action is defined in the selector", selector.contains(backupAction))
+check("Restore action is defined in the selector", selector.contains(restoreAction))
+check("all operation labels use AppLocalized",
+      selector.contains("Label(AppLocalized(\"Reset Rootfs\")")
+        && selector.contains("Label(AppLocalized(\"Reset & Backup User Data\")")
+        && selector.contains("Label(AppLocalized(\"Restore User Data\")"))
+check("selector explains each operation in plain language",
+      selector.contains("All files in /root and installed packages will be lost")
+        && selector.contains("Back up /root to app storage first")
+        && selector.contains("most recent backup"))
 check("Restore disabled guard keeps the data prerequisite",
-      restoreDetails.contains(".disabled(")
-        && restoreDetails.contains("!viewModel.hasBackup"))
+      selector.contains(".disabled(viewModel.isProcessing || !viewModel.hasBackup)"))
 check("no RootFS action is silently disabled by the mounted kernel",
-      !restoreDetails.contains("ISHKernel.shared.isBooted")
-        && !actions.contains(".disabled(viewModel.isProcessing || ISHKernel.shared.isBooted || RootfsManager.shared.didResetWhileBooted)"))
+      !selector.contains("ISHKernel.shared.isBooted")
+        && !selector.contains("RootfsManager.shared.didResetWhileBooted"))
 check("the mounted-kernel case is answered with a queued maintenance operation",
       actions.contains("viewModel.requiresMaintenanceForRootfsActions")
         && actions.contains("Queued for the next launch")
         && management.contains("func beginRootfsAction(_ operation: RootfsMaintenanceOperation) {"))
 check("kernel restart guidance is localized",
-      actions.contains("AppLocalized(\"Quit and reopen Minis")
+      actions.contains("AppLocalized(\"Why is a cold restart required?\")")
         || actions.contains("AppLocalized(\"Restart Minis")
         || actions.contains("AppLocalized(\"Linux is mounted in this process"))
+check("obsolete Prepare Maintenance Restart path is removed",
+      !management.contains("Prepare Maintenance Restart")
+        && !management.contains("showMaintenanceRestartConfirmation"))
 
 print("\n[2] Persistent backup storage is contained and a real directory")
 let restorePersisted = block(after: "private func restorePersistedBackupIfAvailable()", in: management)

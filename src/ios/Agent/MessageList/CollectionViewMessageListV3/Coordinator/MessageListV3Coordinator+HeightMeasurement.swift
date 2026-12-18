@@ -45,6 +45,11 @@ extension CollectionViewMessageListV3.Coordinator {
         /// (4 top + 4 bottom) — callers add only the SwiftUI wrapper's
         /// .padding(.vertical, 2) (+4), NOT the historical +8.
         static func measureAttributedStringHeight(_ attrStr: NSAttributedString, width: CGFloat) -> CGFloat {
+            // Collection-view bounds can be transient during first layout; keep
+            // TextKit's calculation width finite and positive. 1e7pt is the
+            // same finite unbounded-height cap enforced by setSize guard.
+            let safeWidth = width.isFinite ? max(width, 1) : 1
+            let unboundedHeight = SelectableMarkdownTextView.textContainerUnboundedHeight
             // Watchdog guard: UITextView.sizeThatFits is near-O(n²) in line
             // count (the 29k-char / 8-10s SLOW MEASURE history,
             // T-ios-longreply-boundingRect-watchdog). Above the cap, fall back
@@ -52,7 +57,7 @@ extension CollectionViewMessageListV3.Coordinator {
             // drift — on a 10000pt+ cell a ±20pt error is invisible.
             guard attrStr.length <= 8000 else {
                 let storage = NSTextStorage(attributedString: attrStr)
-                let container = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
+                let container = NSTextContainer(size: CGSize(width: safeWidth, height: unboundedHeight))
                 container.lineFragmentPadding = 0
                 let lm = NSLayoutManager()
                 lm.addTextContainer(container)
@@ -63,7 +68,7 @@ extension CollectionViewMessageListV3.Coordinator {
             }
             measureTextView.attributedText = attrStr
             let size = measureTextView.sizeThatFits(
-                CGSize(width: width, height: .greatestFiniteMagnitude))
+                CGSize(width: safeWidth, height: unboundedHeight))
             return ceil(size.height)
         }
 
@@ -168,7 +173,7 @@ extension CollectionViewMessageListV3.Coordinator {
             let font = UIFont.systemFont(ofSize: fontSize)
             let attr = NSAttributedString(string: text, attributes: [.font: font])
             let bounds = attr.boundingRect(
-                with: CGSize(width: usableTextWidth, height: .greatestFiniteMagnitude),
+                with: CGSize(width: usableTextWidth, height: SelectableMarkdownTextView.textContainerUnboundedHeight),
                 options: [.usesLineFragmentOrigin, .usesFontLeading],
                 context: nil
             )

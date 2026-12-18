@@ -69,21 +69,8 @@ struct AboutView: View {
     }()
 
 
-    // MARK: - Contributor block  [T-about-contributor]
-
-    /// Copy for the contributor block. Deliberately literal Chinese rather than
-    /// a String Catalog key: this is the maintainer's own dedication, and it
-    /// should read identically whatever language the app is set to.
-    private static let contributorTitle = "Pro 版本贡献者 sakknn"
-    private static let contributorIntro = "Minis Pro 由 sakknn 维护，专注把设备能力用到极致。"
-    private static let contributorButtonTitle = "加入 Sakknn"
-
-    /// The QQ group invite, kept in one piece. Long query strings are easy to
-    /// truncate by accident when they are split across lines, and a broken
-    /// invite link fails silently (the page opens but refuses the join).
-    private static let contributorGroupURL = "https://qun.qq.com/universal-share/share?ac=1&authKey=%2FR1jK4%2BlZz6skE3KofWjgFPzYlyjrqNFdumJ6wo%2Fm%2FBFi2gOleXLu6wKq0rCJ33F&busi_data=eyJncm91cENvZGUiOiIxNzE0NjE1MDUiLCJ0b2tlbiI6IjhsNmhGMmxDQXZhN0ZHNVRpZUZhRDk0aGQyZmQwOFl1Y2hwYWN6WXpXMHZzU1ZaRklveENnNW5SdTdoRzQ2VkkiLCJ1aW4iOiIzODY3NjMxOTUifQ%3D%3D&data=ac2smqmTkFdKGkaSh4g6aopCTJRPFx9j7T48LANfFhtHnAMxwoG1CRsabMehX7dLC8Vx6GfnJ52ulQura6oYxA&svctype=4&tempid=h5_group_info"
-
-    /// App icon, pinned left so the contributor artwork can sit beside it.
+    /// App icon, flush left: the version block below reads as one header group
+    /// instead of a centred hero image.
     private var appIconView: some View {
         Group {
             if let icon = UIImage(named: "AppIcon60x60") ?? UIImage(named: "AppIcon") {
@@ -103,78 +90,16 @@ struct AboutView: View {
         )
     }
 
-    /// Contributor artwork, shipped as a loose bundle resource (registered in
-    /// the Resources build phase) rather than an asset-catalog entry so the
-    /// image is addressable by filename and survives a catalog rebuild.
-    private var contributorArtwork: some View {
-        Group {
-            if let url = Bundle.main.url(forResource: "minis-pro-contributor", withExtension: "jpg"),
-               let image = UIImage(contentsOfFile: url.path) {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                RoundedRectangle(cornerRadius: 18)
-                    .fill(Color(UIColor.secondarySystemFill))
-                    .overlay(
-                        Image(systemName: CompatSymbol.resolve("person.crop.square"))
-                            .font(.system(size: 30))
-                            .foregroundColor(.secondary)
-                    )
-            }
-        }
-        .frame(width: 80, height: 80)
-        .clipShape(RoundedRectangle(cornerRadius: 18))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18)
-                .stroke(Color(UIColor.separator), lineWidth: 0.5)
-        )
-    }
-
     var body: some View {
         List {
             // MARK: - Project Info
             Section {
                 VStack(alignment: .leading, spacing: 12) {
-                    // Icon + contributor artwork side by side, flush left: the
-                    // pair reads as one header block instead of a centred
-                    // hero image.
+                    // Icon alone, flush left: the official layout has a single
+                    // header image, not a pair.
                     HStack(alignment: .center, spacing: 12) {
                         appIconView
-                        contributorArtwork
                         Spacer(minLength: 0)
-                    }
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(Self.contributorTitle)
-                            .font(.headline)
-                        Text(Self.contributorIntro)
-                            .font(.subheadline)
-                            .foregroundColor(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Button {
-                            if let url = URL(string: Self.contributorGroupURL) {
-                                UIApplication.shared.open(url)
-                            }
-                        } label: {
-                            // Centre the caption inside the bordered button.
-                            // A bare Label hugs its content and, because the
-                            // surrounding VStack is leading-aligned, the text
-                            // sat against the left edge of the pill.
-                            HStack(spacing: 6) {
-                                Spacer(minLength: 0)
-                                Image(systemName: CompatSymbol.resolve("person.badge.plus"))
-                                Text(Self.contributorButtonTitle)
-                                    .multilineTextAlignment(.center)
-                                Spacer(minLength: 0)
-                            }
-                            .font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(Compat14BorderedProminentButtonStyle())
-                        .compatControlSize(.small)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 2)
                     }
 
                     Divider()
@@ -221,7 +146,13 @@ struct AboutView: View {
                                 .foregroundColor(.secondary)
                         }
                     } icon: {
-                        SettingsRowIcon(symbol: "link.circle.fill", classic: true)
+                        // [T-settings-plain-icons] Same colored-disc language as
+                        // the rest of Settings. These two rows were the last
+                        // holders of `classic: true` outside the offload page,
+                        // which drew a bare 17pt glyph next to rows that all use
+                        // a 25pt tinted disc — the one visual outlier left in
+                        // the About page.
+                        SettingsRowIcon(symbol: "link.circle.fill", size: 10.5, color: .blue)
                     }
                 }
                 Link(destination: URL(string: "https://github.com/OpenMinis/OpenMinis/issues")!) {
@@ -235,7 +166,7 @@ struct AboutView: View {
                                 .foregroundColor(.secondary)
                         }
                     } icon: {
-                        Image(systemName: CompatSymbol.resolve("exclamationmark.circle.fill"))
+                        SettingsRowIcon(symbol: "exclamationmark.circle.fill", size: 10.5, color: .orange)
                     }
                 }
             }

@@ -1023,8 +1023,22 @@ struct HelperDetailCard: View {
                             Text(r.0).font(.system(size: 12)).foregroundColor(Color(UIColor.secondaryLabel))
                                 .lineLimit(1).minimumScaleFactor(0.8)
                                 .frame(width: 84, alignment: .leading)
+                            // [T-subagent-row-wrap] The value used to be a bare
+                            // Text in this HStack: with the fixed 84pt label
+                            // column, a long value — the fallback transition
+                            // ("Switched from X to Y after a rate limit or
+                            // error", where X and Y each carry model, provider
+                            // and group) is the worst case — was laid out on one
+                            // line and clipped at the card's trailing edge, so
+                            // the user saw only its first half plus a "…" and
+                            // could not read which model actually served the
+                            // turn. Wrapping is the honest layout for a row
+                            // whose value is data, not a fixed label: up to
+                            // three lines, full height, still single-column.
                             Text(r.1).font(.system(size: 12, design: r.mono ? .monospaced : .default))
                                 .foregroundColor(Color(UIColor.label))
+                                .lineLimit(3)
+                                .fixedSize(horizontal: false, vertical: true)
                                 .compatTextSelection(.enabled)
                             // [T-subagent-thinking-badge] Same pill the main
                             // conversation's nav bar puts beside its model, so

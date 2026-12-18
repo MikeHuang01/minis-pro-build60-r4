@@ -112,7 +112,7 @@ extension SelectableMarkdownTextView {
     }
 
     func invalidateCellSizeIfNeeded() {
-        guard textContainer.size.width > 1 else {
+        guard textContainer.size.width.isFinite, textContainer.size.width > 1 else {
             return
         }
         // Re-entry guard: `cv.collectionViewLayout.invalidateLayout()` below
@@ -136,7 +136,8 @@ extension SelectableMarkdownTextView {
         // outer-cell probe width (~402) by SwiftUI's preferredLayoutAttributes
         // pass — measuring at that wrong width would write a 23pt-too-small
         // height into lastComputedHeight, producing the streaming spike.
-        let measureWidth: CGFloat = bounds.width > 1 ? bounds.width : textContainer.size.width
+        let measureWidth: CGFloat = bounds.width.isFinite && bounds.width > 1 ? bounds.width : textContainer.size.width
+        guard measureWidth.isFinite, measureWidth >= 1 else { return }
         // [TableGenDedup] Compute the sum of every TableAttachment's generation
         // counter. Streaming tables mutate rows in place without changing
         // textStorage.length, so the (storageLen, width) fingerprint alone
@@ -161,11 +162,11 @@ extension SelectableMarkdownTextView {
         }
         isInvalidatingCellSize = true
         defer { isInvalidatingCellSize = false }
-        let newHeight = sizeThatFits(CGSize(width: measureWidth, height: .greatestFiniteMagnitude)).height
+        let newHeight = sizeThatFits(CGSize(width: measureWidth, height: Self.textContainerUnboundedHeight)).height
         // sizeThatFits clamps textContainer.size.height — restore it (only
         // when actually clamped, to avoid a redundant setSize: → fillLayoutHole).
-        if textContainer.size.height < CGFloat.greatestFiniteMagnitude {
-            textContainer.size.height = CGFloat.greatestFiniteMagnitude
+        if textContainer.size.height != Self.textContainerUnboundedHeight {
+            textContainer.size.height = Self.textContainerUnboundedHeight
         }
         let previousHeight = lastComputedHeight
         if abs(newHeight - previousHeight) <= 1 {

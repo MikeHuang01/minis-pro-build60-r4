@@ -117,6 +117,23 @@ check("refresh takes a force flag and paints from cache first",
         && view.contains("if let cached {"))
 check("the background scan only re-derives on force",
       view.contains("MinisDevEnvironmentInstaller.invalidateRootHideDocumentsScanIfNeeded(force: force)"))
+// [T-minisdev-scan-producer] Regression guard, fourth device pass.
+//
+// The page used to READ the RootHide cache and never fill it: nothing outside
+// the tests called `cachedRootHideStateAndPlan()`, so the slot stayed nil, the
+// `??` fallback produced `.unavailable("")`, and the card blocked every import
+// with "Could not verify RootHide Documents" and an empty reason — through a
+// full reinstall, because the cache is per process. The fix is that the
+// background path must call the PRODUCER, not the reader. Without this check
+// the same edit can silently come back on any refactor of `refresh`.
+check("the background path fills the RootHide cache instead of only reading it",
+      view.contains("let hidden = MinisDevEnvironmentInstaller.cachedRootHideStateAndPlan()"))
+// The `?? .unavailable("")` fallback was the thing that swallowed the reason.
+// The `@Published` declaration's `.unavailable("")` initial value is a separate
+// (harmless) placeholder: it is replaced by the first scan before the card can
+// settle, and `isCheckingMinisDevState` covers the frame in between.
+check("the empty-reason fallback is gone, so a failure always names its cause",
+      !view.contains("cachedRootHideSnapshot() ?? (state: MinisDevEnvironmentInstaller.RootHideDocumentsState.unavailable(\"\")"))
 check("onAppear and foreground no longer force a scan",
       view.contains(".onAppear {\n            // [T-rootfs-management-first-paint] Not `force`: the cached scan")
         && view.contains("Foregrounding does NOT re-scan the hidden root"))

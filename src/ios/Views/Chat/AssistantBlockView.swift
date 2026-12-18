@@ -1803,13 +1803,28 @@ enum ThinkingIndicatorStyle: String, CaseIterable {
 
     /// [T-status-wave-text] Status words rise in letter by letter (on top of
     /// the existing blur/flip transition). Default off.
+    ///
+    /// [T-setting-scope-gating] Appearance hides this switch and the particle
+    /// one below unless the indicator style is Claude, so the getters must be
+    /// gated the same way `persistsThroughTools` above is. Without the gate a
+    /// value the user set in Claude style kept animating the Minis-style
+    /// thinking line after they switched back — a hidden switch that still
+    /// worked, which reads as "changing that setting does nothing" and then
+    /// as a surprise when the style is switched again.
     static let waveTextKey = "chat.statusWaveText"
-    static var waveText: Bool { UserDefaults.standard.bool(forKey: waveTextKey) }
+    static var waveText: Bool {
+        current == .claude && UserDefaults.standard.bool(forKey: waveTextKey)
+    }
 
     /// [T-thinking-dissolve] When thinking ends and the reply starts, the
     /// status line breaks into particles. Default off.
+    ///
+    /// Gated on the Claude style for the same reason as `waveText`: the switch
+    /// is only rendered there.
     static let dissolveKey = "chat.thinkingDissolve"
-    static var dissolve: Bool { UserDefaults.standard.bool(forKey: dissolveKey) }
+    static var dissolve: Bool {
+        current == .claude && UserDefaults.standard.bool(forKey: dissolveKey)
+    }
 }
 
 /// When each turn (message) and each thinking block started and ended, in
@@ -2431,26 +2446,22 @@ struct ThinkingLevelSheetView: View {
     private func thinkingRow(level: ThinkingLevel, isSelected: Bool) -> some View {
         // [T-thinking-sheet-native-icons] One icon language for the whole list.
         // Every row used to draw the `ThinkingIcon` PNG; that asset renders
-        // heavier and warmer than the system glyphs around it, so on device the
-        // "Off" row (tinted down to 40% opacity) looked like a native label
-        // while the tiers under it looked bold/highlighted. A plain outlined
-        // `lightbulb` at the same size and weight as the row text fixes that:
-        // secondary grey says "off", primary says "available", and the only
-        // colour left in the row is the selected blue checkmark.
-        let isOff = level == .off
-        let ink: Color = isOff ? .secondary : .primary
+        // heavier and warmer than native system glyphs. Every row now uses the
+        // same outlined `lightbulb`, body text, and primary color; the label
+        // itself communicates that reasoning is off, while the selected blue
+        // checkmark remains the only state accent.
         return Button {
             onSelect(level)
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: CompatSymbol.resolve("lightbulb"))
                     .font(.system(size: 16, weight: .regular))
-                    .foregroundColor(ink)
+                    .foregroundColor(.primary)
                     .frame(width: 20, alignment: .center)
                     .accessibilityHidden(true)
                 Text(level.displayName)
                     .font(.body)
-                    .foregroundColor(ink)
+                    .foregroundColor(.primary)
                 Spacer(minLength: 8)
                 if isSelected {
                     Image(systemName: CompatSymbol.resolve("checkmark"))

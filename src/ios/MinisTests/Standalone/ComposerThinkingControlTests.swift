@@ -67,21 +67,21 @@ check("picker uses composer-only native inset grouped list", sheet.contains("Thi
 check("existing model picker keeps default appearance", sheet.contains("usesComposerStyle: Bool = false") && source("Views/Providers/SessionModelPicker.swift").contains("ThinkingLevelSheetView("))
 check("legacy picker row retains its original default button style", sheet.contains("ThinkingLevelRowInteraction(composerStyle: usesComposerStyle") && sheet.contains("if composerStyle") && sheet.contains("content\n        }"))
 check("Off and enabled tiers are separate groups", sheet.contains("thinkingRow(level: .off") && sheet.contains("if !enabledLevels.isEmpty") && sheet.contains("ForEach(enabledLevels"))
-// [T-thinking-sheet-native-icons] A device screenshot showed the "Off" row
-// looking native and the tiers under it looking bold/highlighted: every row
-// drew the `ThinkingIcon` PNG, which reads heavier and warmer than the system
-// glyphs beside it. The picker now draws ONE native outlined bulb at the same
-// size/weight as the row text, and greys only the off row.
+// [T-thinking-sheet-native-icons] Every row draws the same native outlined
+// bulb and primary text; the selected blue checkmark is the only state accent.
 let thinkingSheet = between(sheet, "struct ThinkingLevelSheetView: View {", "// MARK: - Tool Copy Button")
 check("the picker body was extracted for the icon assertions", !thinkingSheet.isEmpty)
 check("every level row draws the native outlined bulb, not the PNG asset",
-      thinkingSheet.contains("Image(systemName: CompatSymbol.resolve(\"lightbulb\"))")
-      && thinkingSheet.contains(".font(.system(size: 16, weight: .regular))")
-      && !thinkingSheet.contains("Image(\"ThinkingIcon\")"))
-check("off and available rows differ by grey only, never by colour or weight",
-      thinkingSheet.contains("let ink: Color = isOff ? .secondary : .primary")
-      && thinkingSheet.contains(".foregroundColor(ink)")
-      && !thinkingSheet.contains(".opacity(level == .off"))
+       thinkingSheet.contains("Image(systemName: CompatSymbol.resolve(\"lightbulb\"))")
+       && thinkingSheet.contains(".font(.system(size: 16, weight: .regular))")
+       && !thinkingSheet.contains("Image(\"ThinkingIcon\")"))
+check("all level rows use the same primary text and icon color",
+       thinkingSheet.components(separatedBy: ".foregroundColor(.primary)").count == 3
+       && !thinkingSheet.contains("let ink:")
+       && !thinkingSheet.contains(".foregroundColor(ink)"))
+check("every level keeps the same body text style and primary icon",
+       thinkingSheet.contains("Text(level.displayName)\n                    .font(.body)\n                    .foregroundColor(.primary)")
+       && thinkingSheet.contains("Image(systemName: CompatSymbol.resolve(\"lightbulb\"))\n                    .font(.system(size: 16, weight: .regular))\n                    .foregroundColor(.primary)"))
 check("each level keeps its text and the selected blue check",
       thinkingSheet.contains("Text(level.displayName)")
       && thinkingSheet.contains("CompatSymbol.resolve(\"checkmark\")")

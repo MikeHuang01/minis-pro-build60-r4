@@ -454,7 +454,7 @@ struct AppearanceSettingsView: View {
                 }
                 // [T-claude-thinking-indicator]
                 Picker(AppLocalized("Thinking Indicator"), selection: $thinkingIndicatorStyle) {
-                    Text(verbatim: "Minis").tag(ThinkingIndicatorStyle.minis.rawValue)
+                    Text(verbatim: "Minis Pro").tag(ThinkingIndicatorStyle.minis.rawValue)
                     Text(AppLocalized("Claude")).tag(ThinkingIndicatorStyle.claude.rawValue)
                 }
                 .onChange(of: thinkingIndicatorStyle) { _ in

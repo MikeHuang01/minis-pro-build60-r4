@@ -129,6 +129,12 @@ extension SelectableMarkdownTextView {
             invalidateIntrinsicContentSize()
         }
 
+        // [T-layout-width-finite] A non-finite width would poison every width
+        // comparison below (lastLayoutWidth, the attachment rebuild threshold,
+        // the legacy intrinsic width) and make them fire on every pass. UIKit
+        // can hand this view a transient frame during cell reuse; skip the
+        // width-dependent work for that one pass instead of caching a NaN.
+        guard textContainer.size.width.isFinite else { return }
         let currentWidth = textContainer.size.width
 
         // If the textContainer width changed (rotation, size class change, etc.),
