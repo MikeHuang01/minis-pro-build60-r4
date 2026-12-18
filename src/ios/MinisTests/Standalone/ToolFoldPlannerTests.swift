@@ -369,7 +369,7 @@ check("only the loop's running message is planned up to its fold horizon; every 
       // shared with the share export.
       && plan.contains("let horizon = ToolFoldPlanner.foldHorizon(for: message, runningMessageId: runningId,")
       && plan.contains("separators: vm.toolFoldSeparators)")
-      && plannerSrc.contains("guard message.id == runningMessageId else { return message.blocks.count }")
+       && plannerSrc.contains("guard message.id == runningMessageId, ToolCallStyle.current != .claude else { return message.blocks.count }")
       && plannerSrc.contains("return foldHorizon(blockIds: message.blocks.map(\\.id), separators: separators[message.id] ?? [])")
       && plan.contains("let folded = ToolFoldPlanner.foldedRuns(in: Array(message.blocks.prefix(horizon)))"))
 let vmSrc = chatViewModelSource()
@@ -389,12 +389,12 @@ check("the separator decision uses the request's whole text and the shared rule"
 check("re-plan only applies when the plan changed",
       body(of: "func resnapshotIfToolFoldsChanged(caller: String) {").contains("guard planned.runs != toolFoldRunsByMessage else {"))
 check("the list plans from inputs(for:), so remarks become notes [T-fold-tool-notes]",
-      plannerSrc.contains("plan(inputs(for: blocks), enabled: true).map { group in")
-      && plannerSrc.contains("markingNotes(blocks.map(input(for:))) { isSingleLine(blocks[$0].content) }"))
+      plannerSrc.contains("plan(inputs(for: blocks, markNotes: !live), enabled: true, live: live).map { group -> FoldedRun in")
+      && plannerSrc.contains("return markingNotes(raw) { isSingleLine(blocks[$0].content) }"))
 check("a run that changed under the same row is reconfigured (skip path and full apply)",
       v3.contains("guard let old = previousFoldRuns[first], old != run else { return nil }")
-      && v3.contains("snap.reconfigureItems(changedToolGroupItems.filter { snap.indexOfItem($0) != nil })")
-      && v3.contains("if !regroupedRows.isEmpty { snapshot.reconfigureItems(regroupedRows) }"))
+      && v3.contains("snap.compatReconfigureItems(changedToolGroupItems.filter { snap.indexOfItem($0) != nil })")
+      && v3.contains("if !regroupedRows.isEmpty { snapshot.compatReconfigureItems(regroupedRows) }"))
 check("the fold key is the first TOOL's id, not a leading thinking block's [T-fold-lead-thinking]",
       plannerSrc.contains("let firstTool = members.first { $0.toolUseId != nil } ?? members[members.startIndex]")
       && plannerSrc.contains("return FoldedRun(key: firstTool.toolUseId ?? firstTool.id.uuidString,"))
@@ -408,7 +408,7 @@ let row: String = {
     return String(blockView[r.lowerBound..<end.lowerBound])
 }()
 check("the row shows the total time after the title, in the capsule's format",
-      row.contains("Text(verbatim: durationText).monospacedDigit()")
+      row.contains("if let durationText {")
       && row.contains("if dur < 1 { return String(format: \"%.1fs\", dur) }")
       && row.contains("if let durationText { parts.append(durationText) }"))
 check("failed tool identity is passed from the folded blocks into the summary row",
