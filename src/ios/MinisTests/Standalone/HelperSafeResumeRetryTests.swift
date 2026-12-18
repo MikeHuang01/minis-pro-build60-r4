@@ -65,8 +65,52 @@ check("resume path has per-child reentrancy claim", registry.contains("claimHelp
 check("retryability and attempt count persist into payload", runner.contains("payload[\"retryable\"] =")
       && runner.contains("payload[\"automatic_retry_attempt\"] =")
       && runner.contains("payload[\"retry_state\"] = \"automatic\""))
-check("helper card exposes manual retry for retryable terminal failures", view.contains("canManuallyRetry(info)")
+check("helper card exposes manual retry for terminal failures", view.contains("canManuallyRetry(info)")
       && view.contains("Retry sub agent"))
+
+// [T-helper-retry-affordance] Every way a run can end badly now offers the
+// refresh — the card only offered it for a retryable failed/timeout run, so a
+// cancelled or lost run had no way back. The button still runs through the ONE
+// resume path (child transcript continued, one claim per child); nothing here
+// re-sends a request. A genuinely live run never gets a refresh button (the
+// resume entry point would no-op); past 80% of its time budget it gets a gray
+// notice instead. A stalled run — still reads running, no live registry job —
+// does get the refresh.
+let sheet = source("Views/Chat/ToolLiveSheet.swift")
+let capsule = source("Views/Chat/AssistantBlockView.swift")
+let planner = source("Agent/MessageList/ToolFoldPlanner.swift")
+check("one status list covers failed, timeout, cancelled and interrupted",
+      view.contains("static let manuallyRetryableStatuses: Set<String> = [")
+      && ["\"interrupted\"", "\"failed\"", "\"timeout\"", "\"cancelled\""].allSatisfy { view.contains($0) })
+check("neither retryable nor a persisted automatic-retry marker gates the manual button",
+      !view.contains("guard info.retryable") && !view.contains("info.retryState != \"automatic\"")
+      && view.contains("guard hasChildSession else { return false }"))
+check("a run that only LOOKS running still offers the refresh",
+      view.contains("if isStalledRun(info, childId: childId) { retryControl(info) }")
+      && view.contains("private func isStalledRun(")
+      && view.contains("AgentJobRegistry.shared.list().contains {"))
+check("a genuinely live running helper gets the gray 80% budget hint, never a fake refresh",
+      view.contains("static func runningTimeHint(for block: AssistantBlock, info: HelperBlockInfo) -> String?")
+      && view.contains("elapsed * 5 >= budgetMin * 60 * 4")
+      && view.contains("AppLocalized(\"Over 80 percent of its time budget used — still running\")")
+      && view.contains("!isStalledRun(info, childId: childId) else { return nil }"))
+check("the refresh circle is shared by the classic card and the Claude-style agent row",
+      view.contains("struct HelperRetryButton: View")
+      && view.contains("CompatSymbol.resolve(\"arrow.clockwise\")")
+      && view.contains("struct ClaudeAgentRow: View")
+      && view.contains("HelperRetryButton(block: block, isResume: info.isInterrupted, diameter: 22)"))
+check("the card's button continues the child transcript, with no second retry channel",
+      view.contains("HelperBlockInfo.canRetryManually(info, hasChildSession: hasChildSession)")
+      && view.contains("let why = await parent.resumeInterruptedHelper(childSessionId: childId)")
+      && !view.contains("createSession("))
+check("the detail sheet offers the same states, from the same rule",
+      sheet.contains("HelperBlockInfo.canRetryManually(HelperBlockInfo.parse(b), hasChildSession: hasChild)"))
+check("a failed tool call is retried through the existing re-run route",
+      capsule.contains("NotificationCenter.default.post(name: .rerunFromToolBlock, object: nil,")
+      && sheet.contains("NotificationCenter.default.post(name: .rerunFromToolBlock, object: nil,"))
+check("a failed call names itself beside the capsule and in the fold summary",
+      capsule.contains("static func failureReason(_ block: AssistantBlock) -> String?")
+      && planner.contains("static func failedCallName(in blocks: ArraySlice<AssistantBlock>) -> String?"))
 check("fallback transition stores source identity and is formatted from/to", model.contains("model_fallback_from_entry_id")
       && model.contains("static func formatFallbackTransition(from: String, to: String, template: String)"))
 check("chat fallback notice uses from/to localization key", loop.contains("Switched from %@ to %@ after a rate limit or error"))

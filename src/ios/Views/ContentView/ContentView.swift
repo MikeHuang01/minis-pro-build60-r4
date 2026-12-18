@@ -844,6 +844,10 @@ struct ContentView: View {
             if !rootfsMaintenance.isActive,
                UserDefaults.standard.string(forKey: "pendingSettingsReopen") != nil {
                 DispatchQueue.main.async {
+                    // [T-settings-represent-guard] Same guard as the toolbar:
+                    // this path also runs during a root remount, and a second
+                    // assignment here would cycle the sheet that is mounting.
+                    guard SettingsSheet.beginPresentation() else { return }
                     activeToolSheet = .settings
                 }
             }
@@ -1519,12 +1523,12 @@ struct ContentView: View {
         }
         .onChange(of: deepLink.showEnvironmentVariables) { show in
             if show {
-                activeToolSheet = .settings
+                if SettingsSheet.beginPresentation() { activeToolSheet = .settings }
             }
         }
         .onChange(of: deepLink.showPermissions) { show in
             if show {
-                activeToolSheet = .settings
+                if SettingsSheet.beginPresentation() { activeToolSheet = .settings }
             }
         }
         .onChange(of: deepLink.showAlarmList) { show in
@@ -1539,6 +1543,7 @@ struct ContentView: View {
         .onChange(of: deepLink.pendingSettingsTarget) { target in
             guard target != nil else { return }
             if activeToolSheet != .settings {
+                guard SettingsSheet.beginPresentation() else { return }
                 activeToolSheet = .settings
             }
         }

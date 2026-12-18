@@ -139,9 +139,21 @@ final class ChatMessage: Identifiable, ObservableObject {
     /// agent reporting back (`<agent_callback …>`); rendered as a callback
     /// cell, not a user bubble. Parsed on demand — the prefix test rejects
     /// ordinary messages in O(1).
+    ///
+    /// [T-callback-embedded-envelope] A bare envelope is the normal shape, but
+    /// the same envelope can arrive embedded after other text (device pass
+    /// five: a resumed session showed `<agent_callback …></output>
+    /// </agent_callback>` as a plain user bubble together with the tool output
+    /// that preceded it). Falling through to `userRow` in that case leaks an
+    /// internal protocol envelope into the transcript, so the embedded form is
+    /// recognised too and the parsed envelope is the only thing rendered.
     var agentCallback: AgentCallback? {
-        guard role == .user, AgentCallback.isCallbackText(content) else { return nil }
-        return AgentCallback.parse(content)
+        guard role == .user else { return nil }
+        if AgentCallback.isCallbackText(content) {
+            if let parsed = AgentCallback.parse(content) { return parsed }
+        }
+        guard let envelope = AgentCallback.embeddedEnvelope(in: content) else { return nil }
+        return AgentCallback.parse(String(envelope))
     }
 
     /// [T-sub-agents-turn-anchor] A turn the USER actually started, and can

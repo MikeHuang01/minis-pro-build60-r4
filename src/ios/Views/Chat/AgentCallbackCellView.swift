@@ -206,6 +206,44 @@ struct AgentCallbackCellView: View {
         cb.nextFireAt?.isEmpty ?? true || cb.remaining == 0
     }
 
+    // MARK: - Retry affordance [T-callback-retry-affordance]
+
+    /// The synthetic block to hand the shared retry button, or nil when this
+    /// card must not offer a retry.
+    ///
+    /// Only `.finished` callbacks qualify: `.progress` is a mid-run note,
+    /// `.scheduled` is a firing whose retry is a scheduling decision, and
+    /// `.background` reports one command's output (`BackgroundTaskOutputSheet`
+    /// shows it) — none of them has a sub agent transcript to resume.
+    ///
+    /// Both the status gate and the `childSessionId` gate are required: a
+    /// resume with no child session has nothing to continue, and the shared
+    /// gate (`canRetryManually`) already excludes a run that is genuinely still
+    /// live in the registry, so this button never sits on a working run.
+    ///
+    /// `ignoresRetryState` is passed because a card is often rendered from
+    /// persisted history: the persisted `retry_state: "automatic"` describes a
+    /// backoff that ended with that process, and honouring it here would leave
+    /// a permanently un-retryable card — the exact bug the sub agent card just
+    /// fixed.
+    private var callbackRetryBlock: AssistantBlock? {
+        guard callback.kind == .finished else { return nil }
+        guard let childSessionId = callback.childSessionId,
+              !childSessionId.isEmpty else { return nil }
+        guard HelperBlockInfo.manuallyRetryableStatuses.contains(callback.status) else { return nil }
+        let block = callback.syntheticBlock()
+        guard HelperBlockInfo.canRetryManually(HelperBlockInfo.parse(block),
+                                              hasChildSession: true) else { return nil }
+        return block
+    }
+
+    /// `interrupted` reads as "Resume" (there was real progress to continue);
+    /// a failed or timed-out run reads as "Retry". Same distinction the sub
+    /// agent card draws.
+    private var callbackRetryIsResume: Bool {
+        callback.status == "interrupted"
+    }
+
     /// "in 4 min" / "in 2 hr", localized by the system formatter. Reused rather
     /// than hand-rolled — `RelativeDateTimeFormatter` already covers every
     /// locale this app ships (ListSessionsIntent uses it the same way).
@@ -314,6 +352,27 @@ struct AgentCallbackCellView: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 4)
+            // [T-callback-retry-affordance] A finished callback that reports a
+            // failed / timeout / cancelled / interrupted run is the one place a
+            // reader most wants "try that again", and it was the one place with
+            // no button: the card only opened the detail sheet.
+            //
+            // This is deliberately NOT `.rerunFromToolBlock`. A callback is not
+            // a message-list tool block — `syntheticBlock()` invents an id and
+            // carries no `toolUseId` — so that notification would fire at
+            // nothing. The resume path is the safe one and is what the sub
+            // agent's own card uses: continue the child's existing transcript
+            // (`resumeInterruptedHelper`), never re-post a request.
+            //
+            // Wrapped in a Button with its own tap area so the card's
+            // `.onTapGesture` (open detail) never swallows the tap, and placed
+            // before the chevron so the row keeps one trailing affordance.
+            if let retryBlock = callbackRetryBlock {
+                HelperRetryButton(block: retryBlock,
+                                  isResume: callbackRetryIsResume,
+                                  diameter: 22)
+                    .padding(.trailing, 2)
+            }
             Image(systemName: CompatSymbol.resolve("chevron.right"))
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundColor(ChatColors.tertiaryText)

@@ -924,14 +924,37 @@ struct ToolLiveSheet: View {
     @Environment(\.presentationMode) private var presentationMode
     @Environment(\.chatSessionId) private var sessionId
 
-    /// [T-sub-agents-resume] True for an agent block whose run the app lost —
-    /// the payload still says "running" but no job is alive to back it.
-    private func isInterruptedAgent(_ b: AssistantBlock) -> Bool {
+    /// [T-helper-retry-affordance] True for an agent block whose run this sheet
+    /// can resume: interrupted (the app lost it), failed, timed out or
+    /// cancelled.
+    ///
+    /// It used to be interrupted-only, on the reasoning that a finished or
+    /// cancelled run "ended by decision". A cancellation is a decision the user
+    /// can revisit, and a failure or a timeout is precisely what a retry is
+    /// for — and the card in the transcript already offers the button for
+    /// those states, so the sheet has to agree with it
+    /// (`HelperBlockInfo.canRetryManually` is the single list).
+    private func canRetryAgent(_ b: AssistantBlock) -> Bool {
         guard case .delegateTool = b.kind else { return false }
-        if case .finished(let status, _, _, _, _, _, _, _) = HelperBlockInfo.parse(b).phase {
-            return status == "interrupted"
+        let hasChild = b.helperChildSessionId != nil
+            || (AIChatViewModel.parseDelegateResult(b.content)?["child_session_id"] is String)
+        return HelperBlockInfo.canRetryManually(HelperBlockInfo.parse(b), hasChildSession: hasChild)
+    }
+
+    /// [T-sub-agents-resume] Resume the run behind an agent block — the same
+    /// call the card's refresh makes, so the two surfaces cannot diverge.
+    private func resumeAgent(from b: AssistantBlock) {
+        let childId = b.helperChildSessionId
+            ?? (AIChatViewModel.parseDelegateResult(b.content)?["child_session_id"] as? String)
+        guard let childId, let sid = sessionId,
+              let parent = ViewModelCache.shared.get(for: sid) else { return }
+        AppLogger(category: "ToolLiveSheet").info("[agent] resume/retry tapped child=\(childId.prefix(8))")
+        presentationMode.wrappedValue.dismiss()
+        Task { @MainActor in
+            if let why = await parent.resumeInterruptedHelper(childSessionId: childId) {
+                AppLogger(category: "ToolLiveSheet").warning("[agent] resume refused — \(why)")
+            }
         }
-        return false
     }
 
     @State private var browserSnapshot: UIImage?
@@ -1162,6 +1185,43 @@ struct ToolLiveSheet: View {
         return false
     }
 
+    // MARK: - Retry a failed call [T-tool-failure-surface]
+
+    /// The block on screen failed and can be run again.
+    ///
+    /// Agents and questions are excluded on purpose: an agent block has the
+    /// child-session resume next door in the same bar, and a question was
+    /// answered rather than executed, so there is nothing to re-run.
+    private var canRetryFailedTool: Bool {
+        guard case .failed = block.toolStatus else { return false }
+        // Match the inline capsule: do not offer a destructive rewind while
+        // another agent-loop turn is still active.
+        let isProcessing = sessionId.flatMap { ViewModelCache.shared.get(for: $0)?.isProcessing } ?? false
+        guard !isProcessing else { return false }
+        switch block.kind {
+        case .delegateTool, .userAskTool, .text, .thinking, .info:
+            return false
+        default:
+            return block.toolUseId?.isEmpty == false
+        }
+    }
+
+    /// The same route the capsule's refresh and the long-press "Re-run From
+    /// Here" use: the sheet closes, and the agent loop re-runs from this call,
+    /// keeping everything before it and dropping what came after. One retry
+    /// mechanism for the whole app — `retryFromToolBlock` also refuses while a
+    /// turn is in flight, so a press during a stream cannot corrupt it.
+    private func retryFailedTool() {
+        guard canRetryFailedTool else { return }
+        // Post synchronously while the owning AIChatView/listener is still
+        // mounted. toolBlocks contains the REAL blocks supplied by the
+        // presenter (not reconstructed IDs); canRetryFailedTool requires the
+        // stable toolUseId, so callback-only synthetic blocks cannot enter.
+        NotificationCenter.default.post(name: .rerunFromToolBlock, object: nil,
+                                        userInfo: ["blockId": block.id])
+        presentationMode.wrappedValue.dismiss()
+    }
+
     // MARK: - Top nav bar: X + title + device icon
 
     private var sheetNavBar: some View {
@@ -1191,6 +1251,25 @@ struct ToolLiveSheet: View {
                     .font(.system(size: ComputerViewStyle.current == .cards ? 18 : 15, weight: .semibold))
 
                 Spacer()
+
+                // [T-tool-failure-surface] Retry, next to the title of the
+                // sheet that shows the failure: this is where the full error
+                // is on screen, so it is where "do it again" belongs. Before
+                // it, the sheet was a dead end — read why the call broke, then
+                // close it and go hunt for the capsule.
+                if canRetryFailedTool {
+                    Button { retryFailedTool() } label: {
+                        Image(systemName: CompatSymbol.resolve("arrow.clockwise"))
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(.red)
+                            .frame(width: 32, height: 32)
+                            .background(ChatColors.secondaryBg)
+                            .clipShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(LKey("Re-run From Here"))
+                    .accessibilityIdentifier("toolSheetRetryButton")
+                }
 
                 if isLive, onBrowserTakeover != nil, case .browserTool = block.kind {
                     Button {
@@ -1293,24 +1372,11 @@ struct ToolLiveSheet: View {
                             .clipShape(Circle())
                     }
                 } else if case .delegateTool = block.kind {
-                    // [T-sub-agents-resume] Only for a run the app lost when it
-                    // was killed. A finished / cancelled / timed-out agent is
-                    // not offered this: those ended by decision, and a button
-                    // inviting the user around that decision would be wrong.
-                    if isInterruptedAgent(block) {
-                        Button {
-                            let childId = block.helperChildSessionId
-                                ?? (AIChatViewModel.parseDelegateResult(block.content)?["child_session_id"] as? String)
-                            guard let childId, let sid = sessionId,
-                                  let parent = ViewModelCache.shared.get(for: sid) else { return }
-                            AppLogger(category: "ToolLiveSheet").info("[agent] resume tapped child=\(childId.prefix(8))")
-                            presentationMode.wrappedValue.dismiss()
-                            Task { @MainActor in
-                                if let why = await parent.resumeInterruptedHelper(childSessionId: childId) {
-                                    AppLogger(category: "ToolLiveSheet").warning("[agent] resume refused — \(why)")
-                                }
-                            }
-                        } label: {
+                    // [T-helper-retry-affordance] Offered for every state the
+                    // transcript card's own refresh covers, so the two surfaces
+                    // cannot disagree about whether a run can come back.
+                    if canRetryAgent(block) {
+                        Button { resumeAgent(from: block) } label: {
                             Image(systemName: CompatSymbol.resolve("arrow.clockwise"))
                                 .font(.system(size: 14, weight: .semibold))
                                 .foregroundColor(HelperAccent.color)
@@ -1318,7 +1384,7 @@ struct ToolLiveSheet: View {
                                 .background(ChatColors.secondaryBg)
                                 .clipShape(Circle())
                         }
-                        .accessibilityLabel(Text(AppLocalized("Resume sub agent", comment: "VoiceOver label for the button that restarts an interrupted sub agent")))
+                        .accessibilityLabel(Text(AppLocalized("Resume sub agent", comment: "VoiceOver label for the button that restarts an interrupted or failed sub agent")))
                     }
                     // [T-agent-detail-buttons] An agent block has no shell
                     // command to prefill; its top-right action is the child's
@@ -1487,6 +1553,12 @@ struct ToolLiveSheet: View {
         } else if case .delegateTool = block.kind {
             // A helper's persisted snapshot is the result JSON — never show it raw.
             HelperDetailCard(block: block)
+        } else if let output = failedToolOutput {
+            // Failure output must win over a file/screenshot snapshot. Showing
+            // the current file (or only a six-line diff footer) hid the error
+            // the user came here to read. This existing card reveals all text
+            // lazily, including the error/output fields of structured results.
+            snapshotTextContent(output)
         } else if let snap = currentSnapshot {
             // Completed with a persisted snapshot — render it
             snapshotContent(snap)
@@ -1525,6 +1597,38 @@ struct ToolLiveSheet: View {
                 textContent
             }
         }
+    }
+
+    /// Preserve both diagnostics when the status carries a different error
+    /// than the tool result. Empty-output failures must not open a blank sheet.
+    private var failedToolOutput: String? {
+        guard case .failed(let message) = block.toolStatus else { return nil }
+        let diagnostic = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !block.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return diagnostic.isEmpty ? AppLocalized("Tool Failed") : message
+        }
+        // Some tools persist an envelope instead of plain text. Prefer the
+        // model-visible error/output fields, not the JSON wrapper itself.
+        if block.content.utf8.count <= 65_536,
+           let data = block.content.data(using: .utf8),
+           let result = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            let error = result["error"] as? String
+                ?? ((result["error"] as? [String: Any])?["message"] as? String)
+            let output = result["output"] as? String
+            let fields = [error, output].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            if !fields.isEmpty {
+                var combined = fields.joined(separator: "\n\n")
+                if !diagnostic.isEmpty, !combined.contains(diagnostic) {
+                    combined = message + "\n\n" + combined
+                }
+                return combined
+            }
+        }
+        if !diagnostic.isEmpty, !block.content.contains(diagnostic) {
+            return message + "\n\n" + block.content
+        }
+        return block.content
     }
 
     /// Render a persisted snapshot (image or text).
@@ -3720,6 +3824,9 @@ struct ToolDetailRouter: View {
     @State private var showComputer = false
 
     static func needsComputer(_ block: AssistantBlock) -> Bool {
+        // Failed calls need the full output surface; the Claude diff/image
+        // preview can otherwise replace the actual failure with current state.
+        if case .failed = block.toolStatus { return true }
         switch block.kind {
         case .browserTool, .delegateTool, .userAskTool: return true
         default: return false
@@ -3749,6 +3856,27 @@ struct ClaudeToolDetailSheet: View {
     @ObservedObject var block: AssistantBlock
     let onOpenComputer: () -> Void
     @Environment(\.presentationMode) private var presentationMode
+    @Environment(\.chatSessionId) private var sessionId
+
+    /// Only a real failed tool_use in an idle turn can be retried here.
+    private var canRetryFailedTool: Bool {
+        guard case .failed = block.toolStatus, block.toolUseId?.isEmpty == false else { return false }
+        switch block.kind {
+        case .delegateTool, .userAskTool, .text, .thinking, .info: return false
+        default: break
+        }
+        let isProcessing = sessionId.flatMap { ViewModelCache.shared.get(for: $0)?.isProcessing } ?? false
+        return !isProcessing
+    }
+
+    private func retryFailedTool() {
+        guard canRetryFailedTool else { return }
+        // The presenter supplied this real transcript block. Post while the
+        // owning chat listener remains mounted, then dismiss the detail.
+        NotificationCenter.default.post(name: .rerunFromToolBlock, object: nil,
+                                        userInfo: ["blockId": block.id])
+        presentationMode.wrappedValue.dismiss()
+    }
 
     /// One SwiftUI Text this long already costs noticeable layout time; the
     /// copy button still copies everything.
@@ -3816,6 +3944,10 @@ struct ClaudeToolDetailSheet: View {
             let prefix = "$ \(cmd)\n"
             if text.hasPrefix(prefix) { text = String(text.dropFirst(prefix.count)) }
         }
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let failureMessage {
+            text = failureMessage.isEmpty ? AppLocalized("Tool Failed") : failureMessage
+        }
         return text
     }
 
@@ -3879,7 +4011,12 @@ struct ClaudeToolDetailSheet: View {
                     if let card = inputCard {
                         section(card.0) { DetailCodeCard(text: card.1) }
                     }
-                    if let diff = numberedDiff {
+                    if failureMessage != nil {
+                        // Do not substitute a successful-looking diff/image for
+                        // a failed call's actual output. The Minis sheet behind
+                        // the computer button also keeps the full lazy output.
+                        section(AppLocalized("Output")) { DetailCodeCard(text: outputText) }
+                    } else if let diff = numberedDiff {
                         // [T-claude-edit-row] The change itself, numbered like an editor.
                         section(AppLocalized("Output")) { NumberedDiffCard(lines: diff) }
                     } else if case .readImageTool = block.kind,
@@ -3921,6 +4058,18 @@ struct ClaudeToolDetailSheet: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(AppLocalized("Close"))
                 Spacer()
+                if canRetryFailedTool {
+                    Button { retryFailedTool() } label: {
+                        Image(systemName: CompatSymbol.resolve("arrow.clockwise"))
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(.red)
+                            .frame(width: 44, height: 44)
+                            .background(Circle().fill(Color(UIColor.secondarySystemBackground)))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(LKey("Re-run From Here"))
+                    .accessibilityIdentifier("toolDetailRetryButton")
+                }
                 Button(action: onOpenComputer) {
                     Image(systemName: CompatSymbol.resolve("desktopcomputer"))
                         .font(.system(size: 16, weight: .medium))

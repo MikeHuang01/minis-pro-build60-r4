@@ -125,6 +125,37 @@ struct AgentCallback: Equatable {
         text.hasPrefix("<\(tag) ") || text.hasPrefix("<\(tag)>")
     }
 
+    /// The envelope range inside a longer message, or nil when there is none.
+    ///
+    /// [T-callback-embedded-envelope] `isCallbackText` is a PREFIX test, which
+    /// is right for the queue and history paths that hand over a bare
+    /// envelope. A user-role row can also carry an envelope that is NOT at
+    /// offset 0: a resumed/paused session replayed `…</output>\n\n
+    /// </agent_callback>` after some tool text and the whole thing rendered as
+    /// a plain user bubble (device pass five, `ChatModels.agentCallback`
+    /// returned nil and `ChatMessageViews` fell through to `userRow`). The
+    /// envelope is still the only thing worth rendering, so locate it and
+    /// hand back just that slice.
+    ///
+    /// Bounded on purpose: an envelope is a few KB at most, and the search
+    /// stops at the first complete `</agent_callback>`.
+    static func embeddedEnvelope(in text: String) -> Substring? {
+        guard text.contains("</\(tag)>") else { return nil }
+        // Search for an opening tag that is a real tag boundary, so a quoted
+        // or escaped occurrence earlier in prose does not win.
+        var searchStart = text.startIndex
+        while let open = text.range(of: "<\(tag) ", range: searchStart..<text.endIndex)
+                ?? text.range(of: "<\(tag)>", range: searchStart..<text.endIndex) {
+            guard let close = text.range(of: "</\(tag)>", range: open.lowerBound..<text.endIndex) else {
+                return nil
+            }
+            let candidate = text[open.lowerBound..<close.upperBound]
+            if parse(String(candidate)) != nil { return candidate }
+            searchStart = text.index(after: open.lowerBound)
+        }
+        return nil
+    }
+
     /// The child element carrying the payload, per kind. One place so `xml`
     /// and `parse` cannot disagree about it.
     static func bodyTag(for kind: Kind) -> String {

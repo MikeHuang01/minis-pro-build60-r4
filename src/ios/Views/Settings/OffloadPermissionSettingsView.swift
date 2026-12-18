@@ -23,7 +23,20 @@ struct OffloadPermissionSettingsView: View {
                 NavigationLink {
                     EnhancedBackgroundSettingsView()
                 } label: {
-                    Label { Text(LKey("Background")) } icon: { SettingsRowIcon(symbol: "location.circle.fill", classic: true) }
+                    // [T-settings-icon-chrome] Was the project's last
+                    // `SettingsRowIcon(…, classic: true)`: a bare glyph that
+                    // ignored Appearance → Settings Icons (Colored/Plain) and
+                    // rendered as an unadorned image at the label's default
+                    // size. Every other settings row uses the colored disc via
+                    // `settingsIconChrome`, so this one looked like a broken
+                    // placeholder. Same symbol, same color as the disc treatment
+                    // the row would have had, no `classic` left in the tree.
+                    Label {
+                        Text(LKey("Background"))
+                    } icon: {
+                        Image(systemName: CompatSymbol.resolve("location.circle.fill"))
+                            .settingsIconChrome(Color(UIColor.systemIndigo), width: 25, height: 25)
+                    }
                 }
             }
 

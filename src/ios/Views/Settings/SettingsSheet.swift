@@ -64,6 +64,49 @@ struct SettingsSheet: View {
     /// is created, `onAppear` once its body has been built and laid out, so the
     /// delta is the cost the watchdog was measuring. Logged only when slow.
     nonisolated(unsafe) private static var presentStart: CFAbsoluteTime = 0
+    /// [T-settings-represent-guard] While true, a second "open Settings" request
+    /// is dropped instead of cycling the sheet.
+    ///
+    /// The crash breadcrumbs on a real device show the failing pattern exactly:
+    ///
+    ///     pid 35194  sheet.show(21:13:54.179) → sheet.hide(21:13:54.763)
+    ///                → sheet.show(21:13:54.791)   [167 ms apart]
+    ///     pid 35170  sheet.hide(21:13:55.447) → sheet.show(21:13:55.531) [271 ms]
+    ///     pid 35082  sheet.hide(21:13:58.495) → sheet.show(…)            [78 ms]
+    ///     pid 35002  sheet.hide(21:13:56.319) → sheet.show(21:13:56.600) [156 ms]
+    ///
+    /// Every one of those processes then went 60 MB → 289 / 428 / 675 MB or
+    /// was killed outright, while the processes that showed Settings ONCE
+    /// (35181: 52 MB, 35205: 58 MB) stayed flat. Replacing `activeToolSheet`
+    /// simultaneously tears down the old sheet (`sheet(item:)` is keyed by the
+    /// enum's `id`) and asks `SheetBridge` to present a new one; half-constructed
+    /// sheets stack up and are never released.
+    ///
+    /// The sheet clears this in `onDisappear`, i.e. once it is really gone, so a
+    /// dismissal followed by a genuine re-open still works — only a re-open that
+    /// lands while the previous sheet is still present/dismissing is ignored.
+    nonisolated(unsafe) private static var presentationInFlight = false
+    /// When the in-flight flag was armed. A request that never turns into a
+    /// visible sheet (another presentation was already up, so iOS dropped it)
+    /// must not wedge Settings shut forever; past this window the flag is
+    /// treated as stale and the next open is allowed through.
+    nonisolated(unsafe) private static var presentationArmedAt: CFAbsoluteTime = 0
+
+    /// Ask for Settings without cycling an already-presented sheet.
+    ///
+    /// Returns true when the caller should perform the assignment
+    /// (`activeToolSheet = .settings`), false when the request was redundant.
+    static func beginPresentation() -> Bool {
+        let now = CFAbsoluteTimeGetCurrent()
+        if presentationInFlight {
+            // A sheet that is genuinely being presented resolves this within a
+            // runloop turn or two; anything older than this window was dropped.
+            if now - presentationArmedAt < 3.0 { return false }
+        }
+        presentationInFlight = true
+        presentationArmedAt = now
+        return true
+    }
 
     init(showTerminal: Binding<Bool>) {
         self._showTerminal = showTerminal
@@ -125,7 +168,13 @@ struct SettingsSheet: View {
             }
             .onReceive(DeepLinkCoordinator.shared.$pendingSettingsTarget.dropFirst()) { _ in
                 applyPendingDeepLink()
-            }        } destination: { dest in
+            }
+            .onDisappear {
+                // [T-settings-represent-guard] The sheet is really gone: let the
+                // next genuine open through.
+                Self.presentationInFlight = false
+            }
+        } destination: { dest in
             settingsDestination(dest)
         }
         .preferredColorScheme(appearanceMode == 1 ? .light : appearanceMode == 2 ? .dark : nil)

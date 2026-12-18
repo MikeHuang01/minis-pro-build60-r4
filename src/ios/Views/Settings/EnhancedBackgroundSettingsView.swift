@@ -17,6 +17,37 @@ struct EnhancedBackgroundSettingsView: View {
     /// reactively once the row reaches the expected state.
     @State private var focus: [String: Bool?] = [:]
 
+    /// [T-settings-background-freeze] The two voice `Picker`s used to enumerate
+    /// the system TTS catalog INSIDE `body`, twice per evaluation:
+    ///
+    ///     let voices = AVSpeechSynthesisVoice.speechVoices()
+    ///         .filter { $0.language.hasPrefix(language) }
+    ///         .sorted { $0.name < $1.name }
+    ///
+    /// `speechVoices()` round-trips to the speech daemon and returns several
+    /// hundred objects; the picker then builds one row per voice and each row's
+    /// label goes through `Locale.current.localizedString(forLanguageCode:)`
+    /// (ICU) plus `AppLocalized`. Two 100+ row `Picker`s inside a `List` section
+    /// re-measure on every layout pass, so each pass re-allocated the whole
+    /// catalog and re-ran those ICU lookups. On device this page froze on tap
+    /// (Settings → Permissions → Background is the one destination the user
+    /// reports freezing "every time") while `phys_footprint` climbed ~30 MB/s
+    /// until jetsam killed the process.
+    ///
+    /// The catalog is now resolved ONCE per appearance, off the body path, into
+    /// the two flat arrays the pickers need — same filter, same sort, so which
+    /// voices are offered does not change.
+    @State private var voiceChoicesEn: [VoiceChoice] = []
+    @State private var voiceChoicesZh: [VoiceChoice] = []
+    @State private var didLoadVoices = false
+
+    /// One picker row: pre-resolved identity and pre-localized label, so a
+    /// layout pass never touches AVFoundation or the localization catalog.
+    private struct VoiceChoice: Identifiable {
+        let id: String
+        let label: String
+    }
+
     private func shouldFocus(_ key: String, current: Bool) -> Bool {
         DeepLinkCoordinator.shouldFocus(key, current: current, in: focus)
     }
@@ -132,8 +163,8 @@ struct EnhancedBackgroundSettingsView: View {
             }
 
             Section {
-                voicePicker(label: "English Voice", language: "en", selection: $keepAlive.speechVoiceEn)
-                voicePicker(label: "中文语音", language: "zh", selection: $keepAlive.speechVoiceZh)
+                voicePicker(label: "English Voice", choices: voiceChoicesEn, selection: $keepAlive.speechVoiceEn)
+                voicePicker(label: "中文语音", choices: voiceChoicesZh, selection: $keepAlive.speechVoiceZh)
             } header: {
                 Text(AppLocalized("Voice"))
             } footer: {
@@ -208,6 +239,9 @@ struct EnhancedBackgroundSettingsView: View {
             // locally so a later plain navigation doesn't re-arm the borders.
             let consumed = deepLink.consumeFocus()
             if !consumed.isEmpty { focus = consumed }
+            // [T-settings-background-freeze] One catalog read per appearance,
+            // never per body evaluation.
+            loadVoicesIfNeeded()
             // [T-ios-scene-create-watchdog-corelocation] This screen shows the
             // location-permission row, and the status is no longer read in the
             // manager's init (that IPC is what tripped the scene-create
@@ -220,21 +254,37 @@ struct EnhancedBackgroundSettingsView: View {
 
     // MARK: - Voice Picker
 
-    @ViewBuilder
-    private func voicePicker(label: String, language: String, selection: Binding<String>) -> some View {
-        let voices = AVSpeechSynthesisVoice.speechVoices()
-            .filter { $0.language.hasPrefix(language) }
-            .sorted { $0.name < $1.name }
+    /// Resolve the catalog once. Repeated calls are no-ops, so a re-appearance
+    /// (returning from a pushed page) costs nothing.
+    private func loadVoicesIfNeeded() {
+        guard !didLoadVoices else { return }
+        didLoadVoices = true
+        let all = AVSpeechSynthesisVoice.speechVoices()
+        voiceChoicesEn = Self.voiceChoices(from: all, language: "en")
+        voiceChoicesZh = Self.voiceChoices(from: all, language: "zh")
+    }
 
+    /// The exact filter + sort the two pickers used inline before, applied once.
+    private static func voiceChoices(from all: [AVSpeechSynthesisVoice],
+                                     language: String) -> [VoiceChoice] {
+        all.filter { $0.language.hasPrefix(language) }
+            .sorted { $0.name < $1.name }
+            .map { voice in
+                VoiceChoice(id: voice.identifier, label: voiceDisplayName(voice))
+            }
+    }
+
+    @ViewBuilder
+    private func voicePicker(label: String, choices: [VoiceChoice], selection: Binding<String>) -> some View {
         Picker(label, selection: selection) {
             Text(AppLocalized("System Default")).tag("")
-            ForEach(voices, id: \.identifier) { voice in
-                Text(voiceDisplayName(voice)).tag(voice.identifier)
+            ForEach(choices) { choice in
+                Text(choice.label).tag(choice.id)
             }
         }
     }
 
-    private func voiceDisplayName(_ voice: AVSpeechSynthesisVoice) -> String {
+    private static func voiceDisplayName(_ voice: AVSpeechSynthesisVoice) -> String {
         // Same verbatim-Text caveat as locationStatusText: this is interpolated
         // into a String, so localize here rather than relying on Text lookup.
         let quality: String

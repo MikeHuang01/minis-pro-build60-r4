@@ -351,7 +351,15 @@ extension ContentView {
                     // (watchdog trace: _UIHostingView.layoutSubviews →
                     // preferencesDidChange → SheetBridge.present). One runloop
                     // hop keeps that work out of the scene-update deadline.
-                    DispatchQueue.main.async { activeToolSheet = .settings }
+                    //
+                    // [T-settings-represent-guard] A second tap while the sheet
+                    // is still presenting must not cycle it: the breadcrumbs
+                    // show hide→show 167 ms apart, after which footprint climbs
+                    // ~30 MB/s until jetsam kills the process.
+                    DispatchQueue.main.async {
+                        guard SettingsSheet.beginPresentation() else { return }
+                        activeToolSheet = .settings
+                    }
                 } label: {
                     Image(systemName: CompatSymbol.resolve("gear"))
                 }

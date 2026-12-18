@@ -70,7 +70,10 @@ let planner = String(plannerSrc[s.lowerBound..<e.lowerBound])
 // ONE-line text, e = empty text, B = barrier (info / delegate). Output: one
 // "lo-hi:tools/failed/cancelled" per group, or "none". Like the list, `show`
 // runs `markingNotes` first ([T-fold-tool-notes]).
-let harness = "import Foundation\n" + planner + #"""
+// ToolFoldPlanner references the app-wide style enum, which lives after the
+// extracted planner marker in the shipping source; provide a classic stub for
+// this pure fold-rule harness.
+let harness = "import Foundation\nenum ToolCallStyle: Equatable { case classic, claude; static let current: ToolCallStyle = .classic }\n" + planner + #"""
 func parse(_ s: String) -> [ToolFoldPlanner.Input] {
     s.map { c -> ToolFoldPlanner.Input in
         switch c {
@@ -312,6 +315,8 @@ let content = contentViewSource()
 let registry = read("Shared/Config/ConfigRegistry+Builtins.swift")
 let catalog = read("Localizable.xcstrings")
 let blockView = read("Views/Chat/AssistantBlockView.swift")
+let sheet = read("Agent/MessageList/CollectionViewMessageListV3/Sheets/MessageListV3SheetPresenters.swift")
+let toolSheet = read("Views/Chat/ToolLiveSheet.swift")
 
 print("▶️  list wiring")
 check("MessageListItem has a toolGroup case", infra.contains("case toolGroup(UUID, UUID)"))
@@ -341,7 +346,7 @@ let toggle = body(of: "func toggleToolGroup(firstBlockId: UUID) {")
 check("toggle follows the full invalidation: clearCachedHeight -> invalidateHeight -> reconfigure -> apply -> invalidateLayout",
       ordered(toggle, ["applySnapshot(messages: vm.messages, caller: \"toolGroupToggle\")",
                        ".clearCachedHeight()", "layout.invalidateHeight(at: idx)",
-                       "snap.reconfigureItems([item])", "ds.apply(snap, animatingDifferences: false)",
+                        "snap.compatReconfigureItems([item])", "ds.apply(snap, animatingDifferences: false)",
                        "layout.invalidateLayout()"]))
 check("toggle keeps the row where it was on screen",
       ordered(toggle, ["let anchorY =", "scrollMode = .userBrowsing", "newMinY - anchorY"]))
@@ -406,6 +411,33 @@ check("the row shows the total time after the title, in the capsule's format",
       row.contains("Text(verbatim: durationText).monospacedDigit()")
       && row.contains("if dur < 1 { return String(format: \"%.1fs\", dur) }")
       && row.contains("if let durationText { parts.append(durationText) }"))
+check("failed tool identity is passed from the folded blocks into the summary row",
+      v3.contains("ToolFoldPlanner.failedCallName(in: blocks[group.range])")
+      && v3.contains("failedToolName: failedCall"))
+let claudeRow: String = {
+    guard let r = row.range(of: "private var claudeBody: some View {"),
+          let end = row.range(of: "\n    private var classicBody:", range: r.upperBound..<row.endIndex) else { return "" }
+    return String(row[r.lowerBound..<end.lowerBound])
+}()
+check("failed count and tool identity render in Claude single-call rows too",
+      claudeRow.contains("if toolCount == 1, let currentStep")
+      && claudeRow.contains("if failedCount > 0")
+      && claudeRow.contains("if let failedToolName"))
+check("failed count and tool identity also render in classic folded rows",
+      row.contains("private var classicBody: some View")
+      && row.contains("Text(failedText).foregroundColor(.red)")
+      && row.contains("Text(verbatim: failedToolName)"))
+check("classic failed summary still expands into real tool rows",
+      row.contains("NotificationCenter.default.post(name: .toolGroupToggled, object: firstBlockId)"))
+check("expanded Claude rows identify failed tool and one-line cause",
+      sheet.contains("Text(ToolFoldPlanner.wireName(block))")
+      && sheet.contains("ToolCapsuleView.failureReason(block)")
+      && sheet.contains("Button { onSelect(block) } label:"))
+check("tool details keep complete failure output and retry uses existing route",
+      toolSheet.contains("else if let output = failedToolOutput")
+      && toolSheet.contains("return message + \"\\n\\n\" + block.content")
+      && toolSheet.contains("NotificationCenter.default.post(name: .rerunFromToolBlock, object: nil,")
+      && toolSheet.contains("toolDetailRetryButton"))
 check("the setting is read with a default of OFF",
       plannerSrc.contains("(UserDefaults.standard.object(forKey: settingsKey) as? Bool) ?? false")
       && plannerSrc.contains("static let settingsKey = \"chat.foldConsecutiveTools\""))

@@ -1,6 +1,121 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Over 80 percent of its time budget used — still running" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Over 80 percent of its time budget used — still running"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已用去八成以上时间预算，仍在运行"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已用去八成以上時間預算，仍在執行"
+          }
+        }
+      }
+    },
+    "The RootFS is the Alpine Linux filesystem this app runs Linux tools in. It lives inside Minis, so removing the app removes it too, and it is separate from iOS itself — nothing written here can change or break the device's own system." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The RootFS is the Alpine Linux filesystem this app runs Linux tools in. It lives inside Minis, so removing the app removes it too, and it is separate from iOS itself — nothing written here can change or break the device's own system."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RootFS 是本应用运行 Linux 工具所用的 Alpine Linux 文件系统。它位于 Minis 内部，因此删除应用也会一并删除它；它与 iOS 系统本身相互独立，在此写入的任何内容都不会改动或损坏设备自身的系统。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RootFS 是本應用執行 Linux 工具所用的 Alpine Linux 檔案系統。它位於 Minis 內部，因此刪除應用也會一併刪除它；它與 iOS 系統本身相互獨立，在此寫入的任何內容都不會改動或損壞裝置自身的系統。"
+          }
+        }
+      }
+    },
+    "Programs you install, files you create and packages you add all live inside that filesystem. RootFS Reset and Restore operate on it only; your chats, skills and settings are stored separately and are never touched by them." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Programs you install, files you create and packages you add all live inside that filesystem. RootFS Reset and Restore operate on it only; your chats, skills and settings are stored separately and are never touched by them."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你安装的程序、创建的文件和添加的软件包都保存在该文件系统内。RootFS 重置与还原只作用于它；你的对话、技能与设置单独存储，不会被这些操作影响。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你安裝的程式、建立的檔案和新增的軟體套件都保存在該檔案系統內。RootFS 重設與還原只作用於它；你的對話、技能與設定單獨儲存，不會被這些操作影響。"
+          }
+        }
+      }
+    },
+    "Prepare Maintenance Launch for MinisDev" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prepare Maintenance Launch for MinisDev"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "为 MinisDev 准备维护启动"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "為 MinisDev 準備維護啟動"
+          }
+        }
+      }
+    },
+    "Maintenance mode is armed. Force-quit Minis from the app switcher, then reopen it: it will land on the RootFS page, where deployment can proceed." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Maintenance mode is armed. Force-quit Minis from the app switcher, then reopen it: it will land on the RootFS page, where deployment can proceed."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "维护模式已就绪。请从应用切换器强制退出 Minis 再重新打开，届时会停在 RootFS 页面，可直接继续部署。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "維護模式已就緒。請從 App 切換器強制結束 Minis 再重新開啟，屆時會停在 RootFS 頁面，可直接繼續部署。"
+          }
+        }
+      }
+    },
     "Reset or Restore Linux Data" : {
       "extractionState" : "manual",
       "localizations" : {

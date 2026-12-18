@@ -176,6 +176,22 @@ extension AIChatViewModel {
         }
     }
 
+    /// [T-sessionload-debug-alloc] The `[BlocksLost] RAW-MERGE` descriptor,
+    /// built only when a Debug build actually records it.
+    ///
+    /// Split out of the Phase2a loop purely so the expensive part can live
+    /// inside `logger.debug`'s `@autoclosure`: the loop's `#if DEBUG` applied to
+    /// the LOG line but the descriptor arrays above it were built on every row
+    /// in every build. Output is byte-for-byte what the inline version printed.
+    static func rawMergeDebugLine(raw: RawMessage, continuation: ChatMessage) -> String {
+        let textParts = raw.parts.compactMap { if case .text(let s) = $0 { return s }; return nil }
+        let textBlockSummary = continuation.blocks.enumerated().compactMap { (i, b) -> String? in
+            guard b.kind == .text else { return nil }
+            return "len=\(b.content.count)"
+        }.joined(separator: ",")
+        return "[BlocksLost] RAW-MERGE so=\(raw.sortOrder) id=\(raw.id.prefix(8)) partsCount=\(raw.parts.count) textParts=\(textParts.count) rawTextLens=[\(textParts.map { "\($0.count)" }.joined(separator: ","))] blocks=\(continuation.blocks.count) textBlocks=[\(textBlockSummary)]"
+    }
+
     /// For UI, we merge consecutive assistant + tool-result turns into a single ChatMessage,
     /// matching how they appeared during the live session.
     func loadSession() async {
@@ -352,14 +368,21 @@ extension AIChatViewModel {
                     // range so compact-marker resolution can map raw[i] back
                     // to this merged UI row even when i is mid-stream.
                     let continuation = raw.toChatMessage(mediaResolver: resolver, showThinking: showThinking)
-                    let textParts = raw.parts.compactMap { if case .text(let s) = $0 { return s }; return nil }
-                    let textBlockSummary = continuation.blocks.enumerated().compactMap { (i, b) -> String? in
-                        guard b.kind == .text else { return nil }
-                        return "len=\(b.content.count)"
-                    }.joined(separator: ",")
                     // [T-log-noise-privacy 2026-07-18] info → debug: fires once
                     // per raw assistant row on EVERY session load.
-                    logger.debug("[BlocksLost] RAW-MERGE so=\(raw.sortOrder) id=\(raw.id.prefix(8)) partsCount=\(raw.parts.count) textParts=\(textParts.count) rawTextLens=[\(textParts.map { "\($0.count)" }.joined(separator: ","))] blocks=\(continuation.blocks.count) textBlocks=[\(textBlockSummary)]")
+                    //
+                    // [T-sessionload-debug-alloc] The descriptors must be built
+                    // INSIDE the autoclosure. `logger.debug` is `@autoclosure`
+                    // and compiles to nothing in Release (`AppLogger.swift:94`),
+                    // but the `let textParts` / `textBlockSummary` lines above it
+                    // ran unconditionally — once per raw assistant row, on the
+                    // main thread, on every load of a 436–2048-row transcript.
+                    // That is two array allocations, a string per part and a
+                    // joined string per block, per row, for output Release
+                    // discards. Measured work in `[SessionLoad] Phase2` 2a is
+                    // 138–194 ms; this removes pure waste from the hot loop
+                    // without changing what a Debug build logs.
+                    logger.debug(Self.rawMergeDebugLine(raw: raw, continuation: continuation))
                     for block in continuation.blocks {
                         assistant.blocks.append(block)
                     }

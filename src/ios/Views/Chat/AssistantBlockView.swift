@@ -263,22 +263,37 @@ struct AssistantBlockView: View {
             if isToolRunExpanded {
                 VStack(alignment: .leading, spacing: 3) {
                     ForEach(run.blocks) { b in
-                        HStack(spacing: 8) {
-                            Image(systemName: CompatSymbol.resolve(toolRunIcon(b)))
-                                .font(.system(size: 10))
-                                .foregroundColor(.secondary)
-                                .frame(width: 16)
-                            Text(toolRunTitle(b))
-                                .font(.system(size: 12))
-                                .foregroundColor(ChatColors.primaryText)
-                                .lineLimit(1)
-                            Spacer(minLength: 0)
-                            if let d = b.toolDuration, d >= 0.1 {
-                                Text(String(format: "%.1fs", d))
-                                    .font(.system(size: 10, design: .monospaced))
+                        Button { detailBlock = b } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: CompatSymbol.resolve(toolRunIcon(b)))
+                                    .font(.system(size: 10))
                                     .foregroundColor(.secondary)
+                                    .frame(width: 16)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(toolRunTitle(b))
+                                        .font(.system(size: 12))
+                                        .foregroundColor(ChatColors.primaryText)
+                                        .lineLimit(1)
+                                    if case .failed = b.toolStatus {
+                                        Text(ToolFoldPlanner.wireName(b))
+                                            .font(.system(size: 11, weight: .medium))
+                                            .foregroundColor(.red)
+                                        Text(ToolCapsuleView.failureReason(b) ?? AppLocalized("Tool Failed"))
+                                            .font(.system(size: 11))
+                                            .foregroundColor(.red)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                Spacer(minLength: 0)
+                                if let d = b.toolDuration, d >= 0.1 {
+                                    Text(String(format: "%.1fs", d))
+                                        .font(.system(size: 10, design: .monospaced))
+                                        .foregroundColor(.secondary)
+                                }
                             }
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
                         .padding(.horizontal, 10)
                     }
                 }
@@ -739,6 +754,24 @@ struct ToolCapsuleView: View {
                 }
                 .equatable()
             }
+            // [T-tool-failure-surface] A failed call says WHAT failed and WHY,
+            // next to it, and offers a retry. The capsule's own text is the
+            // call, its icon turns red, and the reason only existed inside the
+            // detail sheet — so a run of calls left the user tapping each one
+            // to find the broken call and read a paragraph to learn the cause.
+            if isFailedTool {
+                if let reason = Self.failureReason(block) {
+                    Text(reason)
+                        .font(.system(size: 11))
+                        .foregroundColor(.red)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .padding(.leading, 6)
+                        .frame(maxWidth: 220, alignment: .leading)
+                        .accessibilityLabel(Text(reason))
+                }
+                retryToolButton
+            }
             // [T-tool-bg-suspended-hint] Yellow ⓘ just outside the capsule's
             // trailing edge when this tool was likely suspended by the OS in the
             // background. Tapping shows an alert offering to enable enhanced
@@ -826,6 +859,99 @@ struct ToolCapsuleView: View {
 
     // MARK: - Status / Icon
 
+    // MARK: - Failure surface [T-tool-failure-surface]
+
+    /// The call ended in failure (not a cancellation, not a stop): the capsule
+    /// then names the reason beside itself and offers a retry.
+    private var isFailedTool: Bool {
+        if case .failed = block.toolStatus { return true }
+        return false
+    }
+
+    /// The first line of the failure output — the error as the tool reported
+    /// it ("bash: foo: command not found", "HTTP 503 service unavailable").
+    ///
+    /// One line on purpose: the capsule row is 36 pt and may not grow, and the
+    /// full output is one tap away in the detail sheet. nil for an empty
+    /// result, so a silent failure adds no blank red line.
+    static func failureReason(_ block: AssistantBlock) -> String? {
+        // Structured tool results often start with "{". Prefer their error or
+        // output field, not that brace, while leaving the full payload intact
+        // for ToolLiveSheet. Bound JSON parsing on transcript render paths.
+        if block.content.utf8.count <= 65_536,
+           let data = block.content.data(using: .utf8),
+           let result = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            let error = result["error"] as? String
+                ?? (result["error"] as? [String: Any])?["message"] as? String
+            for text in [error, result["output"] as? String, result["message"] as? String].compactMap({ $0 }) {
+                if let first = text.split(whereSeparator: \.isNewline).first(where: {
+                    !$0.trimmingCharacters(in: .whitespaces).isEmpty
+                }) {
+                    let line = first.trimmingCharacters(in: .whitespaces)
+                    return line.count > 140 ? String(line.prefix(140)) + "…" : line
+                }
+            }
+        }
+        for raw in block.content.split(whereSeparator: \.isNewline) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty { continue }
+            return line.count > 140 ? String(line.prefix(140)) + "…" : line
+        }
+        // Some preflight/history failures have only a status diagnostic.
+        if case .failed(let message) = block.toolStatus {
+            let line = message.split(whereSeparator: \.isNewline)
+                .first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty })
+                .map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+            if !line.isEmpty { return line.count > 140 ? String(line.prefix(140)) + "…" : line }
+        }
+        return nil
+    }
+
+    /// Retry is offered only where it can actually work: the call has a
+    /// `tool_use` id to anchor the re-run on, and the agent loop is idle — the
+    /// same gate the long-press "Re-run From Here" item uses, because
+    /// re-running tears down the turn from that point ([T-ios-retry-hide-when-processing]).
+    private var retryToolEnabled: Bool {
+        isFailedTool && !vm.isProcessing && (block.toolUseId?.isEmpty == false)
+    }
+
+    /// [T-tool-failure-surface] Retry this ONE call: the existing
+    /// `.rerunFromToolBlock` route (RerunFromToolBlockListener →
+    /// `retryFromToolBlock`), which keeps the blocks before this call, drops it
+    /// and everything after it, and lets the model issue the call again.
+    ///
+    /// Deliberately not a new request-level retry: the tool result belongs to
+    /// a turn, so replaying it out of order would contradict the transcript
+    /// the model reads.
+    private func retryToolCall() {
+        guard retryToolEnabled else { return }
+        NotificationCenter.default.post(name: .rerunFromToolBlock, object: nil,
+                                        userInfo: ["blockId": block.id])
+    }
+
+    /// The refresh circle a failed call carries, matching the sub agent card's
+    /// retry affordance (HelperBlockView) so "this broke, press to retry"
+    /// reads the same everywhere.
+    private var retryToolButton: some View {
+        Button { retryToolCall() } label: {
+            ZStack {
+                Circle()
+                    .fill(Color.red.opacity(retryToolEnabled ? 0.15 : 0.07))
+                    .frame(width: 22, height: 22)
+                Image(systemName: CompatSymbol.resolve("arrow.clockwise"))
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(retryToolEnabled ? .red : Color.red.opacity(0.35))
+            }
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!retryToolEnabled)
+        .padding(.leading, 6)
+        // Same wording as the long-press item that performs the same re-run.
+        .accessibilityLabel(LKey("Re-run From Here"))
+        .accessibilityIdentifier("toolRetryButton")
+    }
+
     @ViewBuilder
     private var statusOrIcon: some View {
         Image(systemName: CompatSymbol.resolve(icon))
@@ -904,6 +1030,11 @@ struct ToolGroupRowView: View {
     /// [T-claude-rich-fold] What the run did by kind: "Read 2 files, edited 1
     /// file, ran 3 commands" plus the edits' +added / -removed lines.
     var summary: ToolFoldSummary? = nil
+    /// [T-tool-failure-surface] Which call failed ("shell_execute · npm i"),
+    /// from `ToolFoldPlanner.failedCallName(in:)`. The line used to say
+    /// "1 failed" and stop there, so the one thing the reader wants — the name
+    /// — was only available by opening the run.
+    var failedToolName: String? = nil
 
     /// Fixed so the list can estimate the row exactly (see
     /// `estimateItemHeight`), with no first-measure correction.
@@ -940,6 +1071,7 @@ struct ToolGroupRowView: View {
         var parts = [title]
         if let durationText { parts.append(durationText) }
         if failedCount > 0 { parts.append(failedText) }
+        if failedCount > 0, let failedToolName { parts.append(failedToolName) }
         if cancelledCount > 0 { parts.append(cancelledText) }
         return parts.joined(separator: ", ")
     }
@@ -961,6 +1093,19 @@ struct ToolGroupRowView: View {
                     // [T-claude-single-call] One call is shown as itself, like
                     // Claude: ">_ Ran <what it did> ›" — not "Ran 1 command".
                     ToolGroupSingleCall(block: currentStep)
+                    // A one-call Claude fold uses the special compact row
+                    // above; keep the same failure attribution as multi-call
+                    // folds instead of silently dropping the failed count/name.
+                    if failedCount > 0 {
+                        Text(failedText)
+                            .font(.system(size: 13))
+                            .foregroundColor(.red)
+                        if let failedToolName {
+                            Text(verbatim: failedToolName)
+                                .font(.system(size: 13))
+                                .foregroundColor(.red.opacity(0.85))
+                        }
+                    }
                 } else {
                 Image(systemName: CompatSymbol.resolve(claudeIcon))
                     .font(.system(size: 15, weight: .regular))
@@ -979,6 +1124,11 @@ struct ToolGroupRowView: View {
                     Text(failedText)
                         .font(.system(size: 13))
                         .foregroundColor(.red)
+                    if let failedToolName {
+                        Text(verbatim: failedToolName)
+                            .font(.system(size: 13))
+                            .foregroundColor(.red.opacity(0.85))
+                    }
                 }
                 }
                 Image(systemName: CompatSymbol.resolve("chevron.right"))
@@ -1014,6 +1164,11 @@ struct ToolGroupRowView: View {
                 if failedCount > 0 {
                     Text(verbatim: "·")
                     Text(failedText).foregroundColor(.red)
+                    if let failedToolName {
+                        Text(verbatim: failedToolName)
+                            .foregroundColor(.red.opacity(0.85))
+                            .truncationMode(.tail)
+                    }
                 }
                 if cancelledCount > 0 {
                     Text(verbatim: "·")
@@ -1027,6 +1182,10 @@ struct ToolGroupRowView: View {
             .frame(height: Self.rowHeight)
             .contentShape(Rectangle())
             .onTapGesture {
+                // Classic folds expand into real assistant-block rows. A
+                // failed ToolCapsuleView then supplies the one-line cause and
+                // opens the same ToolLiveSheet on tap; Claude folds use the
+                // dedicated ToolGroupSheet path above.
                 NotificationCenter.default.post(name: .toolGroupToggled, object: firstBlockId)
             }
             .accessibilityElement(children: .ignore)

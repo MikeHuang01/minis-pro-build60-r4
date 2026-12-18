@@ -50,6 +50,9 @@ struct RuntimeJITSettingsSection: View {
 
     /// Probed device facts; nil until the first probe lands.
     @State private var facts: RuntimeJITCapability.Facts?
+    /// [T-jit-probe-once] The stored mode `facts` was gathered for, so a plain
+    /// re-appearance can skip the probe while a mode change still re-runs it.
+    @State private var lastProbedMode: String?
     @State private var isProbing = true
     /// `JITSetupSheet`'s binding: whether a debugger is attached right now.
     @State private var debuggerAttached: Bool?
@@ -130,6 +133,21 @@ struct RuntimeJITSettingsSection: View {
     /// flips it executable and CALLS into it, and the environment probe lists
     /// system directories. Neither belongs on a view update.
     private func probe() async {
+        // [T-jit-probe-once] Re-probing is what a mode change needs (the badge
+        // must follow the switch without leaving the page); appearing a second
+        // time does not. Without this guard every re-entry — and every
+        // re-created sheet — launched another detached probe that maps and
+        // CALLS executable memory. `jitSelfMapAvailable()` itself is already
+        // `dispatch_once` in ObjC (`ISHKernel.m:3271-3279`) and
+        // `installJITRegionIfEnabled()` is guarded by `g_jit_region_claimed`
+        // (`:3288`), so this was never the 675 MB culprit — but the probe also
+        // re-reads the directory-listing device environment, which has no such
+        // memo at the AVFoundation boundary. Skip the work when we already hold
+        // a result for the current mode.
+        if facts != nil, lastProbedMode == mode {
+            isProbing = false
+            return
+        }
         isProbing = true
         let snapshot = await Task.detached(priority: .userInitiated) { () -> RuntimeJITProbeSnapshot in
             let env = DeviceEnvironmentInfo.shared
@@ -161,6 +179,7 @@ struct RuntimeJITSettingsSection: View {
             mode: mode
         )
         isProbing = false
+        lastProbedMode = mode
     }
 
     private static var isArm64: Bool {

@@ -49,6 +49,15 @@ struct BridgedToolGroupV3: View {
         return blocks[group.range].last { $0.toolStatus != nil }
     }
 
+    /// [T-tool-failure-surface] Which call of the run failed, so the summary
+    /// line says it ("1 failed · shell_execute · npm install") instead of
+    /// leaving the name behind the fold.
+    private var failedCall: String? {
+        let blocks = message.blocks
+        guard group.range.lowerBound >= 0, group.range.upperBound < blocks.count else { return nil }
+        return ToolFoldPlanner.failedCallName(in: blocks[group.range])
+    }
+
     var body: some View {
         let style = ToolCallStyle.current
         ToolGroupRowView(
@@ -61,7 +70,8 @@ struct BridgedToolGroupV3: View {
             commandCount: style == .claude ? commandCount : nil,
             style: style,
             currentStep: style == .claude ? currentStep : nil,
-            summary: style == .claude ? summary : nil
+            summary: style == .claude ? summary : nil,
+            failedToolName: failedCall
         )
         .frame(maxWidth: maxWidth > 0 ? maxWidth : nil, alignment: .leading)
         .frame(maxWidth: .infinity)

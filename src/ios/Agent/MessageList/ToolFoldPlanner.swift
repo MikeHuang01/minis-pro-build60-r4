@@ -353,6 +353,49 @@ extension ToolFoldPlanner {
         return foldHorizon(blockIds: message.blocks.map(\.id), separators: separators[message.id] ?? [])
     }
 
+    /// [T-tool-failure-surface] The first FAILED call of a folded run, named
+    /// the way the transcript names it: the wire tool name, then a short
+    /// detail ("shell_execute · npm install").
+    ///
+    /// The folded row is one line standing in for the whole run. It could say
+    /// "1 failed" without saying WHICH call, so the only way to find out was
+    /// to open the run and read every capsule — which is exactly the report
+    /// this fixes. nil when nothing in the run failed, and for a run whose
+    /// failure carries neither a tool name nor a summary.
+    static func failedCallName(in blocks: ArraySlice<AssistantBlock>) -> String? {
+        guard let failed = blocks.first(where: { block in
+            if case .failed = block.toolStatus { return true }
+            return false
+        }) else { return nil }
+        let name = wireName(failed)
+        let summary: String? = failed.toolSummary?.isEmpty == false ? failed.toolSummary : nil
+        let raw = (summary ?? failed.toolDescription)
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        // A recap of the call, not a second line: long enough to recognise it,
+        // short enough to leave room for the counts beside it.
+        let detail = raw.count > 32 ? String(raw.prefix(32)) + "…" : raw
+        if name.isEmpty { return detail.isEmpty ? nil : detail }
+        return detail.isEmpty ? name : "\(name) · \(detail)"
+    }
+
+    /// The wire name of the tool a block called — what a failure report has to
+    /// say, as opposed to the humanised sentence the capsule shows.
+    static func wireName(_ block: AssistantBlock) -> String {
+        switch block.kind {
+        case .shellTool: return "shell_execute"
+        case .fileReadTool: return "file_read"
+        case .fileWriteTool: return "file_write"
+        case .fileEditTool: return "file_edit"
+        case .browserTool: return "browser_use"
+        case .readImageTool: return "read_image"
+        case .memoryTool: return "memory"
+        case .delegateTool: return SubAgentDefinition.toolName
+        case .userAskTool: return UserAskTool.name
+        case .text, .thinking, .info: return ""
+        }
+    }
+
     /// Settings key for the feature. Off unless the user turns it on.
     static let settingsKey = "chat.foldConsecutiveTools"
 

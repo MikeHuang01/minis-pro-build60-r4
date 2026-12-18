@@ -192,13 +192,22 @@ struct RootfsManagementView: View {
                     Text(AppLocalized("About Rootfs"))
                         .font(.headline)
 
-                    Text(AppLocalized("The rootfs contains the Alpine Linux filesystem. Resetting will delete all data and restore to factory state."))
+                    // [T-rootfs-info-intro] The three one-line bullets that
+                    // repeated reset/backup/restore used to live here. The
+                    // fourth pass moved those operations into a selector that
+                    // explains each one at the point of use, so this section
+                    // repeating them was duplication — and the user asked for
+                    // an introduction instead. What is left answers "what is
+                    // this thing" rather than "what do the buttons do".
+                    Text(AppLocalized("The RootFS is the Alpine Linux filesystem this app runs Linux tools in. It lives inside Minis, so removing the app removes it too, and it is separate from iOS itself — nothing written here can change or break the device's own system."))
                         .font(.caption)
                         .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
 
-                    Text(AppLocalized("• Reset: Delete everything\n• Backup: Save /root directory\n• Restore: Recover saved data"))
+                    Text(AppLocalized("Programs you install, files you create and packages you add all live inside that filesystem. RootFS Reset and Restore operate on it only; your chats, skills and settings are stored separately and are never touched by them."))
                         .font(.caption)
                         .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -438,6 +447,20 @@ struct RootfsManagementView: View {
                     // Actions. A prerequisite that does not hold is answered by
                     // the tap (the notice line above, plus a toast), never by a
                     // control that looks dead and says nothing.
+                    //
+                    // [T-minisdev-cold-launch-shortcut] The one prerequisite a
+                    // tap cannot satisfy is the mounted kernel. Rather than
+                    // only refusing, offer the step that actually gets there.
+                    if minisDevNeedsColdLaunch {
+                        Button {
+                            armMinisDevColdLaunch()
+                        } label: {
+                            Label(AppLocalized("Prepare Maintenance Launch for MinisDev"),
+                                  systemImage: CompatSymbol.resolve("clock.arrow.circlepath"))
+                        }
+                        .disabled(minisDevControlsDisabled)
+                    }
+
                     Button {
                         beginMinisDevFileImport()
                     } label: {
@@ -627,6 +650,32 @@ struct RootfsManagementView: View {
             return
         }
         showMinisDevFileImporter = true
+    }
+
+    /// [T-minisdev-cold-launch-shortcut] Linux is mounted in this process, so
+    /// MinisDev cannot be deployed until the next cold launch — but the user
+    /// should not have to remember "reopen Minis and open Rootfs Management
+    /// BEFORE any chat". Nothing can unmount the kernel in-process (there is no
+    /// teardown; the boot flag is one-way), so the honest fix is to arm the
+    /// maintenance gate here and have them force-quit: the next launch then
+    /// lands on the maintenance page with the kernel still unbooted, and the
+    /// archive picker is reachable from there.
+    ///
+    /// `requestForNextLaunch()` writes only the timestamp — no operation — so
+    /// this cannot reset or deploy anything by itself.
+    private var minisDevNeedsColdLaunch: Bool {
+        ISHKernel.shared.isBooted || RootfsManager.shared.didResetWhileBooted
+    }
+
+    private func armMinisDevColdLaunch() {
+        guard SessionActivityTracker.shared.busySessions.isEmpty,
+              !BackupRunController.shared.isRunning,
+              !viewModel.isProcessing else {
+            MinisToast.show(AppLocalized("Stop active sessions, backups, and RootFS operations before entering maintenance mode."), duration: 3.5)
+            return
+        }
+        RootfsMaintenanceState.shared.requestForNextLaunch()
+        MinisToast.show(AppLocalized("Maintenance mode is armed. Force-quit Minis from the app switcher, then reopen it: it will land on the RootFS page, where deployment can proceed."), duration: 5)
     }
 
     private func beginMinisDevRemoval() {
@@ -1075,7 +1124,29 @@ class RootfsManagementViewModel: ObservableObject {
             // slots (possibly empty) and mark the check in flight, so the card
             // renders immediately with a spinner instead of a blank block.
         }
+
+        // [T-rootfs-installed-first-paint] Answer the ONE cheap question — "is a
+        // RootFS installed?" — before the scan, not after it.
+        //
+        // `isInstalled` is a `fileExists` on `<rootfs>/data` plus a read of the
+        // 8-byte `.arch` tag (`RootfsManager.swift:315-320`); on the device the
+        // page's "已安装" row still appeared only after the WHOLE background
+        // block below had finished, because that block assigned it last. The
+        // slow part is not `isInstalled`: it is `state()` (walks the RootHide
+        // jbroot parents), `cachedRootHideStateAndPlan()` (fills that cache and
+        // SHA-checks the 115 MB toolchain) and `getRootfsSize()` (walks the
+        // tree). The user perceived all of that as "waiting for 已安装".
+        //
+        // So: publish `isInstalled` synchronously here (stat + tag read, sub-ms
+        // on the main thread — the same cost the previous code paid on the
+        // utility queue), and let the expensive fields land later in the same
+        // generation-guarded block as before.
+        let installedNow = RootfsManager.shared.isInstalled
+        isInstalled = installedNow
         DispatchQueue.global(qos: .utility).async {
+            // Re-read on the slow queue: a reset/install can complete between
+            // the main-thread read and this point, and the values below must
+            // agree with each other.
             let installed = RootfsManager.shared.isInstalled
             let canonicalState = installed ? MinisDevEnvironmentInstaller.state() : .absent
             // `force` (an explicit pull-to-refresh or a completed operation)

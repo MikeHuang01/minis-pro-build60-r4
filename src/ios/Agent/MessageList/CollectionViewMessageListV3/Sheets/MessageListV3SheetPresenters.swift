@@ -162,9 +162,11 @@ struct ToolGroupSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(calls.enumerated()), id: \.element.id) { index, block in
-                        ToolGroupSheetRow(block: block, isLast: index == calls.count - 1)
-                            .contentShape(Rectangle())
-                            .onTapGesture { onSelect(block) }
+                        Button { onSelect(block) } label: {
+                            ToolGroupSheetRow(block: block, isLast: index == calls.count - 1)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
                 .padding(.horizontal, 16)
@@ -190,12 +192,15 @@ private struct ToolGroupSheetRow: View {
 
     private var detail: String { ToolCallIcon.detail(block) }
 
+    /// The first actionable line; the full output stays in ToolLiveSheet.
+    private var failureReason: String? { ToolCapsuleView.failureReason(block) }
+
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
             VStack(spacing: 6) {
                 Image(systemName: CompatSymbol.resolve(icon))
                     .font(.system(size: 16))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(isFailed ? .red : .secondary)
                     .frame(width: 26, height: 24)
                 if !isLast {
                     Rectangle()
@@ -208,11 +213,24 @@ private struct ToolGroupSheetRow: View {
                 Text(verb)
                     .font(.system(size: 16, weight: .medium))
                     .foregroundColor(isFailed ? .red : .primary)
+                if isFailed {
+                    Text(ToolFoldPlanner.wireName(block))
+                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                        .foregroundColor(.red)
+                        .lineLimit(1)
+                }
                 if !detail.isEmpty {
                     Text(detail)
                         .font(.system(size: 15))
                         .foregroundColor(.secondary)
                         .lineLimit(2)
+                }
+                if isFailed {
+                    Text(failureReason ?? AppLocalized("Tool Failed"))
+                        .font(.system(size: 12))
+                        .foregroundColor(.red)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
             }
             .padding(.bottom, isLast ? 4 : 18)
