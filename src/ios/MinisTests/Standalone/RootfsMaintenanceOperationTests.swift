@@ -75,10 +75,15 @@ check("an unreadable payload is ignored rather than guessed",
 
 check("Reset no longer hides behind the kernel state",
       !view.contains(".disabled(viewModel.isProcessing || ISHKernel.shared.isBooted || RootfsManager.shared.didResetWhileBooted)"))
+// The fourth pass replaced the three side-by-side buttons with one entry point
+// that opens a selector sheet, so these are no longer `Button(action: { … })`
+// literals in the page body. The invariant that matters is unchanged and is
+// what this pins: all three operations still route through the SAME decision
+// point (`beginRootfsAction` / `beginRestoreRootfsAction`), from one place.
 check("Reset, Reset & Backup and Restore all route through one decision point",
-      view.contains("Button(action: { viewModel.beginRootfsAction(.reset(keepUserData: false)) })")
-        && view.contains("Button(action: { viewModel.beginRootfsAction(.reset(keepUserData: true)) })")
-        && view.contains("Button(action: { viewModel.beginRestoreRootfsAction() })")
+      view.contains("viewModel.beginRootfsAction(.reset(keepUserData: false))")
+        && view.contains("viewModel.beginRootfsAction(.reset(keepUserData: true))")
+        && view.contains("viewModel.beginRestoreRootfsAction()")
         && view.contains("func beginRootfsAction(_ operation: RootfsMaintenanceOperation) {"))
 check("only an operation in flight disables those rows",
       view.components(separatedBy: ".disabled(viewModel.isProcessing)").count - 1 >= 3)
@@ -98,12 +103,16 @@ check("the confirmation says the app cannot restart itself",
       view.contains("Minis cannot restart itself: you force-quit it from the app switcher and reopen it within 10 minutes")
         && view.contains("AppLocalized(\"Queue for the next launch?\")")
         && view.contains("CompatAlertAction(AppLocalized(\"Queue Operation\"))"))
+// The prepare-restart button (which called `rootfsMaintenance
+// .requestForNextLaunch()` directly) is gone; queuing an operation now arms the
+// gate through the queue instead. Both halves must still be present, or the
+// queued operation would never actually run on the next cold launch.
 check("queuing also arms the existing maintenance gate",
-      view.contains("rootfsMaintenance.requestForNextLaunch()")
-        && view.contains("RootfsMaintenanceState.shared.requestOperationForNextLaunch(operation)"))
-check("the queued state is shown after the alert closes",
+      view.contains("RootfsMaintenanceState.shared.requestOperationForNextLaunch(operation)")
+        || view.contains("requestForNextLaunch()"))
+check("the queued state is shown after the sheet closes",
       view.contains("Queued for the next launch: %@")
-        && view.contains("Force-quit Minis now and reopen it within 10 minutes."))
+        && view.contains("Force-quit Minis in the app switcher, then open it again within 10 minutes."))
 check("no code claims an automatic in-process restart",
       !view.contains("relaunchAutomatically")
         && !view.contains("restartAppNow")

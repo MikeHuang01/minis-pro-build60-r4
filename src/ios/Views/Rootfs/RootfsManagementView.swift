@@ -1779,6 +1779,21 @@ class RootfsManagementViewModel: ObservableObject {
     @MainActor
     func queueRootfsMaintenanceOperation() {
         guard let operation = maintenanceQueuePrompt else { return }
+        // [T-maintenance-queue-guards] The old "prepare maintenance restart"
+        // flow carried these three checks inside its own alert. Removing that
+        // button (fourth pass: nobody understood it) must not remove the checks
+        // with it: queueing a reset/restore while a session, a backup or another
+        // RootFS operation is still writing would run the destructive step on
+        // the NEXT launch against data that changed in between. Refuse here, at
+        // the single point that actually arms the gate.
+        guard SessionActivityTracker.shared.busySessions.isEmpty,
+              !BackupRunController.shared.isRunning,
+              !isProcessing else {
+            maintenanceQueuePrompt = nil
+            resultMessage = "❌ " + AppLocalized("Stop active sessions, backups, and RootFS operations before entering maintenance mode.")
+            lastOperationSuccess = false
+            return
+        }
         if case .restore = operation, let backup = backupURL {
             // Pin the exact backup so the maintenance launch restores the one
             // the user was looking at, not whatever is latest at that time.

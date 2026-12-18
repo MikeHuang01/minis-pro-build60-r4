@@ -81,17 +81,24 @@ check("the in-process unboot safety barrier is unchanged",
       [manager, chatBoot, terminal].joined().contains("guard !ISHKernel.shared.isBooted, !didResetWhileBooted")
         && !manager.contains("func shutdownKernel")
         && !manager.contains("_isBooted = NO"))
+// The fourth pass removed the "prepare maintenance restart" button (the user
+// could not tell what it did). Its guards are what actually protect the data,
+// so they moved to the one place that arms the queue rather than disappearing
+// with the button: queuing now refuses while a session, a backup or another
+// RootFS operation is still running.
 check("maintenance entry refuses active sessions, backups, and RootFS work",
       rootfsView.contains("SessionActivityTracker.shared.busySessions.isEmpty")
         && rootfsView.contains("!BackupRunController.shared.isRunning")
-        && rootfsView.contains("!viewModel.isProcessing")
+        && rootfsView.contains("!isProcessing")
         && lifecycle.contains("@Published private(set) var busySessions")
         && backupRun.contains("var isRunning: Bool")
         && bootThread.contains("static var isRunning: Bool"))
 check("the maintenance page keeps RootFS operations and offers a safe exit",
       rootfsView.contains("if rootfsMaintenance.isActive")
         && rootfsView.contains("rootfsMaintenance.exit()")
-        && rootfsView.contains("Button(AppLocalized(\"Prepare Maintenance Restart\"))"))
+        // Queuing an operation is the maintenance entry point that remains; it
+        // must still arm the gate the page above reads.
+        && rootfsView.contains("RootfsMaintenanceState.shared.requestForNextLaunch()"))
 check("no crash-loop flag or launchScreen preference is modified by maintenance",
       !manager.contains("crashLoop_triggered")
         && !content.contains("launchScreen = 3")

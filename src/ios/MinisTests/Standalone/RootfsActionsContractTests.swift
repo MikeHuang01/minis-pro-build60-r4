@@ -169,7 +169,7 @@ check("Actions section is a direct, unconditional List child",
 let actions = block(after: actionsMarker, in: management)
 let selector = block(after: "private var rootfsActionSelector: some View {", in: management)
 check("Actions section has one clear entry point for Linux data operations",
-      actions.contains("Label(AppLocalized(\"Reset or Restore Linux Data\")"))
+      actions.contains("Label(AppLocalized(\"Reset or Restore Linux Data\")")
         && actions.contains("showRootfsActions = true"))
 // The three explanatory choices live in the selector rather than competing
 // side-by-side in the main Actions section. Keep their production call sites
