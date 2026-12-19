@@ -121,7 +121,7 @@ check("no fake Stop for pending jobs: only a running registry job with child id 
       && view.contains("job.state == .running && job.runSessionId != nil")
       && view.contains("return hasLiveHelperProcess(childId: childId)")
       && view.contains("guard !hasLiveHelperJob(for: block, childId: childId)")
-      && view.contains("A `.pending` setup job is not stoppable yet (no child VM)"))
+      && view.contains("setup job is not stoppable yet (no child VM), so no button is shown"))
 check("timeout payload keeps only observed child/tool identity and does not invent elapsed or turns",
       view.contains("payload[\"child_session_id\"] = childId")
       && view.contains("payload[\"parent_tool_use_id\"] = toolUseId")
