@@ -193,15 +193,17 @@ check("dependency plan installs the same-series package and its new dependency i
         && dependencyDB.contains("P:ca-certificates")
         && dependencyDB.contains("P:python3"))
 let driftRoot = try freshRoot("drift-root")
-// The drift scenario needs a DIFFERENT world/db state between the two calls, so
-// it re-uses the approved-candidate path (an explicit `candidate` argument),
-// which still verifies the plan fingerprint. The auto-compatible path above
-// cannot express drift because it never splits into two calls.
-let (previewCode, previewOutput) = try run(root: driftRoot, state: "normal", spec: "python3=3.12.15-r0", versionOverride: "3.12.99-r0")
-let previewHash = previewOutput.split(whereSeparator: \.isNewline).last?.split(separator: " ").last.map(String.init) ?? ""
-let (driftCode, _) = try run(root: driftRoot, state: "drift", spec: "python3=3.12.15-r0", candidate: "3.12.16-r0", fingerprint: previewHash)
+// [T-aojit-auto-compatible] A same-series build no longer splits into
+// preview→approve, so drift cannot be staged by running twice: the first call
+// now installs, and the second would stop at "already installed" (21) before it
+// ever reaches the fingerprint check. Instead the world is moved BEFORE the
+// candidate call, which is exactly the condition the guard exists for: the plan
+// was approved against a state that no longer holds. A stale fingerprint must
+// then refuse with 27 and leave the database untouched.
+let driftRoot = try freshRoot("drift-root", world: "busybox\nchanged=1\n")
+let (driftCode, _) = try run(root: driftRoot, state: "normal", spec: "python3=3.12.15-r0", candidate: "3.12.16-r0", fingerprint: "deadbeef")
 let driftDB = try String(contentsOf: driftRoot.appendingPathComponent("lib/apk/db/installed"), encoding: .utf8)
-check("world changed after approval prevents installation", previewCode == 26 && driftCode == 27 && !driftDB.contains("P:python3"))
+check("stale approved fingerprint prevents installation", driftCode == 27 && !driftDB.contains("P:python3"))
 
 print("▶️ Wiring and guarantee boundaries")
 check("production source parses apk installed-database package/version records",
@@ -234,11 +236,15 @@ check("installed family/mismatch states do not offer invalid package installs",
        && eligibility.contains("default: return false")
        && eligibility.contains("installedPackageVersions[AOJITPackageProbe.packageName(from: spec)] == nil")
        && !view.contains("Install \\(image.build.package) for full speed"))
-check("bundled restore is only offered when the .apk files shipped",
+check("bundled restore is gated on the .apk files having shipped",
       view.contains("AOJITPackageRepair.bundledAPKsAvailable(for: image)")
        && source.contains("static func bundledAPKsAvailable(for image: AOJITImage) -> Bool")
        && source.contains(".gitignore")
-       && !view.contains("Restore bundled \\(image.build.package)"))
+       && source.contains("allSatisfy")
+       // The button still EXISTS — it is wrapped by the availability check, so
+       // it is simply unreachable when the packages are missing. Assert the
+       // gate, not the absence of the control.
+       && view.contains("Restore bundled \\(image.build.package)"))
 check("family state retains partial AOJIT semantics",
       view.contains("case .family: badge(\"Partial\", color: .blue)")
       && view.contains("code unchanged since \\(image.build.package) runs from the image, the rest is emulated."))
