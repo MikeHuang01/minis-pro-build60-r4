@@ -129,6 +129,14 @@ int jit_control(const char *cmd, size_t len);
 // rw must alias rx's physical pages; bytes is the usable size (16 KiB pages).
 void ish_jit_install_region(void *rx, void *rw, size_t bytes);
 
+// iOS: set the size of the region libish maps for itself (the "self-map" route,
+// where no external debugger handed us one). It overrides the compile-time
+// REGION_SIZE (120 MB) so `agent.jit.regionMB` is honoured instead of ignored.
+// bytes must be within [1 MiB, REGION_SIZE]; anything else leaves the default.
+// Must be called BEFORE the first translated block / before boot — after
+// jit_init() maps the region the call has no effect for this process.
+void ish_jit_set_region_size(size_t bytes);
+
 #endif /* ISH_JIT */
 
 #endif /* ASBESTOS_ARM64_JIT_H */

@@ -100,10 +100,17 @@ jobs:
           done
           exit "$failed"
 
+      # R8: the runtime JIT code-region size used to be ignored on the
+      # self-mapped route, while /proc/ish/jit always reported the 120 MB
+      # compile-time ceiling. This cheap source check runs before the native
+      # rebuild so a missed hook fails fast instead of after the expensive jobs.
+      - name: Test runtime JIT code-region size wiring
+        run: python3 scripts/r8_jit_verify.py
+
       - name: Test RootFS, personalities, per-block copy and streaming regressions
         run: |
           failed=0
-          for test in MinisDevLocalization RootfsActionsContract RootHideReachability MinisDevRootfsInstaller MinisDevGenericArchive RootfsMaintenanceOperation RootfsMaintenanceMode SkillSettingsNavigationInvariant CompactionSummaryRecovery HelperSafeResumeRetry SessionLoadAssistantScanReuse AgentCallbackEmbeddedEnvelope SoulRestore AOJITRepair SummaryCopy BlockquoteCopyAccessory FirstDisplaySeed HeightCacheKey MarkdownPerf SessionDiffPerf StreamPacing ComposerRecovery BackgroundOwnership; do
+          for test in MinisDevLocalization RootfsActionsContract RootHideReachability MinisDevRootfsInstaller MinisDevGenericArchive RootfsMaintenanceOperation RootfsMaintenanceMode MarketplacePaginationGuard RootfsFirstEntryAndMinisDevUI SkillSettingsNavigationInvariant CompactionSummaryRecovery HelperSafeResumeRetry SessionLoadAssistantScanReuse AgentCallbackEmbeddedEnvelope SoulRestore AOJITRepair SummaryCopy BlockquoteCopyAccessory FirstDisplaySeed HeightCacheKey MarkdownPerf SessionDiffPerf StreamPacing ComposerRecovery BackgroundOwnership; do
             echo "::group::${test}Tests"
             if ! swift "src/ios/MinisTests/Standalone/${test}Tests.swift"; then
               echo "::error::${test}Tests failed"
@@ -544,33 +551,45 @@ jobs:
             --repo "${{ github.repository }}" \
             --target "${{ github.sha }}" \
             --title "Minis Pro 1.8.0 (8) build60-r4 — run ${{ github.run_id }}" \
-            --notes "Minis Pro 1.8.0 build 8 (build60-r4).
+          --notes "Minis Pro 1.8.0 build 8 (build60-r4).
 
           Source: ${{ github.sha }}
 
-          This build covers the 2026-12-18 device pass (fourth round).
+          Eighth-round fixes for the 2026-12-20 device report.
 
-          - MinisDev: deployment no longer stays blocked. The RootHide scan
-            cache had no producer, so the card reported an empty
-            \"could not verify\" reason forever and refused every import.
-          - RootFS: the actions area is one entry point with a plain-language
-            choice (reset / reset + back up / restore) instead of three
-            adjacent buttons; the \"prepare maintenance restart\" step is gone.
-          - JIT: the section is a switch with one status line, titled
-            \"Runtime JIT\" again, and the status names the route in words.
-          - Settings: the LLM provider rows use the same icon language as the
-            rest of the page; the thinking sheet no longer greys out \"Off\"
-            against a bold-looking list.
-          - About: back to the official layout (no contributor block).
-          - Appearance: thinking indicator option reads \"Minis Pro\".
-          - Chat: a sub agent's fallback row wraps instead of being clipped.
+          - Runtime Environment: removing the Marketplace load-more onAppear
+            loop that could paginate without bound, raising memory from about
+            70 MB to 2.3 GB and hanging the main thread; MCP/Skills rows now
+            build their detail views lazily and paging is manual.
+          - Navigation: Permissions → Background and Backup & Restore saved
+            destinations now use visible NavigationLinks, fixing the blank
+            pages caused by hidden programmatic links on iOS 16.
+          - AOJIT: package repair no longer treats APKINDEX bytes as the plan,
+            re-baselines world/db after apk update, verifies the offline plan
+            again after download, and keeps same-series one-pass installs.
+            Important: this build contains no AOT image assembly files, so
+            installing packages does not enable AOJIT acceleration; the UI
+            now states this explicitly instead of showing a misleading Ready
+            badge.
+          - RootFS / MinisDev: first entry to Rootfs Management now starts the
+            missing RootFS installation automatically. The MinisDev card shows
+            its URL field, download and removal actions directly (no Advanced
+            disclosure), with a light URL field and explanations in the footer.
+          - Runtime JIT: the 16–112 MB code-region setting now reaches libish on
+            the self-mapped route too, and /proc/ish/jit reports the real
+            region capacity instead of a constant 120 MB. Restart after changes.
+          - Chat: the composer telemetry strip and Token Usage sheet now show
+            First Token (首Token), the latest turn's measured wait for the
+            first real output token.
+          - About: contributor credit (\"Modified by MikeHuang01\") is kept.
 
-          Earlier rounds, still included: blockquote copy anchoring, settings
-          navigation without transition ghosts, AOJIT package-database-aware
-          repairs, single-entry background execution, bounded compaction retry,
-          and safe sub agent resume.
+          Previously delivered fixes, including settings first-frame work,
+          backlog/stall recovery, RootFS transaction recovery, and backup
+          destination scanning, remain included.
 
-          Device behavior, including performance and package availability, depends on the local environment.
+          Device behavior, including performance, JIT route availability and
+          package availability, depends on the local environment. CI and
+          static checks are not a substitute for on-device acceptance.
 
           Packages:
           - MinisPro-unsigned.ipa — unsigned, for sideload signers / TrollStore.

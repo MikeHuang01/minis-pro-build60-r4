@@ -308,6 +308,10 @@ extension AIChatViewModel {
         sessionOutputTokens = 0
         sessionCacheReadTokens = 0
         sessionCacheWriteTokens = 0
+        // [T-ios-composer-telemetry-ttft] 重新加载/恢复会话时旧的首 Token
+        // 读数已不属于当前显示的历史，和计数器一起清掉，直到本会话再次
+        // 真实测到首输出（它不是持久化数据，不会从数据库恢复）。
+        resetFirstTokenLatency()
         guard !rawMessages.isEmpty else {
             logger.info("[SessionLoad] \(sessionId) — empty session, DB query took \(String(format: "%.1f", dbElapsed))ms")
             // Still mount minis even for empty sessions so /var/minis works in terminal

@@ -34,10 +34,19 @@ root=$AOJIT_TEST_ROOT; world="$root/etc/apk/world"; db="$root/lib/apk/db/install
 state=$(cat "$AOJIT_TEST_MODE"); args="$*"
 package=${AOJIT_TEST_PACKAGE:-python3}; pinned=${AOJIT_TEST_PINNED:-3.12.15-r0}; version=${AOJIT_TEST_VERSION:-3.12.16-r0}
 dependency=${AOJIT_TEST_DEPENDENCY:-ca-certificates}; depVersion=${AOJIT_TEST_DEP_VERSION:-20241121-r0}
+cache_path() {
+  while [ $# -gt 0 ]; do
+    if [ "$1" = --cache-dir ]; then printf '%s' "$2"; return 0; fi
+    shift
+  done
+  return 1
+}
 printf '%s\n' "$args" >> "$AOJIT_TEST_CALLS"
 if [ "$1" = update ]; then
   cache=""; while [ $# -gt 0 ]; do if [ "$1" = --cache-dir ]; then shift; cache=$1; fi; shift; done
-  mkdir -p "$cache"; printf 'signed-index\n' > "$cache/APKINDEX.fake.tar.gz"; exit 0
+  mkdir -p "$cache"; printf 'signed-index\n' > "$cache/APKINDEX.fake.tar.gz"
+  printf '\n' >> "$db"
+  exit 0
 fi
 if [ "$1" = cache ]; then
   shift; cache=""; while [ $# -gt 0 ]; do if [ "$1" = --cache-dir ]; then shift; cache=$1; fi; shift; done
@@ -45,6 +54,11 @@ if [ "$1" = cache ]; then
   for item in "$package-$version" "$dependency-$depVersion"; do
     printf 'signed-package\n' > "$cache/$item.deadbeef.apk"
   done
+  if [ "$state" = index-change ]; then printf 'rewritten-index\n' > "$cache/APKINDEX.fake.tar.gz"; fi
+  if [ "$state" = plan-drift ]; then : > "$cache/PLAN-DRIFT"; fi
+  if [ "$state" = world-drift ]; then printf 'concurrent=1\n' >> "$world"; fi
+  if [ "$state" = db-drift ]; then printf '\nP:concurrent\nV:1.0-r0\n' >> "$db"; fi
+  printf 'downloaded\n' > "$cache/DOWNLOADED"
   exit 0
 fi
 if [ "$1" = info ]; then exit 0; fi
@@ -52,23 +66,37 @@ if [ "$state" = unpinned ] && printf '%s' "$args" | grep -q -- "$package=$pinned
   printf 'ERROR: unable to select packages:\n  %s-%s:\n    not found in repository index\n' "$package" "$pinned"
   exit 1
 fi
-case "$args" in
-  *"$package=$pinned"*)
-    printf 'ERROR: unable to select packages:\n  %s-%s:\n    breaks: world[%s=%s]\n' "$package" "$version" "$package" "$pinned"; exit 1;;
-esac
+if [ "$1" = add ]; then
+  last_arg=""; for item do last_arg=$item; done
+  if printf '%s' "$args" | grep -q -- '--simulate'; then
+    if [ "$state" = plan-drift ]; then
+      cache=$(cache_path "$@" || true)
+      if [ -f "$cache/DOWNLOADED" ]; then
+        printf '(1/1) Installing %s (3.12.17-r0)\nOK: 1 packages\n' "$package"; exit 0
+      fi
+    fi
+    if [ "$state" = unpinned ] && [ "$last_arg" = "$package=$pinned" ]; then
+      printf 'ERROR: unable to select packages:\n  %s-%s:\n    not found in repository index\n' "$package" "$pinned"; exit 1
+    fi
+    if [ "$last_arg" = "$package=$pinned" ]; then
+      printf 'ERROR: unable to select packages:\n  %s-%s:\n    breaks: world[%s=%s]\n' "$package" "$version" "$package" "$pinned"; exit 1
+    fi
+    if [ "$state" = dependency ]; then
+      printf '(1/2) Installing %s (%s)\r\n(2/2) Installing %s (%s)\r\nOK: 2 packages\r\n' "$dependency" "$depVersion" "$package" "$version"; exit 0
+    fi
+    printf '(1/1) Installing %s (%s)\nOK: 1 packages\n' "$package" "$version"; exit 0
+  fi
+  if [ "$last_arg" = "$package=$pinned" ]; then
+    printf 'ERROR: unable to select packages:\n  %s-%s:\n    breaks: world[%s=%s]\n' "$package" "$version" "$package" "$pinned"; exit 1
+  fi
+fi
 case "$state:$args" in locked:*) printf '(1/1) Installing %s (%s)\nOK: 1 packages\n' "$package" "$version"; exit 0;; esac
-if [ "$state" = dependency ] && ! printf '%s' "$args" | grep -q -- '--no-network'; then
-  printf '(1/2) Installing %s (%s)\r\n(2/2) Installing %s (%s)\r\nOK: 2 packages\r\n' "$dependency" "$depVersion" "$package" "$version"; exit 0
-fi
-if [ "$state" = drift ] && printf '%s' "$args" | grep -q -- '--no-network' && printf '%s' "$args" | grep -q -- '--simulate'; then
-  echo changed=1 >> "$world"; printf '(1/1) Installing %s (%s)\nOK: 1 packages\n' "$package" "$version"; exit 0
-fi
 case "$args" in
   *--no-network*)
     cache=""; while [ $# -gt 0 ]; do if [ "$1" = --cache-dir ]; then shift; cache=$1; fi; shift; done
-    test -f "$cache/$package-$version.deadbeef.apk" || exit 3
-    if [ "$state" = dependency ]; then test -f "$cache/$dependency-$depVersion.deadbeef.apk" || exit 3; fi
     if ! printf '%s' "$args" | grep -q -- '--simulate'; then
+      test -f "$cache/$package-$version.deadbeef.apk" || exit 3
+      if [ "$state" = dependency ]; then test -f "$cache/$dependency-$depVersion.deadbeef.apk" || exit 3; fi
        if [ "$state" = dependency ]; then printf '\nP:%s\nV:%s\n' "$dependency" "$depVersion" >> "$db"; fi
       printf '\nP:%s\nV:%s\n' "$package" "$version" >> "$db"
       printf '%s=%s\n' "$package" "$version" >> "$world"
@@ -85,11 +113,11 @@ func writeExecutable(_ name: String, _ content: String) throws {
 try writeExecutable("apk", apk)
 try writeExecutable("sha256sum", "#!/bin/sh\nexec /usr/bin/shasum -a 256 \"$@\"\n")
 
-func run(root: URL, state value: String, spec: String, candidate: String = "", fingerprint: String = "",
+func run(root: URL, state value: String, spec: String,
          versionOverride: String? = nil) throws -> (Int32, String) {
     try value.write(to: mode, atomically: true, encoding: .utf8)
     let wrapper = scratch.appendingPathComponent("run.sh")
-    let arguments = "set -- '\(spec)' '\(candidate)' '\(fingerprint)' '\(root.path)'\n"
+    let arguments = "set -- '\(spec)' '\(root.path)'\n"
     try ("#!/bin/sh\nset -eu\n" + arguments + script + "\n").write(to: wrapper, atomically: true, encoding: .utf8)
     let task = Process(); task.executableURL = URL(fileURLWithPath: "/bin/sh"); task.arguments = [wrapper.path]
     var env = ProcessInfo.processInfo.environment
@@ -104,7 +132,7 @@ func run(root: URL, state value: String, spec: String, candidate: String = "", f
     case "openssh-client-default", "openssh-client-common": defaultVersion = "9.9_p2-r1"
     default: defaultVersion = "3.12.16-r0"
     }
-    env["AOJIT_TEST_VERSION"] = candidate.isEmpty ? (versionOverride ?? defaultVersion) : candidate
+    env["AOJIT_TEST_VERSION"] = versionOverride ?? defaultVersion
     env["AOJIT_TEST_DEPENDENCY"] = "ca-certificates"
     env["AOJIT_TEST_DEP_VERSION"] = "20241121-r0"
     task.environment = env
@@ -192,17 +220,31 @@ check("dependency plan installs the same-series package and its new dependency i
         && dependencyOutput.contains("AOJIT-INSTALLED python3=3.12.16-r0")
         && dependencyDB.contains("P:ca-certificates")
         && dependencyDB.contains("P:python3"))
-// [T-aojit-auto-compatible] A same-series build no longer splits into
-// preview→approve, so drift cannot be staged by running twice: the first call
-// now installs, and the second would stop at "already installed" (21) before it
-// ever reaches the fingerprint check. Instead the world is moved BEFORE the
-// candidate call, which is exactly the condition the guard exists for: the plan
-// was approved against a state that no longer holds. A stale fingerprint must
-// then refuse with 27 and leave the database untouched.
-let driftRoot = try freshRoot("drift-root", world: "busybox\nchanged=1\n")
-let (driftCode, _) = try run(root: driftRoot, state: "normal", spec: "python3=3.12.15-r0", candidate: "3.12.16-r0", fingerprint: "deadbeef")
-let driftDB = try String(contentsOf: driftRoot.appendingPathComponent("lib/apk/db/installed"), encoding: .utf8)
-check("stale approved fingerprint prevents installation", driftCode == 27 && !driftDB.contains("P:python3"))
+// 索引字节重写不改变计划时应成功；计划或 world/db 漂移必须先于安装被拒绝。
+let indexChangeRoot = try freshRoot("index-change-root")
+let (indexChangeCode, indexChangeOutput) = try run(root: indexChangeRoot, state: "index-change", spec: "python3=3.12.15-r0")
+let indexChangeDB = try String(contentsOf: indexChangeRoot.appendingPathComponent("lib/apk/db/installed"), encoding: .utf8)
+check("index byte rewrite with same plan is allowed",
+      indexChangeCode == 0 && indexChangeOutput.contains("AOJIT-INSTALLED python3=3.12.16-r0")
+        && indexChangeDB.contains("P:python3\nV:3.12.16-r0"))
+
+let planDriftRoot = try freshRoot("plan-drift-root")
+let (planDriftCode, _) = try run(root: planDriftRoot, state: "plan-drift", spec: "python3=3.12.15-r0")
+let planDriftDB = try String(contentsOf: planDriftRoot.appendingPathComponent("lib/apk/db/installed"), encoding: .utf8)
+check("offline plan version drift refuses without installation", planDriftCode == 27 && !planDriftDB.contains("P:python3"))
+let updateBaselineRoot = try freshRoot("update-baseline-root")
+let (updateBaselineCode, _) = try run(root: updateBaselineRoot, state: "normal", spec: "python3=3.12.15-r0")
+let updateBaselineDB = try String(contentsOf: updateBaselineRoot.appendingPathComponent("lib/apk/db/installed"), encoding: .utf8)
+check("apk update database touch is included in the refreshed baseline",
+      updateBaselineCode == 0 && updateBaselineDB.contains("P:python3\nV:3.12.16-r0"))
+
+for drift in ["world-drift", "db-drift"] {
+    let concurrentRoot = try freshRoot("\(drift)-root")
+    let (concurrentCode, _) = try run(root: concurrentRoot, state: drift, spec: "python3=3.12.15-r0")
+    let concurrentDB = try String(contentsOf: concurrentRoot.appendingPathComponent("lib/apk/db/installed"), encoding: .utf8)
+    check("\(drift) after download refuses before installing requested package",
+          concurrentCode == 27 && !concurrentDB.contains("P:python3"))
+}
 
 print("▶️ Wiring and guarantee boundaries")
 check("production source parses apk installed-database package/version records",
@@ -216,10 +258,8 @@ let modelStart = source.range(of: "final class AOJITSettingsModel:")!.lowerBound
 let viewStart = source.range(of: "struct AOJITSettingsSection: View {")!.lowerBound
 let view = String(source[viewStart...])
 check("one shared operation gate spans RootFS page instances", source[modelStart...viewStart].contains("static let shared = AOJITSettingsModel()") && view.contains("@StateObject private var model = AOJITSettingsModel.shared"))
-// [T-aojit-auto-compatible] The same-series build installs in the first pass,
-// so there is no second confirmation dialog and no candidate button. What must
-// survive: the cross-series refusal, the additions-only plan filter, and the
-// pre-confirmation simulate that the single remaining dialog still describes.
+// [T-aojit-auto-compatible] The same-series build installs in the first pass;
+// the single confirmation still describes additions-only install behavior.
 check("cross-series still refuses and same-series needs no second confirmation",
       !script.contains("exit 26")
         && script.contains("exit 25")
@@ -250,8 +290,21 @@ check("family state retains partial AOJIT semantics",
 check("scripts never blindly remove packages or claim full rollback", !script.contains("apk del") && script.contains("Keep the real guest world and installed database in the solver"))
 check("Swift script source contains no legacy bogus escaped assertions", !source.contains("shellSection"))
 check("same numeric major/minor accepts underscore patch-series updates and rejects cross-series",
-      source.contains("match($0, /^[0-9]+\\.[0-9]+/)")
-        && source.contains("case \"$version\" in \"$minor\".*|\"$minor\"_*|\"$minor\"-*)"))
+       source.contains("match($0, /^[0-9]+\\.[0-9]+/)")
+         && source.contains("case \"$version\" in \"$minor\".*|\"$minor\"_*|\"$minor\"-*)"))
+check("index byte equality is removed while final offline plan and world/database checks stay required",
+       script.contains("simulate() { apk add --simulate --cache-dir \"$cache\" --no-network")
+         && script.contains("live_parsed") && script.contains("unchanged || exit 27")
+         && !script.contains("indexes=") && !script.contains("index_fingerprint"))
+check("runtime report parses image count and tracks a missing report",
+       source.contains("var imageCount: Int?") && source.contains("var hasReport = false")
+         && source.contains("parts.first == \"images:\"") && source.contains("imageCount = count")
+         && source.contains("var didRefresh = false"))
+check("no-image state warns and hides speed/coverage claims while keeping Fix available",
+       view.contains("This build has no AOJIT images; installing packages will not enable AOJIT acceleration.")
+         && view.contains("if model.didRefresh, model.runtime.imageCount == 0")
+         && view.contains("(model.runtime.imageCount ?? 0) > 0")
+         && view.contains("No AOJIT images in this build") && view.contains("model.fix(image)"))
 check("installed package version reports additions-only replacement refusal",
       source.contains("case 21: self.fixError = AppLocalized(\"Already installed: \\(detail). No package was replaced or downgraded."))
 if failures > 0 { exit(1) }

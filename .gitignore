@@ -20,6 +20,9 @@ captures/
 # …" button could never work. Order matters: the whitelist must come AFTER the
 # rule that excludes them.
 !src/ios/AOJITRestore/*.apk
+# AOJIT 的预录汇编镜像体积很大，deps/aot/README.md 明确不入库；没有这行时
+# 一旦本地生成 aot_*.S，git add -A 会把它们误提交进仓库。
+deps/aot/*.S
 output-metadata.json
 
 # IntelliJ

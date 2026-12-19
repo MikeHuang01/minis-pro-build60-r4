@@ -124,6 +124,11 @@ extension AIChatViewModel {
         defer { AppLogger(category: "RoundMarker").warning("══════════════ ROUND END \(_diagRound) ════════════════ vm=\(self.vmInstanceId) session=\(self.sessionId ?? "nil") history=\(self.agentHistory.count) estimated ~\(self.estimateContextTokens()) tokens") }
         logger.info("🔄SESSION [vm=\(self.vmInstanceId)] runAgentLoop START session=\(self.sessionId ?? "nil") history=\(self.agentHistory.count) resuming=\(existingMsgIdx != nil)")
         defer { logger.info("🔄SESSION [vm=\(self.vmInstanceId)] runAgentLoop END session=\(self.sessionId ?? "nil") history=\(self.agentHistory.count) estimated ~\(self.estimateContextTokens()) tokens") }
+        // [T-ios-composer-telemetry-ttft] 进入一次新的用户轮次（发送 / 重试 /
+        // 继续 / 队列排空等最终都走这里）：先清掉上一轮的“首Token”读数，避免
+        // 新一轮等待首输出时条上还挂着旧值。真正计时起点在下面首次
+        // `iterationStreamStart` 建立。
+        resetFirstTokenLatency()
         // [T-retry-log-sheet] A fresh run starts an empty retry log; a resume
         // continues the interrupted run's. The log is dropped when the run
         // ends (finished, failed or stopped), so the marker goes with it.
@@ -461,6 +466,16 @@ extension AIChatViewModel {
         // becomes false, never set false by any break path.
         var turnCount = 0
         var hitTurnLimit = true
+        // [T-ios-composer-telemetry-ttft] 本用户轮次的首 Token 观测器：本轮
+        // 第一条模型请求发出时创建，同一轮的重试 / fallback / 后续工具迭代
+        // 共用同一个对象，绝不因工具迭代重置；队列注入的新用户回合会把它
+        // 置 nil 并清读数，由下一请求重新建立起点。
+        var firstTokenClock: FirstTokenClock?
+        // [T-ios-composer-telemetry-ttft] 只有本轮第一个真正返回的模型迭代
+        // 可以落值。若它没有任何可计入首 Token 的真实输出事件（例如只拿到
+        // 了不计入的聚合/元数据事件），后续工具迭代里的文本不能冒充“首
+        // Token”（那样会把工具执行时间算进首 Token 延迟）——本轮保持无读数。
+        var awaitingTurnFirstToken = true
         // [T-chat-auto-compact-inloop] Count in-loop auto-compactions so a loop
         // that keeps hitting the threshold can't compact forever; when the cap
         // is reached and we're still near capacity, the loop stops as exhausted.
@@ -938,6 +953,17 @@ extension AIChatViewModel {
             AgentRequestTrace.shared.step("streamAgentMessage.call", detail: "maxTokens=\(provider.defaultMaxTokens)")
             #endif
             let iterationStreamStart = Date()
+            // [T-ios-composer-telemetry-ttft] 本轮第一条真正要发出的模型请求
+            // 在此建立首 Token 计时起点；后续工具迭代复用已有观测器，不改写
+            // 起点。该时刻在请求组装/建连之前，是“请求发出”的可观测近似。
+            let activeFirstTokenClock: FirstTokenClock
+            if let existingClock = firstTokenClock {
+                activeFirstTokenClock = existingClock
+            } else {
+                let newClock = FirstTokenClock(startedAt: iterationStreamStart)
+                firstTokenClock = newClock
+                activeFirstTokenClock = newClock
+            }
             let prevEntryId = activeEntryId
             fallbackReasons.removeAll()
             // Phase B: route through effectiveAgentHistory() so compact summary is
@@ -1241,7 +1267,8 @@ extension AIChatViewModel {
                 let result = try await processStreamEvents(
                     stream: stream,
                     msgIdx: msgIdx,
-                    provider: provider
+                    provider: provider,
+                    firstTokenClock: activeFirstTokenClock
                 )
                 // Detect empty responses — the stream completed without producing any
                 // content blocks or a stop reason.  This happens when the Anthropic API
@@ -1336,7 +1363,8 @@ extension AIChatViewModel {
                     let reminderResult = try await processStreamEvents(
                         stream: reminderStream,
                         msgIdx: msgIdx,
-                        provider: provider
+                        provider: provider,
+                        firstTokenClock: activeFirstTokenClock
                     )
                     if isEmptyResponse(reminderResult) {
                         // Still empty after the nudge — a genuine failure, not a
@@ -1432,6 +1460,7 @@ extension AIChatViewModel {
                         lastContextTokens: dispatchInputTokens,
                         chatMessage: messages[msgIdx],
                         msgIdx: msgIdx,
+                        firstTokenClock: activeFirstTokenClock,
                         activeGroupId: &activeGroupId,
                         activeEntryId: &activeEntryId
                     )
@@ -1458,7 +1487,8 @@ extension AIChatViewModel {
                         let retryResult = try await processStreamEvents(
                             stream: retryStream,
                             msgIdx: msgIdx,
-                            provider: provider
+                            provider: provider,
+                            firstTokenClock: activeFirstTokenClock
                         )
                         // If the retried stream is also empty, the provider is persistently
                         // failing (e.g. Anthropic overloaded).  Trigger group fallback.
@@ -1515,11 +1545,25 @@ extension AIChatViewModel {
                             lastContextTokens: dispatchInputTokens,
                             chatMessage: messages[msgIdx],
                             msgIdx: msgIdx,
+                            firstTokenClock: activeFirstTokenClock,
                             activeGroupId: &activeGroupId,
                             activeEntryId: &activeEntryId
                         )
                         await applyFallbackSwitch()
                     }
+                }
+            }
+
+            // [T-ios-composer-telemetry-ttft] 本轮模型迭代成功返回后上报首
+            // Token 延迟。值来自本轮共享观测器记录的第一个真实输出（重试 /
+            // fallback 仍按本轮起点，中途失败前已到达的输出不会丢）；只在
+            // 本轮第一个返回的模型迭代上尝试一次，同轮后续工具迭代既不重置也
+            // 不补记、不覆盖（recordFirstTokenLatency 内另有 guard nil）。
+            // 取消 / 抛出错误不会走到这里，因此不产生失败样本。
+            if awaitingTurnFirstToken {
+                awaitingTurnFirstToken = false
+                if let firstTokenLatency = streamResult.firstTokenLatency {
+                    recordFirstTokenLatency(firstTokenLatency)
                 }
             }
 
@@ -1887,6 +1931,12 @@ extension AIChatViewModel {
                     at: .turnEnd
                 )
                 if endInjection != .none {
+                    // [T-ios-composer-telemetry-ttft] 队列消息被注入为一条独立的
+                    // 新用户回合：上一回合的首 Token 不再代表“本轮”，清读数并
+                    // 丢弃旧观测器；下一次请求发出时重新建立起点。
+                    firstTokenClock = nil
+                    awaitingTurnFirstToken = true
+                    resetFirstTokenLatency()
                     // [T-scheduled-preempt] The user's own message decides what
                     // happens to the interrupted task — no resume nudge after it.
                     if endInjection == .prompts { scheduledResumeNudgeOwed = false }
@@ -2370,6 +2420,11 @@ extension AIChatViewModel {
                     at: .toolGap
                 )
                 if gapInjection != .none {
+                    // [T-ios-composer-telemetry-ttft] 同上：工具间隙注入的队列
+                    // 消息是新的用户回合，首 Token 从该回合第一条请求重新计时。
+                    firstTokenClock = nil
+                    awaitingTurnFirstToken = true
+                    resetFirstTokenLatency()
                     scheduledResumeNudgeOwed = gapInjection == .scheduledFire
                     // [T-ios-inloop-compact-freeze] Retarget the stable anchor
                     // alongside msgIdx (fresh assistant message for the new turn).

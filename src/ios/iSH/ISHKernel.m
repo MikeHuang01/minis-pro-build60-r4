@@ -16,6 +16,11 @@
 // -Djit_emit=false, so these always exist.
 int jit_control(const char *cmd, size_t len);
 size_t jit_describe(char *buf, size_t size);
+// [T-jit-region-size] Self-map route: set the code-region capacity before the
+// first translation so `agent.jit.regionMB` is honoured instead of the fixed
+// 120 MB default. Weak so an older libish still links (then the size is only
+// cosmetic); see +installJITRegionIfEnabled.
+void ish_jit_set_region_size(size_t bytes) __attribute__((weak_import));
 static NSString *const AOJITEnabledDefaultsKey = @"aojitEnabled";
 // [GH#175] For sizeof(sockaddr_un.sun_path) — the Darwin HOST limit that
 // iSH's unchecked sprintf in fs/sock.c writes into. Safe to include here:
@@ -3286,20 +3291,30 @@ void ish_cpu_top_start(void) {
     // [T-jit-husk-parity] Idempotent: called at launch, on every return to the
     // foreground and at boot. A second debugger region would leak the first.
     if (atomic_load(&g_jit_region_claimed)) return YES;
+    // [T-jit-region-size] Read `agent.jit.regionMB` (UI range 16...112, step 16,
+    // default 64) ONCE here, before either route is taken. Both routes must
+    // honour it: the debugger route passes it to the allocator, and the
+    // self-map route passes it to libish's map_dual() — previously that route
+    // never read the key and mapped a fixed 120 MB, so every size looked
+    // "ignored". Do not exceed libish's 120 MB ceiling; the clamps below and
+    // ish_jit_set_region_size()/ish_jit_install_region() both enforce it.
+    NSInteger mb = [[NSUserDefaults standardUserDefaults] integerForKey:@"agent.jit.regionMB"];
+    if (mb < 16 || mb > 112) mb = 64;
     // Below iOS 26 a TrollStore / jailbroken process makes its own region
     // (libish's map_dual at first translation) and must not trap at all.
     if (!ish_os_enforces_txm() && [self jitSelfMapAvailable]) {
-        NSLog(@"[JIT] self-mapped executable memory available; libish will map its own region");
+        // [T-jit-region-size] Hand the size to libish before its first
+        // translation. The weak call is a no-op on a libish without the hook, so
+        // the behaviour falls back to the old fixed 120 MB rather than crashing.
+        if (ish_jit_set_region_size) ish_jit_set_region_size((size_t) mb << 20);
+        NSLog(@"[JIT] self-mapped executable memory available; libish will map its own region (%ld MB)", (long) mb);
         atomic_store(&g_jit_region_claimed, true);
         return YES;
     }
-    NSInteger mb = [[NSUserDefaults standardUserDefaults] integerForKey:@"agent.jit.regionMB"];
-    // [T-jit-region-size] The region is a bump allocator that is never
-    // reclaimed: once full, every block compiled afterwards runs on the slow
-    // gadget path until the app restarts. 32 MB filled within minutes of a
-    // compiler-heavy workload (clang / theos), which is why JIT looked like it
-    // did nothing there. Default 64 MB, up to libish's 112 MB ceiling.
-    if (mb < 16 || mb > 112) mb = 64;
+    // The region is a bump allocator that is never reclaimed: once full, every
+    // block compiled afterwards runs on the slow gadget path until the app
+    // restarts. 32 MB filled within minutes of a compiler-heavy workload
+    // (clang / theos), which is why JIT looked like it did nothing there.
     NSString *reason = nil;
     BOOL ok = ish_ios_install_jit_region((size_t)mb << 20, &reason);
     if (ok) {

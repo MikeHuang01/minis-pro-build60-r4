@@ -91,40 +91,54 @@ static _Atomic bool region_full;   // an allocation failed: what came after runs
 static size_t region_capacity = REGION_SIZE;
 static bool region_external;
 
+// ios/iSH: 在 jit_init() 首次映射代码区之前设定容量，让"自映射"路线也遵守
+// agent.jit.regionMB —— 此前 map_dual()/map_jit() 固定按 REGION_SIZE(120MB)
+// 映射，用户设的 16..112MB 被完全忽略。只接受 [1 MiB, REGION_SIZE]：REGION_SIZE
+// 是 libish 的硬上限（分支/字面量按它定界），越界或 0 视为未设置、保留默认值。
+// 必须在首次翻译 / 启动前调用，之后 region_alloc() 的边界便取这里的容量。
+void ish_jit_set_region_size(size_t bytes) {
+    if (bytes < (1u << 20) || bytes > REGION_SIZE)
+        return;   // 超出安全边界：不改动默认容量，绝不放大到 REGION_SIZE 以上
+    region_capacity = bytes;
+}
+
 #ifndef ISH_JIT_NO_EMIT   // AOT-only builds never map executable memory
-static bool map_dual(void) {
-    void *rw = mmap(NULL, REGION_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+static bool map_dual(size_t bytes) {
+    void *rw = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     if (rw == MAP_FAILED)
         return false;
     vm_address_t rx = 0;
     vm_prot_t cur, max;
-    kern_return_t kr = vm_remap(mach_task_self(), &rx, REGION_SIZE, 0, VM_FLAGS_ANYWHERE, mach_task_self(),
+    kern_return_t kr = vm_remap(mach_task_self(), &rx, bytes, 0, VM_FLAGS_ANYWHERE, mach_task_self(),
                                 (vm_address_t) rw, false, &cur, &max, VM_INHERIT_NONE);
     if (kr != KERN_SUCCESS) {
-        munmap(rw, REGION_SIZE);
+        munmap(rw, bytes);
         return false;
     }
-    if (mprotect((void *) rx, REGION_SIZE, PROT_READ | PROT_EXEC) != 0) {
-        munmap((void *) rx, REGION_SIZE);
-        munmap(rw, REGION_SIZE);
+    if (mprotect((void *) rx, bytes, PROT_READ | PROT_EXEC) != 0) {
+        munmap((void *) rx, bytes);
+        munmap(rw, bytes);
         return false;
     }
     region = (uint8_t *) rx;
     rw_delta = (intptr_t) rw - (intptr_t) rx;
     dual_map = true;
+    region_capacity = bytes;
     return true;
 }
 
-static bool map_jit(void) {
+static bool map_jit(size_t bytes) {
 #if TARGET_OS_OSX
     // MAP_JIT memory is placed by the kernel (hints are ignored).
-    void *p = mmap(NULL, REGION_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC,
+    void *p = mmap(NULL, bytes, PROT_READ | PROT_WRITE | PROT_EXEC,
                    MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0);
     if (p == MAP_FAILED)
         return false;
     region = p;
+    region_capacity = bytes;
     return true;
 #else
+    (void) bytes;
     return false;
 #endif
 }
@@ -1249,7 +1263,7 @@ bool jit_chain_ok(struct fiber_block *from, int i, struct fiber_block *to) {
     if (!pic_on || !from->native_link[i])
         return true;
     uint32_t *site = from->native_link[i];
-    bool writable = (uintptr_t) site >= (uintptr_t) region && (uintptr_t) site < (uintptr_t) region + REGION_SIZE;
+    bool writable = (uintptr_t) site >= (uintptr_t) region && (uintptr_t) site < (uintptr_t) region + region_capacity;
     uint64_t lit = __atomic_load_n((uint64_t *) (site + 1), __ATOMIC_ACQUIRE);
     if (lit == LINK_UNSET && (!writable || link_off))
         return true;   // never linked (read-only AOT code, or links off): the branch falls through
@@ -1293,7 +1307,7 @@ void jit_link(struct fiber_block *from, int i, struct fiber_block *to) {
         if (to != from)
             return;
         target = (uintptr_t) from->native_loop;
-    } else if (entry < (uintptr_t) region || entry >= (uintptr_t) region + REGION_SIZE) {
+    } else if (entry < (uintptr_t) region || entry >= (uintptr_t) region + region_capacity) {
         return;   // successor starts in the gadget world
     }
     int64_t d = (int64_t) target - (int64_t) (uintptr_t) from->native_link[i];
@@ -2937,7 +2951,7 @@ bool jit_crash_sync(void *ucontext) {
     ucontext_t *uc = ucontext;
     uintptr_t pc = uc->uc_mcontext->__ss.__pc;
     const struct aot_module *img = NULL;
-    bool in_region = pc >= (uintptr_t) region && pc < (uintptr_t) region + REGION_SIZE;
+    bool in_region = pc >= (uintptr_t) region && pc < (uintptr_t) region + region_capacity;
     if (!in_region && !in_aot_text(pc, &img))
         return false;
     char *cpu = (char *) uc->uc_mcontext->__ss.__x[1];
@@ -3233,7 +3247,7 @@ static void rec_write(const char *path) {
     fprintf(f, "{\"header\": {\"abi\": %u, \"prologue_words\": %d, \"entry_off\": %lu, \"n_pinned\": %d, "
             "\"region_full\": %s, \"region_used\": %zu, \"exit_stub\": [",
             jit_abi(), prologue_words, (unsigned long) entry_off(), n_pinned, region_full ? "true" : "false",
-            region_full ? (size_t) REGION_SIZE : (size_t) region_used);
+            region_full ? (size_t) region_capacity : (size_t) region_used);
     for (unsigned i = 0; i < exit_stub_words; i++)
         fprintf(f, "%s%u", i ? ", " : "", ((uint32_t *) exit_stub)[i]);
     fprintf(f, "], \"stubs\": [");
@@ -3397,7 +3411,11 @@ size_t jit_describe(char *buf, size_t size) {
     OUT("mode: %s\n", mode);
     if (jit_on && !aot_only)
         OUT("code region: %.1f of %u MB used%s\n",
-            (region_full ? REGION_SIZE : (size_t) region_used) / 1048576.0, REGION_SIZE >> 20,
+            // Report the REAL capacity (region_capacity), not the compile-time
+            // REGION_SIZE: an externally installed or self-mapped region can be
+            // smaller (agent.jit.regionMB, 16..112 MB), and claiming 120 was the
+            // bug that made every size look ignored in /proc/ish/jit.
+            (region_full ? region_capacity : (size_t) region_used) / 1048576.0, (unsigned) (region_capacity >> 20),
             region_full ? " (full: blocks compiled since run as gadgets)" : "");
     OUT("AOT: %s (echo on|off > /proc/ish/jit; affects blocks compiled afterwards, i.e. new processes)\n",
         aot_off ? "off" : "on");
@@ -3464,7 +3482,7 @@ void jit_report(void) {
         rec_write(rec_file);
         if (region_full)
             fprintf(stderr, "❌ JIT: the %u MB code region filled up: %s misses what ran after that\n",
-                    REGION_SIZE >> 20, rec_file);
+                    (unsigned) (region_capacity >> 20), rec_file);
     }
     if (!getenv("ISH_JIT_STATS"))
         return;
@@ -3492,7 +3510,10 @@ static void jit_init(void) {
         have_region = true;
         dual_map = true;
     } else {
-        have_region = dual ? map_dual() : map_jit();
+        // region_capacity defaults to REGION_SIZE but may have been set by
+        // ish_jit_set_region_size() (iOS: agent.jit.regionMB) before the first
+        // translation, so the region is mapped at the configured size.
+        have_region = dual ? map_dual(region_capacity) : map_jit(region_capacity);
     }
 #endif
     bool have_images = aot_nregistered > 0;

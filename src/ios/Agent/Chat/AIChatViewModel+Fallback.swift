@@ -587,6 +587,10 @@ extension AIChatViewModel {
         lastContextTokens: Int,
         chatMessage: ChatMessage?,
         msgIdx: Int,
+        // [T-ios-composer-telemetry-ttft] 本轮首 Token 观测器：只是透传给每次
+        // 尝试的 `processStreamEvents`，使组内 fallback 仍按本轮请求起点计时，
+        // 而不是按切换后的模型重新起算。
+        firstTokenClock: FirstTokenClock,
         activeGroupId: inout String?,
         activeEntryId: inout String?
     ) async throws -> StreamResult {
@@ -610,7 +614,8 @@ extension AIChatViewModel {
             let result = try await processStreamEvents(
                 stream: fbStream,
                 msgIdx: msgIdx,
-                provider: provider
+                provider: provider,
+                firstTokenClock: firstTokenClock
             )
 
             // Empty-response detection: HTTP 200 + stream finished, but no text,

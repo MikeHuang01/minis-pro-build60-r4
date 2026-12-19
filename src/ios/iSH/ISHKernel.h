@@ -57,8 +57,12 @@ typedef void (^ISHCommandCompletionCallback)(NSString *output, NSError * _Nullab
 + (BOOL)jitRegionClaimed;
 
 /// Install a prepared executable region into libish, if the user enabled JIT
-/// (`agent.jit.enabled`) and a debugger is attached. Called from boot, before
-/// the first translated block. NO means "run gadgets", never an error state.
+/// (`agent.linux.acceleration.mode == "jit"`) and a route exists. On the
+/// self-map route (pre-iOS 26) it sets libish's code-region size from
+/// `agent.jit.regionMB` (16...112 MB, default 64) before the first translation;
+/// on the debugger route it passes the same size to the allocator. Called from
+/// boot, before the first translated block. NO means "run gadgets", never an
+/// error state.
 + (BOOL)installJITRegionIfEnabled;
 /// [T-ios-aojit] AOJIT: run the AOT images linked into the app (libish_aot.a)
 /// instead of the gadget engine for the guest modules they cover. On by

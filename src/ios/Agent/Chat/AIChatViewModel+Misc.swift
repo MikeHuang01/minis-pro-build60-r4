@@ -51,7 +51,7 @@ extension AIChatViewModel {
                 // entry check but before this queued boot acquired the disk
                 // lifecycle lock.
                     guard !RootfsMaintenanceState.shared.isActive else {
-                        return .failed(AppLocalized("RootFS maintenance mode is active. Exit it before opening a chat."))
+                        return .retryable("maintenance")
                     }
                 let bootStart = CFAbsoluteTimeGetCurrent()
                 do {
@@ -101,6 +101,10 @@ extension AIChatViewModel {
                 MirrorSpeedTestViewModel.shared.autoDetectOnceIfNeeded()
             case .failed(let message):
                 self?.kernelStatus = .failed(message)
+                MirrorSpeedTestViewModel.shared.autoDetectOnceIfNeeded()
+            case .retryable:
+                // 维护模式竞争没有进入内核启动；退出维护后允许聊天路径重新请求。
+                self?.kernelStatus = .notBooted
                 MirrorSpeedTestViewModel.shared.autoDetectOnceIfNeeded()
             }
         })

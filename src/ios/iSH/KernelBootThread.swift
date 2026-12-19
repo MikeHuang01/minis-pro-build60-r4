@@ -42,15 +42,19 @@ private let log = AppLogger(category: "KernelBoot")
 enum KernelBootOutcome {
     case booted
     case failed(String)
+    /// A transient gate (not a failed kernel boot) left the dedicated thread idle.
+    case retryable(String)
 }
 
-/// Runs the iSH boot exactly once, on a dedicated, never-reused thread, and
-/// fans the single outcome out to every caller that asked (a chat view mounting
-/// and the terminal opening can race on it).
+/// Runs iSH boot work on one dedicated thread and fans each attempt out to its callers.
 enum KernelBootThread {
     private static let lock = NSLock()
+    private static let wake = DispatchSemaphore(value: 0)
+    /// True once the dedicated iSH host thread exists; it is never replaced.
     private static var started = false
     private static var outcome: KernelBootOutcome?
+    private static var pendingWork: (() -> KernelBootOutcome)?
+    private static var workInFlight = false
     /// Callers waiting for the boot that is in flight.
     private static var waiters: [(KernelBootOutcome) -> Void] = []
     /// Held so the Thread object outlives its `main` body.
@@ -62,25 +66,21 @@ enum KernelBootThread {
         return started
     }
 
-    /// True only while the irreversible native boot call is still executing.
-    /// A failed/completed boot is not "running"; its settled outcome remains
-    /// available to later callers as before.
+    /// True while a request is queued or executing; settled work is not running.
     static var isRunning: Bool {
         lock.lock(); defer { lock.unlock() }
-        return started && outcome == nil
+        return workInFlight
     }
 
     /// Run `work` on the dedicated boot thread, then deliver the outcome to
     /// `completion` on the main actor.
     ///
-    /// The first caller starts the boot; every later caller — including one that
-    /// arrives while the boot is still running — is answered from the same
-    /// single outcome, so no caller is told "failed" merely because it was not
-    /// the first to ask.
+    /// Concurrent callers join the current attempt. A retryable result leaves
+    /// the same dedicated thread parked for a later request; permanent success
+    /// and failures retain the existing one-shot result semantics.
     ///
     /// - Parameters:
-    ///   - work: the blocking native work. Runs off the main thread, exactly
-    ///     once per process.
+    ///   - work: blocking native work, run only on the dedicated iSH host thread.
     ///   - completion: runs on the main actor; safe to publish `@Published`.
     static func perform(work: @escaping () -> KernelBootOutcome,
                         completion: @escaping @MainActor (KernelBootOutcome) -> Void) {
@@ -91,49 +91,63 @@ enum KernelBootThread {
             Task { @MainActor in completion(settled) }
             return
         }
-        // Not settled yet: either start the boot, or join the one in flight.
-        // The closure must be `Void`-returning; `Task { … }` returns a Task, so
-        // the body has to be a statement, not an expression.
+        // The closure must be `Void`-returning; `Task { … }` returns a Task.
         let waiting: (KernelBootOutcome) -> Void = { result in
             Task { @MainActor in
                 completion(result)
             }
         }
         waiters.append(waiting)
-        guard !started else {
+        guard !workInFlight else {
             lock.unlock()
             log.info("[KernelBootThread] joining the boot already in flight")
             return
         }
-        started = true
+        workInFlight = true
+        pendingWork = work
+        let startWorker = !started
+        if startWorker { started = true }
         lock.unlock()
 
-        let worker = Thread {
-            let result = work()
-            KernelBootThread.settle(result)
-            // Park forever. This thread is init's host thread and must outlive
-            // the boot; it runs no guest code of its own (iSH gives every child
-            // process its own pthread), so idling is both sufficient and
-            // required. Never returns.
-            DispatchSemaphore(value: 0).wait()
+        if startWorker {
+            let worker = Thread {
+                while true {
+                    KernelBootThread.wake.wait()
+                    KernelBootThread.lock.lock()
+                    let next = KernelBootThread.pendingWork
+                    KernelBootThread.pendingWork = nil
+                    KernelBootThread.lock.unlock()
+                    guard let next else { continue }
+                    let result = next()
+                    KernelBootThread.settle(result)
+                    if case .retryable = result { continue }
+                    // 成功或真正的失败终结一次性启动；该宿主线程仍留给 iSH init。
+                    DispatchSemaphore(value: 0).wait()
+                }
+            }
+            worker.name = "com.openminis.ish.kernel-boot"
+            // 启动链会进入 fakefs、内核代码和 SQLite，保留足够的原生栈空间。
+            worker.stackSize = 4 << 20
+            worker.qualityOfService = .userInitiated
+            lock.lock()
+            thread = worker
+            lock.unlock()
+            log.info("[KernelBootThread] starting the dedicated boot thread")
+            worker.start()
         }
-        worker.name = "com.openminis.ish.kernel-boot"
-        // The boot descends through fakefs, meson-built kernel code and
-        // SQLite; 4 MiB keeps that native chain well clear of the guard page.
-        worker.stackSize = 4 << 20
-        worker.qualityOfService = .userInitiated
-        lock.lock()
-        thread = worker
-        lock.unlock()
-        log.info("[KernelBootThread] starting the dedicated boot thread")
-        worker.start()
+        wake.signal()
     }
 
-    /// Record the outcome and answer everyone waiting, exactly once.
+    /// Record the attempt and answer its waiters; transient gates can be retried.
     private static func settle(_ result: KernelBootOutcome) {
         lock.lock()
-        guard outcome == nil else { lock.unlock(); return }
-        outcome = result
+        guard outcome == nil, workInFlight else { lock.unlock(); return }
+        if case .retryable = result {
+            outcome = nil
+        } else {
+            outcome = result
+        }
+        workInFlight = false
         let pending = waiters
         waiters.removeAll()
         lock.unlock()

@@ -243,6 +243,12 @@ struct ToolsSettingsView: View {
                             Text("\(jitRegionMB) MB").foregroundColor(.secondary)
                         }
                     }
+                    // [T-jit-region-size] The region is a fixed bump allocator:
+                    // say so, and say the change only lands on the next launch,
+                    // so the number here is not mistaken for a live value.
+                    Text(AppLocalized("Applied when Minis next launches: the region is allocated once and does not grow."))
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
                     HStack {
                         Text(AppLocalized("JIT Status"))
                         Spacer()
@@ -590,7 +596,12 @@ struct ToolsSettingsView: View {
     private var accelFooter: String {
         switch accelMode {
         case LinuxAcceleration.jit:
-            return AppLocalized("Runs the ARM64 translator instead of the gadget dispatcher. iOS 26/27 only grants executable memory to an attached debugger or a platform binary, so JIT needs StikDebug or a TrollStore install. Allocated once at launch; 32 MB covers most sessions. Restart the app after setup.")
+            // [T-jit-region-size] Honest, route-shaped copy. The retired text
+            // promised a fixed small default while the picker offered 16–112 MB
+            // and the region is fixed at launch. Say what each route actually
+            // is, that the chosen size is used at launch, and that a restart is
+            // required — do not repeat one fixed number here.
+            return AppLocalized("Runs the ARM64 translator instead of the gadget dispatcher. The code region uses the size set above and is fixed when Minis launches, so restart after changing it. Below iOS 26 a TrollStore or jailbroken device takes the self-mapped route; on iOS 26/27 only an attached debugger (StikDebug) or a platform binary can grant executable memory.")
         case LinuxAcceleration.optimized:
             // [T-opt-decouple] This footer used to advertise the request-side
             // optimisation set (byte-stable prefix, 1h tools TTL, batched image

@@ -15,9 +15,6 @@ struct RootfsManagementView: View {
     @State private var showRootfsActions = false
     @State private var rootfsActionAfterDismiss: (() -> Void)?
     @State private var showMinisDevFileImporter = false
-    /// [T-rootfs-ui-minisdev-card] The card's reference details start folded:
-    /// the single diagnosis and the actions are what it shows first.
-    @State private var showMinisDevDetails = false
 
     var body: some View {
         List {
@@ -223,6 +220,7 @@ struct RootfsManagementView: View {
             // paints immediately, and a real rescan only happens when something
             // actually changed it (an operation, or the explicit refresh below).
             viewModel.refresh()
+            viewModel.automaticallyInstallRootfsOnFirstAppearance()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             // Foregrounding does NOT re-scan the hidden root: the device log
@@ -417,9 +415,9 @@ struct RootfsManagementView: View {
     // device where they did not the whole action area looked broken and
     // answered no tap at all.
     //
-    // Now: one compact status line, Files as the primary action, and URL
-    // download / destructive actions in the collapsed Advanced group. Any
-    // maintenance prerequisite and diagnostics stay in the small footer.
+    // [T-minisdev-visible-actions] 原先将 URL、下载和移除藏在“高级”里，
+    // 用户进入页面无法发现这些操作。现在直接显示控件，长说明统一放到下方小字，
+    // 仍由原有条件与确认弹窗保护所有操作。
 
     private var minisDevSection: some View {
         // [T-minisdev-header-casing] "MinisDev环境构建" keeps the product's own
@@ -442,14 +440,7 @@ struct RootfsManagementView: View {
                             .foregroundColor(.orange)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    Text(AppLocalized("Choose environment.zip or the inner MinisDevOfflineKit.tar.gz file."))
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(AppLocalized("Files import verifies the pinned kit’s SHA-256; direct HTTPS download is available in Advanced."))
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    minisDevDetails
                 }, content: {
                      minisDevStatusRow
 
@@ -473,43 +464,35 @@ struct RootfsManagementView: View {
                      }
                      .disabled(minisDevControlsDisabled)
 
-                     DisclosureGroup(isExpanded: $showMinisDevDetails) {
-                         minisDevURLField
-                         Button {
-                             viewModel.downloadMinisDevFromURL()
+                     minisDevURLField
+                     Button {
+                         viewModel.downloadMinisDevFromURL()
+                     } label: {
+                         Label(AppLocalized("Download and Deploy"),
+                               systemImage: CompatSymbol.resolve("arrow.down.circle"))
+                     }
+                     .disabled(minisDevControlsDisabled)
+
+                     if viewModel.minisDevIsManaged {
+                         CompatRoleButton(.destructive) {
+                             beginMinisDevRemoval()
                          } label: {
-                             Label(AppLocalized("Download and Deploy"),
-                                   systemImage: CompatSymbol.resolve("arrow.down.circle"))
+                             Label(AppLocalized(Compat14LocalizationValue(viewModel.hasAnyRootHideMinisDevCopy ? "Remove RootFS MinisDev Copy" : "Remove MinisDev Environment")),
+                                   systemImage: CompatSymbol.resolve("trash"))
                          }
                          .disabled(minisDevControlsDisabled)
+                     }
 
-                         if viewModel.minisDevIsManaged {
-                             CompatRoleButton(.destructive) {
-                                 beginMinisDevRemoval()
-                             } label: {
-                                 Label(AppLocalized(Compat14LocalizationValue(viewModel.hasAnyRootHideMinisDevCopy ? "Remove RootFS MinisDev Copy" : "Remove MinisDev Environment")),
-                                       systemImage: CompatSymbol.resolve("trash"))
-                             }
-                             .disabled(minisDevControlsDisabled)
+                     if viewModel.minisDevRootHideRemovalPlan != nil {
+                         CompatRoleButton(.destructive) {
+                             viewModel.showRootHideRemovalConfirmation = true
+                         } label: {
+                             Label(AppLocalized(viewModel.minisDevHasLegacyRootHideCopy
+                                                ? "Remove Legacy RootHide Documents Copy"
+                                                : "Remove RootHide Documents Copy"),
+                                   systemImage: CompatSymbol.resolve("trash.slash"))
                          }
-
-                         // RootHide-copy removal is destructive, so keep it
-                         // grouped with the other advanced controls.
-                         if viewModel.minisDevRootHideRemovalPlan != nil {
-                             CompatRoleButton(.destructive) {
-                                 viewModel.showRootHideRemovalConfirmation = true
-                             } label: {
-                                 Label(AppLocalized(viewModel.minisDevHasLegacyRootHideCopy
-                                                    ? "Remove Legacy RootHide Documents Copy"
-                                                    : "Remove RootHide Documents Copy"),
-                                       systemImage: CompatSymbol.resolve("trash.slash"))
-                             }
-                             .disabled(viewModel.isProcessing || viewModel.isMinisDevOperation)
-                         }
-                         minisDevDetails
-                     } label: {
-                         Text(AppLocalized("Advanced"))
-                             .font(.footnote)
+                         .disabled(viewModel.isProcessing || viewModel.isMinisDevOperation)
                      }
 
                      if let archiveName = viewModel.minisDevArchiveName {
@@ -551,8 +534,7 @@ struct RootfsManagementView: View {
         }
     }
 
-    /// The direct HTTPS URL remains editable, but is a secondary path inside
-    /// Advanced instead of a disabled-looking placeholder on the main card.
+    /// URL 直接展示；采用随明暗模式适配的系统背景，避免灰黑填充盖过占位文字。
     private var minisDevURLField: some View {
         VStack(alignment: .leading, spacing: 5) {
             // URL is an acronym in every supported language. Keep it verbatim:
@@ -570,13 +552,10 @@ struct RootfsManagementView: View {
                 .font(.system(.footnote, design: .monospaced))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
-                .compatBackground(Color(UIColor.tertiarySystemFill),
+                .foregroundColor(.primary)
+                .compatBackground(Color(UIColor.secondarySystemBackground),
                                   in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .disabled(minisDevControlsDisabled)
-            Text(AppLocalized("Enter a direct HTTPS link to MinisDevOfflineKit.tar.gz."))
-                .font(.caption2)
-                .foregroundColor(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -601,9 +580,7 @@ struct RootfsManagementView: View {
         }
     }
 
-    /// The reference detail the card used to spill as grey paragraphs. Folded
-    /// here so the card opens with the diagnosis and the actions, while the
-    /// read-only copy and host-tool notes stay one tap away.
+    /// 参考说明与主机工具信息放在区块下方；状态阻断原因只由 minisDevNotice 展示一次。
     @ViewBuilder
     private var minisDevDetails: some View {
         Text(AppLocalized("Imports environment.zip or MinisDevOfflineKit.tar.gz from Files. A ZIP is searched for the unique pinned kit archive; its SHA-256 is verified before deployment. The canonical build environment is Linux /root/MinisDev in this RootFS. A verified legacy RootHide Documents copy is detected to avoid duplicate deployment. RootFS Reset deletes the canonical copy; keep the original archive outside RootFS. The included SDK is for personal use; do not upload it publicly."))
@@ -621,25 +598,6 @@ struct RootfsManagementView: View {
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text(AppLocalized("The RootHide Documents copy is read-only. Only the canonical RootFS copy can be managed here."))
-                .font(.caption2)
-                .foregroundColor(.orange)
-                .fixedSize(horizontal: false, vertical: true)
-        } else if viewModel.minisDevHasHiddenManaged || viewModel.minisDevHasLegacyRootHideCopy {
-            Text(AppLocalized("A complete or verified legacy MinisDev environment already exists in RootHide Documents. This copy is read-only, and new deployment is blocked to avoid a duplicate."))
-                .font(.caption2)
-                .foregroundColor(.orange)
-                .fixedSize(horizontal: false, vertical: true)
-        } else if viewModel.minisDevHasHiddenConflict {
-            Text(AppLocalized("A MinisDev-named directory exists in RootHide Documents, but it is not a complete Minis-managed environment. It will not be overwritten or removed."))
-                .font(.caption2)
-                .foregroundColor(.orange)
-                .fixedSize(horizontal: false, vertical: true)
-        } else if let reason = viewModel.minisDevRootHideUnavailableReason {
-            Text(String(format: AppLocalized("Could not verify RootHide Documents; deployment is disabled: %@"), reason))
-                .font(.caption2)
-                .foregroundColor(.orange)
-                .fixedSize(horizontal: false, vertical: true)
         }
 
         if let missingTools = viewModel.minisDevMissingHostTools {
@@ -835,6 +793,10 @@ class RootfsManagementViewModel: ObservableObject {
     private var pendingGenericArchiveFormat: MinisDevEnvironmentInstaller.EnvironmentArchiveFormat?
     private var minisDevImportCancelled = false
     private var refreshGeneration = UUID()
+    /// [T-rootfs-first-entry-install] onAppear 会因导航/弹窗重复触发；每个页面实例
+    /// 对一次真正的自动安装尝试只执行一次。暂时被活跃会话/维护队列挡住时不消耗
+    /// 这次机会，安装失败后则保持已尝试状态，避免前后台切换形成无限重试。
+    private var didAttemptAutomaticRootfsInstallation = false
 
     var minisDevIsManaged: Bool {
         switch minisDevState {
@@ -1110,6 +1072,26 @@ class RootfsManagementViewModel: ObservableObject {
 
     var formattedSize: String {
         ByteCountFormatter.string(fromByteCount: rootfsSize, countStyle: .file)
+    }
+
+    /// 首屏原先只 refresh，缺失 RootFS 时仍要用户手动点安装。先完成廉价状态读取，
+    /// 再复用手动安装入口；自动路径不得弹出维护排队确认、覆盖已有维护任务或绕过挂载保护。
+    @MainActor
+    func automaticallyInstallRootfsOnFirstAppearance() {
+        guard !didAttemptAutomaticRootfsInstallation,
+              !isInstalled, !RootfsManager.shared.isInstalled,
+              !isProcessing, !isMinisDevOperation,
+              pendingMaintenanceOperation == nil,
+              RootfsMaintenanceState.shared.pendingOperation() == nil,
+              maintenanceQueuePrompt == nil, maintenanceRunSummary == nil,
+              !requiresMaintenanceForRootfsActions,
+              SessionActivityTracker.shared.busySessions.isEmpty,
+              !BackupRunController.shared.isRunning else { return }
+        didAttemptAutomaticRootfsInstallation = true
+        // 即使已进入维护模式，也必须确认内核未挂载；排队的 reset/restore/install
+        // 由 refresh 的既有一次性流程优先执行，本方法不会在其完成后再补一次安装。
+        // install() 原有的进度与红色错误结果继续使用，失败后仍可手动重试。
+        beginRootfsAction(.install)
     }
 
     func refresh(force: Bool = false) {

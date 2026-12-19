@@ -329,5 +329,42 @@ check("iOS 26+ TXM threshold in the capability model matches the kernel's",
       capability.contains("var enforcesTXM: Bool { osMajorVersion >= 26 }")
       && kernel.contains("majorVersion >= 26"))
 
+// MARK: - [4] [T-jit-region-size] the code region honours agent.jit.regionMB
+//
+// Sixth device feedback: the "Code Region" stepper wrote `agent.jit.regionMB`
+// but the self-map route (TrollStore below iOS 26) never read it — libish
+// mapped a fixed 120 MB and /proc/ish/jit reported 120 whatever the user
+// chose. These assertions pin the fix on both sides of the boundary. (The
+// retired footer sentence is not reproduced here on purpose: this file is
+// itself read as source text by the checks below.)
+let jitC = repoSource("deps/ish/asbestos/guest-arm64/jit.c")
+let jitH = repoSource("deps/ish/asbestos/guest-arm64/jit.h")
+
+check("jit.c maps the self-mapped region at the configured capacity, not the fixed REGION_SIZE",
+      jitC.contains("map_dual(region_capacity)")
+      && jitC.contains("map_jit(region_capacity)"))
+check("jit.c exposes a size setter (declared in jit.h) for the self-map route",
+      jitC.contains("void ish_jit_set_region_size(size_t bytes)")
+      && jitH.contains("void ish_jit_set_region_size(size_t bytes)"))
+check("the setter refuses sizes outside the safe [1 MiB, REGION_SIZE] band",
+      jitC.contains("bytes < (1u << 20) || bytes > REGION_SIZE"))
+check("/proc/ish/jit reports the real region_capacity, not the compile-time REGION_SIZE",
+      jitC.contains("(region_full ? region_capacity : (size_t) region_used) / 1048576.0")
+      && jitC.contains("(unsigned) (region_capacity >> 20)"))
+check("the kernel clamps agent.jit.regionMB to 16...112 before either route",
+      kernel.contains("if (mb < 16 || mb > 112) mb = 64;"))
+let selfMapBranch = between(kernel,
+                            "if (!ish_os_enforces_txm() && [self jitSelfMapAvailable]) {",
+                            "return YES;")
+check("the self-map branch hands regionMB to libish before it claims the region",
+      selfMapBranch.contains("ish_jit_set_region_size((size_t) mb << 20)"))
+check("the size setter is a weak symbol, so an older libish still links",
+      kernel.contains("ish_jit_set_region_size(size_t bytes) __attribute__((weak_import))"))
+check("the acceleration footer no longer promises a fixed 32 MB",
+      !settingsTools.contains("32 MB covers most sessions")
+      && settingsTools.contains("The code region uses the size set above"))
+check("the picker states the size applies at the next launch",
+      settingsTools.contains("Applied when Minis next launches"))
+
 print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

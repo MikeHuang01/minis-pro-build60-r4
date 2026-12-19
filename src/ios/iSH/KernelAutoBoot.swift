@@ -69,9 +69,7 @@ enum KernelAutoBoot {
             Task { @MainActor in completion(.booted) }
             return
         }
-        // Mirror the chat path: never consume the one-shot boot outcome while
-        // maintenance mode is active. Rejecting here keeps the dedicated boot
-        // thread available for after the user exits maintenance.
+        // 维护状态是临时门禁，不得将其固化为启动线程的最终失败结果。
         guard !RootfsMaintenanceState.shared.isActive else {
             Task { @MainActor in completion(.maintenance) }
             return
@@ -79,11 +77,9 @@ enum KernelAutoBoot {
         log.info("[KernelAutoBoot] request (\(reason)); booting on the dedicated boot thread")
         KernelBootThread.perform(work: {
             return RootfsManager.shared.withLifecycleLock { () -> KernelBootOutcome in
-                // Close the race where a maintenance request is armed after the
-                // entry check but before this queued boot acquired the disk
-                // lifecycle lock.
+                // 维护可能在入口检查后、生命周期锁内再次生效；该结果可重试。
                 guard !RootfsMaintenanceState.shared.isActive else {
-                    return .failed("maintenance")
+                    return .retryable("maintenance")
                 }
                 let bootStart = CFAbsoluteTimeGetCurrent()
                 do {
@@ -128,11 +124,10 @@ enum KernelAutoBoot {
                 // The terminal shows this in its own transcript; a settings page
                 // has to surface it as the row's error text instead.
                 log.error("[KernelAutoBoot] failed (\(reason)): \(message)")
-                if message == "maintenance" {
-                    completion(.maintenance)
-                } else {
-                    completion(.failed(message))
-                }
+                completion(.failed(message))
+            case .retryable(let message):
+                log.info("[KernelAutoBoot] retryable (\(reason)): \(message)")
+                completion(.maintenance)
             }
         })
     }

@@ -69,14 +69,24 @@ check("row, New Chat, deep-link, and intent navigation are blocked",
         && content.contains("NotificationNavigationStore.shared.takePending()"))
 let chatBootWork = chatBoot.components(separatedBy: "KernelBootThread.perform(work: {").last ?? ""
 check("chat boot rejects maintenance from the gate while holding lifecycle lock",
-      chatBoot.components(separatedBy: "RootfsMaintenanceState.shared.isActive").count - 1 >= 2
+       chatBoot.components(separatedBy: "RootfsMaintenanceState.shared.isActive").count - 1 >= 2
         && chatBootWork.contains("RootfsManager.shared.withLifecycleLock {")
-        && chatBootWork.contains("guard !RootfsMaintenanceState.shared.isActive else"))
+        && chatBootWork.contains("guard !RootfsMaintenanceState.shared.isActive else")
+        && chatBootWork.contains("return .retryable(\"maintenance\")"))
 let terminalBootWork = terminal.components(separatedBy: "KernelBootThread.perform(work: {").last ?? ""
 check("terminal boot rejects maintenance before kernel use and inside the lock",
-      terminal.components(separatedBy: "RootfsMaintenanceState.shared.isActive").count - 1 >= 2
+       terminal.components(separatedBy: "RootfsMaintenanceState.shared.isActive").count - 1 >= 2
         && terminalBootWork.contains("RootfsManager.shared.withLifecycleLock {")
-        && terminalBootWork.contains("guard !RootfsMaintenanceState.shared.isActive else"))
+        && terminalBootWork.contains("guard !RootfsMaintenanceState.shared.isActive else")
+        && terminalBootWork.contains("return .retryable(\"maintenance\")"))
+check("AOJIT maintenance race is retryable rather than a cached permanent boot failure",
+       bootThread.contains("case retryable(String)")
+         && bootThread.contains("if case .retryable = result")
+         && bootThread.contains("workInFlight = false")
+         && bootThread.contains("pendingWork = work")
+         && read("iSH/KernelAutoBoot.swift").contains("return .retryable(\"maintenance\")"))
+check("retryable chat boot returns to the cold-start state",
+       chatBoot.contains("case .retryable:") && chatBoot.contains("kernelStatus = .notBooted"))
 check("the in-process unboot safety barrier is unchanged",
       [manager, chatBoot, terminal].joined().contains("guard !ISHKernel.shared.isBooted, !didResetWhileBooted")
         && !manager.contains("func shutdownKernel")

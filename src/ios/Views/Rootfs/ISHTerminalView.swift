@@ -330,7 +330,7 @@ class ISHTerminalViewModel: ObservableObject {
             KernelBootThread.perform(work: {
                 return RootfsManager.shared.withLifecycleLock {
                     guard !RootfsMaintenanceState.shared.isActive else {
-                        return .failed(AppLocalized("Linux is not started in RootFS maintenance mode. Open Rootfs Management to finish maintenance or exit the mode."))
+                        return .retryable("maintenance")
                     }
                     // Recheck under the shared gate: another terminal/chat may
                     // have won the boot race after the UI's earlier check.
@@ -358,6 +358,11 @@ class ISHTerminalViewModel: ObservableObject {
                     if let data = (message + "\r\n").data(using: .utf8) {
                         self.emulator.feed(data)
                     }
+                    self.isShellStarted = false
+                    return
+                }
+                if case .retryable = outcome {
+                    // 维护态竞态尚未启动内核；保持终端可在维护退出后重新启动。
                     self.isShellStarted = false
                     return
                 }

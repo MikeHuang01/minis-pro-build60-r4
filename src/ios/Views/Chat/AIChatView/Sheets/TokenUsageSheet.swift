@@ -76,6 +76,15 @@ struct TokenUsageSheet: View {
                 Section(header: Text(LKey("Speed"))) {
                     let speed = vm.sessionOutputTokensPerSecond
                     StatRow(label: "Output Speed", value: speed > 0 ? String(format: "%.1f tok/s", speed) : "—", icon: "speedometer")
+                    // [T-ios-composer-telemetry-ttft] Same figure and unit the
+                    // composer strip prints (SessionTelemetry.latency), but
+                    // scoped to the latest user turn, not this session's
+                    // cumulative streaming time. A missing measurement is an
+                    // em dash here, matching "Output Speed" before any stream.
+                    let firstToken = vm.sessionFirstTokenLatency
+                    StatRow(label: LKey("First Token"),
+                            value: firstToken.map { SessionTelemetry.latency($0) } ?? "—",
+                            icon: "timer")
                 }
 
                 Section(header: Text(LKey("Agent Loop"))) {

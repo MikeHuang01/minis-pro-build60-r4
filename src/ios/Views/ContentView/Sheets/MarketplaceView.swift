@@ -929,7 +929,11 @@ struct MarketplaceView: View {
             if !mcpModel.servers.isEmpty {
                 Section(footer: Text(AppLocalized("Listed from the official MCP Registry (registry.modelcontextprotocol.io). Servers are published by third parties; review them before installing."))) {
                     ForEach(mcpModel.servers) { server in
-                        NavigationLink(destination: MarketplaceMCPDetailView(server: server)) {
+                        // 使用尾随构建器，详情页只在用户点击时创建；旧式
+                        // destination 参数会在 List 评估每一行时同步构造所有详情。
+                        NavigationLink {
+                            MarketplaceMCPDetailView(server: server)
+                        } label: {
                             MarketplaceMCPRow(server: server,
                                               installed: server.isInstalled(in: mcpStore.servers))
                         }
@@ -955,9 +959,8 @@ struct MarketplaceView: View {
             Spacer()
         }
         .padding(.vertical, 4)
-        .onAppear {
-            if mcpModel.errorText == nil { mcpModel.loadMore() }
-        }
+        // 不在 onAppear 自动翻页。List 会反复重建/预取这个行，自动调用会在
+        // 游标尚未稳定时连续请求所有页面，造成内存和主线程工作无界增长。
     }
 
     // MARK: Skills tab
@@ -1010,7 +1013,10 @@ struct MarketplaceView: View {
                             .foregroundColor(.secondary)
                     }
                     ForEach(visible) { item in
-                        NavigationLink(destination: MarketplaceSkillDetailView(item: item)) {
+                        // 与 MCP 行保持同样的惰性目标，避免预先构造全部预览页。
+                        NavigationLink {
+                            MarketplaceSkillDetailView(item: item)
+                        } label: {
                             MarketplaceSkillRow(item: item,
                                                 installed: skillStore.skills.contains { $0.id == item.slug })
                         }

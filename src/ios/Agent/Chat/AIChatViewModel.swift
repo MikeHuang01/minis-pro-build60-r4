@@ -1337,6 +1337,38 @@ final class AIChatViewModel: ObservableObject, SpeechControlling {
     /// Cumulative output tokens across all API calls in this session.
     var sessionOutputTokens: Int = 0
 
+    // MARK: - [T-ios-composer-telemetry-ttft] First-token latency
+    /// 最近一次（或正在进行的一轮）用户请求实测到的首 Token 延迟（秒）。
+    ///
+    /// 口径：从本轮第一条模型请求发出（`runAgentLoopCore` 首次取
+    /// `iterationStreamStart` 的时刻）到本轮最早一个真正承载模型输出的事件
+    /// 到达的墙钟时间。只保留本轮第一次真实输出：重试/fallback 仍按本轮起点
+    /// 计时（等待一并计入），后续工具迭代不会重置或覆盖它。
+    ///
+    /// 它是“最近一轮”的单次测量，不是会话累计平均：不跨轮相加，没有样本数。
+    /// nil 表示当前没有可展示的测量（新一轮开始尚未收到输出、本轮在成功返回
+    /// 前被取消/失败、会话重新加载或从未在本 VM 上运行）——遥测条据此省略
+    /// “首Token”段，绝不打印 0.0 之类伪造值。
+    @Published private(set) var sessionFirstTokenLatency: TimeInterval?
+
+    /// [T-ios-composer-telemetry-ttft] 新一轮用户请求开始、会话重新加载或
+    /// VM 改绑到另一会话时调用：立即清除上一轮读数，避免新请求等待期间
+    /// 还展示过期数字。
+    func resetFirstTokenLatency() {
+        if sessionFirstTokenLatency != nil {
+            sessionFirstTokenLatency = nil
+        }
+    }
+
+    /// [T-ios-composer-telemetry-ttft] 本轮首个成功的模型迭代结束时调用。
+    /// `guard sessionFirstTokenLatency == nil` 让同一轮的后续工具迭代不能
+    /// 覆盖已落下的值；只接受有限正值，0 / 负数 / NaN 等异常候选直接丢弃。
+    func recordFirstTokenLatency(_ latency: TimeInterval) {
+        guard sessionFirstTokenLatency == nil else { return }
+        guard latency.isFinite, latency > 0 else { return }
+        sessionFirstTokenLatency = latency
+    }
+
     // Tool snapshots
     @Published var toolSnapshots: [ToolSnapshotItem] = []
 
@@ -1505,6 +1537,12 @@ final class AIChatViewModel: ObservableObject, SpeechControlling {
             // RPC/intent entry points), so mirroring here means no caller has
             // to remember to do it.
             openCodeSessionBox.value = sessionId
+            // [T-ios-composer-telemetry-ttft] 同一个 VM 被改绑到另一个会话时，
+            // 上一会话的首 Token 读数不能跟着过去。草稿升级为正式会话
+            // （nil → 新 id）是同一轮请求的延续，保留正在测量/已测到的值。
+            if let oldValue, oldValue != sessionId {
+                resetFirstTokenLatency()
+            }
         }
     }
 

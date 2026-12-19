@@ -305148,6 +305148,190 @@
           }
         }
       }
+    },
+    "First Token" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "First Token"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "首Token"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "首個 Token"
+          }
+        }
+      }
+    },
+    "First token %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "First token %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "首Token %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "首個 Token %@"
+          }
+        }
+      }
+    },
+    "Applied when Minis next launches: the region is allocated once and does not grow." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Applied when Minis next launches: the region is allocated once and does not grow."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 Minis 下次启动时生效：代码区只分配一次，不会增长。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 Minis 下次啟動時生效：程式碼區只配置一次，不會增長。"
+          }
+        }
+      }
+    },
+    "Runs the ARM64 translator instead of the gadget dispatcher. The code region uses the size set above and is fixed when Minis launches, so restart after changing it. Below iOS 26 a TrollStore or jailbroken device takes the self-mapped route; on iOS 26/27 only an attached debugger (StikDebug) or a platform binary can grant executable memory." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Runs the ARM64 translator instead of the gadget dispatcher. The code region uses the size set above and is fixed when Minis launches, so restart after changing it. Below iOS 26 a TrollStore or jailbroken device takes the self-mapped route; on iOS 26/27 only an attached debugger (StikDebug) or a platform binary can grant executable memory."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "运行 ARM64 翻译器而非 gadget 调度器。代码区使用上方设定的大小，并在 Minis 启动时固定，因此修改后需重启。在 iOS 26 以下，TrollStore 或越狱设备自行映射代码区；在 iOS 26/27 上，只有已附加的调试器（StikDebug）或平台二进制才能授予可执行内存。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "執行 ARM64 轉譯器而非 gadget 排程器。程式碼區使用上方設定的大小，並在 Minis 啟動時固定，因此修改後需重新啟動。在 iOS 26 以下，TrollStore 或越獄裝置自行對映程式碼區；在 iOS 26/27 上，只有已附加的偵錯器（StikDebug）或平台二進位才能授予可執行程式記憶體。"
+          }
+        }
+      }
+    },
+    "This build has no AOJIT images; installing packages will not enable AOJIT acceleration." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This build has no AOJIT images; installing packages will not enable AOJIT acceleration."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此构建未内置 AOJIT 镜像；安装软件包不会启用 AOJIT 加速。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此版本未內建 AOJIT 映像；安裝套件不會啟用 AOJIT 加速。"
+          }
+        }
+      }
+    },
+    "No AOJIT images in this build" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No AOJIT images in this build"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此构建没有 AOJIT 镜像"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此版本沒有 AOJIT 映像"
+          }
+        }
+      }
+    },
+    "Checking AOJIT image availability…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checking AOJIT image availability…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在检查 AOJIT 镜像…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在檢查 AOJIT 映像…"
+          }
+        }
+      }
+    },
+    "AOJIT image availability could not be read." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AOJIT image availability could not be read."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法读取 AOJIT 镜像状态。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法讀取 AOJIT 映像狀態。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

@@ -116,6 +116,62 @@ private final class StreamStallWatchdog: @unchecked Sendable {
     }
 }
 
+/// [T-ios-composer-telemetry-ttft] 一轮用户请求（`runAgentLoopCore` 中同一个
+/// 用户轮次）的“首 Token”观测器，在该轮内的重试 / fallback 之间共享。
+///
+/// 口径：
+///  * 起点 `startedAt`：本轮第一条模型请求发出前的可观测时刻，由 AgentLoop
+///    传入该轮首次 `iterationStreamStart`。它包含本地请求组装、连接建立、
+///    服务端排队/思考直到输出到达的全部等待；不包含进入 agent loop 之前
+///    的历史修复、provider 解析等本地准备。
+///  * 终点：本轮任意一次模型调用中，第一个“真正承载模型输出”的事件到达时刻。
+///    计入：非空 `textDelta`、非空 `thinkingDelta`、非空 `toolInputDelta`、
+///    非空 `reasoningContent`、`streamActivity`（提供方确认服务端已产生真实
+///    模型输出、只是未展示的推理，不是 keepalive/注释/空块）。
+///    不计入：`contentBlockStart`、`streamTrace`、`usage`、`done`、
+///    `responseModel`、`reasoningEcho`、`toolCallComplete` —— 它们是不带首
+///    Token 内容的元数据 / 收尾 / 聚合完成事件；空字符串载荷同样不计。
+///  * 只记第一次真实输出。某次尝试已收到输出后中途失败、重试或 fallback
+///    成功时，仍保留本轮最早的到达时刻；起点不按重试重新起算。同一轮的
+///    后续工具迭代继续沿用本观测器，不会重置它。
+///  * 本轮被取消、整轮失败、或直到正常返回都没观测到真实输出时，
+///    `latency` 为 nil，调用方不展示该段，也不产生样本。
+///
+/// 线程安全：`processStreamEvents` 在后台 nonisolated 执行，AgentLoop 在
+/// MainActor 读取，因此用锁保护；时间取墙钟 `Date`，非有限或非正值一律
+/// 视为“没测到”（返回 nil），不显示 0ms 或负数。
+final class FirstTokenClock: @unchecked Sendable {
+    let startedAt: Date
+    private let lock = NSLock()
+    private var firstOutputAt: Date?
+
+    init(startedAt: Date) {
+        self.startedAt = startedAt
+    }
+
+    /// 本轮是否已经记录过真实输出（不论随后的时钟校验是否通过）。
+    var hasOutput: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return firstOutputAt != nil
+    }
+
+    /// 收到真实输出事件时打点；只保留第一次到达的时刻。
+    func markOutput(at date: Date = Date()) {
+        lock.lock(); defer { lock.unlock() }
+        guard firstOutputAt == nil else { return }
+        firstOutputAt = date
+    }
+
+    /// 从本轮请求起点到首个真实输出的墙钟秒数；未测到或时钟异常（非有限、
+    /// 小于等于 0，例如系统时钟回拨）时为 nil。
+    var latency: TimeInterval? {
+        lock.lock(); defer { lock.unlock() }
+        guard let firstOutputAt else { return nil }
+        let value = firstOutputAt.timeIntervalSince(startedAt)
+        return value.isFinite && value > 0 ? value : nil
+    }
+}
+
 // MARK: - Background SSE Stream Processing
 
 extension AIChatViewModel {
@@ -169,6 +225,36 @@ extension AIChatViewModel {
         }
     }
 
+    /// [T-ios-composer-telemetry-ttft] 这个流事件是否真正承载模型输出，可以作为
+    /// “首 Token 已到达”的证据。纯判定，只读事件本身，不依赖 UI 或日志状态。
+    ///
+    /// 计入（载荷必须非空，`streamActivity` 无载荷但语义就是服务端已产生真实
+    /// 模型输出）：`textDelta`、`thinkingDelta`、`toolInputDelta`、
+    /// `reasoningContent`、`streamActivity`。
+    /// 不计入：`contentBlockStart`（仅块开始）、`streamTrace`（请求追踪 ID）、
+    /// `usage`（计费元数据）、`done`（结束原因）、`responseModel`（模型名）、
+    /// `reasoningEcho`（回放载荷）、`toolCallComplete`（完整工具调用的聚合
+    /// 结果，不是首 token；只在完成时才到，不能代表首个输出时刻）。
+    nonisolated static func isFirstTokenEvent(_ event: AgentStreamEvent) -> Bool {
+        switch event {
+        case .textDelta(let text):
+            return !text.isEmpty
+        case .thinkingDelta(let text):
+            return !text.isEmpty
+        case .toolInputDelta(_, let accumulated):
+            return !accumulated.isEmpty
+        case .reasoningContent(let content):
+            return !content.isEmpty
+        case .streamActivity:
+            // [T-sse-idle-timeout] 只在服务端确实送来真实模型输出（被隐藏的
+            // 推理）而未产生其他事件时发出；keepalive / 注释 / 空块不会发。
+            return true
+        case .contentBlockStart, .toolCallComplete, .streamTrace, .usage,
+             .responseModel, .reasoningEcho, .done:
+            return false
+        }
+    }
+
     // MARK: - Background SSE Stream Processing
 
     /// Result of processing an SSE stream on a background thread.
@@ -207,6 +293,10 @@ extension AIChatViewModel {
         /// True when the stream was cut short by an error (network drop, timeout, etc.).
         /// tool_use entries collected so far may have incomplete inputs (partialJson truncated).
         var isStreamInterrupted: Bool = false
+        /// [T-ios-composer-telemetry-ttft] 从本轮请求起点到本轮第一个真实输出
+        /// 事件的墙钟延迟（秒）；nil 表示没有可展示的测量。纯 `TimeInterval`
+        /// （Double）满足后台 nonisolated 使用所需的 Sendable 要求。
+        var firstTokenLatency: TimeInterval? = nil
         #if DEBUG
         var iterationUsage: TokenUsage = TokenUsage()
         #endif
@@ -400,11 +490,15 @@ extension AIChatViewModel {
     nonisolated func processStreamEvents(
         stream: AsyncThrowingStream<AgentStreamEvent, Error>,
         msgIdx: Int,
-        provider: any AgentProvider
+        provider: any AgentProvider,
+        firstTokenClock: FirstTokenClock? = nil
     ) async throws -> StreamResult {
         var result = StreamResult()
         var currentTextBlockIdx: Int? = nil
         var currentThinkingBlockIdx: Int? = nil
+        // [T-ios-composer-telemetry-ttft] 本轮是否仍在等第一个真实输出事件。
+        // 传入的观测器可能已在本轮先前的失败尝试中打过点，那就不再重复取时。
+        var waitingForFirstOutput = firstTokenClock.map { !$0.hasOutput } ?? false
         let speakEnabled = await MainActor.run { self.speakEnabled }
         await MainActor.run { VoiceLog.log("stream start: speakEnabled snapshot=\(self.speakEnabled)") }
 
@@ -539,6 +633,13 @@ extension AIChatViewModel {
             stallWatchdog.endWait()
             guard let event = maybeEvent else { break }
             try Task.checkCancellation()
+            // [T-ios-composer-telemetry-ttft] 真实输出事件一到就按墙钟打点，
+            // 先于任何渲染/落库处理；仅在本轮尚未记录过首输出时取一次时间。
+            // 判定与打点只读事件载荷，不触发 UI，也不把元数据事件算进来。
+            if waitingForFirstOutput, Self.isFirstTokenEvent(event) {
+                firstTokenClock?.markOutput(at: Date())
+                waitingForFirstOutput = false
+            }
             // [StreamDiag] Per-event timeline. Throttled: the first 5 events of
             // a stream (covers "did the first byte ever arrive"), then only when
             // a gap exceeds 5s — enough to reconstruct the arrival timeline
@@ -1263,6 +1364,11 @@ extension AIChatViewModel {
             result.pendingSpeakBuffer = ""
             _ = await MainActor.run { self.feedDynamicTTS(buf, force: true) }
         }
+        // [T-ios-composer-telemetry-ttft] 只有流正常结束（未取消、未抛错）
+        // 才把本轮观测器里的首 Token 延迟带回调用方；取消/失败走上面的
+        // throw，不返回 StreamResult，也不产生样本。延迟始终按本轮起点算，
+        // 跨重试保留最早打点。
+        result.firstTokenLatency = firstTokenClock?.latency
         return result
     }
 

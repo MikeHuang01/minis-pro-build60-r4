@@ -4,7 +4,8 @@
 //
 //  SessionTelemetry: the figures behind the composer's telemetry strip — the
 //  CURRENT session's cumulative tokens, its cache-hit share, how full the
-//  context window is and how fast it has been streaming output.
+//  context window is, how fast it has been streaming output and how long the
+//  latest user turn waited for its first real output token.
 //
 //  Map of the AIChatView files: AIChatView/AIChatView.swift.
 //
@@ -51,6 +52,16 @@ import Foundation
 ///    it streams again in this launch. It is a provider-independent measurement
 ///    of what actually arrived; when nothing has streamed yet the figure does
 ///    not exist (nil) instead of reading "0".
+///  * [T-ios-composer-telemetry-ttft] first-token latency —
+///    `AIChatViewModel.sessionFirstTokenLatency`: wall-clock seconds from the
+///    first model request of the latest user turn being sent (the first
+///    `iterationStreamStart`) to the first event of that turn that actually
+///    carries model output. It is a single latest-turn measurement, not a
+///    cumulative average: it is cleared when a new user turn starts or the
+///    session reloads, is recorded through retries/fallbacks from the original
+///    turn start, is not reset by later tool iterations, and stays nil when the
+///    turn was cancelled/failed before any real output was observed. Missing
+///    stays missing instead of printing a fabricated "0ms".
 struct SessionTelemetry: Equatable {
     /// Context-window occupancy, mirroring `ContextUsage`: both sides must be
     /// known (> 0) or the segment does not exist.
@@ -88,6 +99,12 @@ struct SessionTelemetry: Equatable {
     /// Deliberately optional: a fabricated "0 tok/s" would look like a stalled
     /// model rather than like "nothing measured yet".
     let outputTokensPerSecond: Double?
+    /// [T-ios-composer-telemetry-ttft] Wall-clock seconds this turn waited for
+    /// its first real output token, or nil when the latest turn has no honest
+    /// measurement (new turn in flight, failure/cancel before any output, session
+    /// reload, or never run in this launch). Optional for the same reason as
+    /// output speed: a fake "0.0s"/"0ms" would turn "not measured" into a claim.
+    let firstTokenLatency: TimeInterval?
 
     /// Everything this session has moved through the API, cache included.
     /// Matches the sheet's "Input (incl. cache)" + "Output" sections added up.
@@ -108,6 +125,7 @@ struct SessionTelemetry: Equatable {
     /// Nothing worth a strip: no tokens moved and no context report.
     var isEmpty: Bool {
         totalTokens == 0 && context == nil && outputTokensPerSecond == nil
+            && firstTokenLatency == nil
     }
 
     /// Builds a reading for `sessionId`, or nil when there is nothing honest to
@@ -123,13 +141,21 @@ struct SessionTelemetry: Equatable {
                      cacheWrite: Int,
                      usedContext: Int,
                      window: Int,
-                     outputTokensPerSecond: Double? = nil) -> SessionTelemetry? {
+                     outputTokensPerSecond: Double? = nil,
+                     firstTokenLatency: TimeInterval? = nil) -> SessionTelemetry? {
         guard let sessionId, !sessionId.isEmpty else { return nil }
         // Negative counters can only come from a corrupt reload; clamp rather
         // than let them subtract from a total.
         // A speed can arrive as 0 (nothing streamed yet) or garbage (a corrupt
         // or absurd duration); both mean "no honest figure", never a reading.
         let speed = outputTokensPerSecond.flatMap { value in
+            value.isFinite && value > 0 ? value : nil
+        }
+        // [T-ios-composer-telemetry-ttft] Same honesty rule for first-token
+        // latency: nil / zero / negative / non-finite all mean "no real
+        // measurement for this turn" and drop the segment rather than claiming
+        // an instant (or negative) response.
+        let firstToken = firstTokenLatency.flatMap { value in
             value.isFinite && value > 0 ? value : nil
         }
         let reading = SessionTelemetry(
@@ -141,7 +167,8 @@ struct SessionTelemetry: Equatable {
             context: (usedContext > 0 && window > 0)
                 ? Context(usedTokens: usedContext, windowTokens: window)
                 : nil,
-            outputTokensPerSecond: speed
+            outputTokensPerSecond: speed,
+            firstTokenLatency: firstToken
         )
         return reading.isEmpty ? nil : reading
     }
@@ -152,5 +179,18 @@ struct SessionTelemetry: Equatable {
         if value >= 1_000_000 { return String(format: "%.1fM", Double(value) / 1_000_000) }
         if value >= 1_000 { return String(format: "%.1fK", Double(value) / 1_000) }
         return "\(value)"
+    }
+
+    /// [T-ios-composer-telemetry-ttft] "820ms" under a second, "1.2s" from one
+    /// second up — the compact form used by both the strip and the usage
+    /// sheet, so the two never disagree about the same figure. Non-positive or
+    /// non-finite input renders as an em dash instead of a fake "0ms"/"nans".
+    static func latency(_ seconds: TimeInterval) -> String {
+        guard seconds.isFinite, seconds > 0 else { return "—" }
+        let milliseconds = (seconds * 1000).rounded()
+        if milliseconds < 1000 {
+            return String(format: "%.0fms", milliseconds)
+        }
+        return String(format: "%.1fs", seconds)
     }
 }

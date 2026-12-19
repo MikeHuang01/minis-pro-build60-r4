@@ -552,6 +552,11 @@ extension AIChatView {
     ///    its cumulative streaming time. It is 0 until the first stream lands;
     ///    passing it through unchanged lets `SessionTelemetry.make` drop that
     ///    non-reading instead of printing "0.0 tok/s".
+    ///  * [T-ios-composer-telemetry-ttft] `sessionFirstTokenLatency`, the
+    ///    latest user turn's measured wait for its first real output token.
+    ///    nil until this turn produces real output (and after a new turn starts
+    ///    or the session reloads), so `SessionTelemetry.make` drops the
+    ///    "First Token" segment rather than rendering a fake zero.
     ///
     /// `isLoadingSession` is part of the gate because the counters are cleared
     /// a dozen lines into the load: between "new session id is set" and "old
@@ -571,7 +576,10 @@ extension AIChatView {
             // [T-ios-composer-telemetry-speed] The model sanitises this (0 /
             // non-finite → nil), so the view never decides whether the number
             // is real.
-            outputTokensPerSecond: vm.sessionOutputTokensPerSecond
+            outputTokensPerSecond: vm.sessionOutputTokensPerSecond,
+            // [T-ios-composer-telemetry-ttft] Same rule: nil / invalid stays
+            // absent instead of becoming "0ms".
+            firstTokenLatency: vm.sessionFirstTokenLatency
         )
     }
 }

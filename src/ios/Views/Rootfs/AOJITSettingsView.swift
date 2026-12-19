@@ -498,6 +498,8 @@ struct AOJITRuntimeStatus {
     var accepted: Set<String> = []
     var hits: [String: Coverage] = [:]
     var abi: String?
+    var imageCount: Int?
+    var hasReport = false
 
     /// Totals over every module file the image serves: the recorded file and
     /// any other version in its family (reported under its own real path).
@@ -510,10 +512,16 @@ struct AOJITRuntimeStatus {
     init(report: String) {
         for raw in report.split(separator: "\n") {
             let line = raw.trimmingCharacters(in: .whitespaces)
+            let parts = line.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
+            if parts.first == "images:" {
+                hasReport = true
+                if parts.count >= 4, let count = Int(parts[1]), parts[2] == "in", parts[3] == "use," {
+                    imageCount = count
+                }
+            }
             if let r = line.range(of: "(abi ") {
                 abi = String(line[r.upperBound...].prefix { $0 != ")" })
             }
-            let parts = line.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
             if parts.count >= 2, parts[0] == "ok" { accepted.insert(parts[1]) }
             if parts.count >= 2, parts[0].hasPrefix("rejected") { rejected.insert(parts[1]) }
             // "/path   blocks / hits / moved" (moved: family runtimes; absent before)
@@ -526,39 +534,16 @@ struct AOJITRuntimeStatus {
     }
 }
 
-/// The recorded image never changes. A compatible package is a separate,
-/// explicitly approved transaction, not a replacement for the recorded build.
-fileprivate struct AOJITCandidate: Equatable {
-    let version: String
-    let count: Int
-    let fingerprint: String
-
-    init?(output: String) {
-        guard let line = output.split(separator: "\n").last else { return nil }
-        let fields = line.split(separator: " ").map(String.init)
-        guard fields.count == 4, fields[0] == "AOJIT-CANDIDATE",
-              fields[1].range(of: #"^[0-9][0-9A-Za-z._+-]{0,79}$"#, options: .regularExpression) != nil,
-              let count = Int(fields[2]), count > 0,
-              fields[3].range(of: #"^[0-9a-f]{64}$"#, options: .regularExpression) != nil else { return nil }
-        version = fields[1]
-        self.count = count
-        fingerprint = fields[3]
-    }
-}
-
 private enum AOJITPackageRepair {
-    // Positional arguments: original catalog spec, approved alternative version
-    // and plan digest (both empty for the initial exact request). The guest's
-    // /etc/apk/world is authoritative: apk's `breaks: world[spec]` may describe
-    // the proposed command-line constraint, NOT a pre-existing lock.
+    // 参数仅来自固定目录规格和测试根目录；world 文件是现存包约束的权威依据。
     static let script = #"""
     set -u
     export LC_ALL=C
     exec 2>&1
-    recorded=$1; candidate=$2; approved=$3; testRoot=$4
+    recorded=$1; testRoot=$2
     pkg=${recorded%%=*}; base=${recorded#*=}
     world=/etc/apk/world; db=/lib/apk/db/installed; cacheRoot=/var/cache
-    # The fourth argument is empty in the application. The standalone test
+    # The second argument is empty in the application. The standalone test
     # executes this exact script in a private temporary root with a fake apk;
     # production requests cannot redirect package operations through UI data.
     if [ -n "$testRoot" ]; then
@@ -568,15 +553,6 @@ private enum AOJITPackageRepair {
         mkdir -p "${world%/*}" "${db%/*}" "$cacheRoot" || exit 20
     fi
     command -v apk >/dev/null && [ -r "$world" ] && [ -s "$db" ] || exit 20
-    # [T-aojit-snapshot-after-update] The baseline for "did anything change under
-    # us" is re-taken AFTER `apk update` below, not here. `apk update` refreshes
-    # the package index and apk also touches its own state under /lib/apk, so a
-    # snapshot taken before it no longer matches what the solver sees — every
-    # attempt then fell through `unchanged || exit 27` and reported "the package
-    # plan or installed database changed" without anything having been installed.
-    # The pre-update value is still needed for the world/db identity checks that
-    # must run BEFORE we ask apk anything, so both are kept.
-    snapshot=$(sha256sum "$world" "$db") || exit 20
     installed() {
         awk -v p="$pkg" '/^P:/ { n=substr($0,3) } /^V:/ && n==p { print substr($0,3); exit }' "$db"
     }
@@ -585,6 +561,7 @@ private enum AOJITPackageRepair {
     # Never overwrite a real world entry, including tags, conflicts and ranges.
     pin=$(awk -v p="$pkg" '{for (i=1;i<=NF;i++) {n=$i; sub(/^!/,"",n); sub(/[@<=>~].*/,"",n); if(n==p) print $i}}' "$world") || exit 20
     if [ -n "$pin" ]; then echo "$pin"; exit 22; fi
+    # 更新前只做已安装/约束的快速拒绝；用于防并发的基线必须在 apk update 后取。
     # Alpine 3.21 apk-tools 2.x: accept only a complete, numbered set of
     # additions, and require the requested package to occur exactly once.
     parse_plan() {
@@ -603,20 +580,9 @@ private enum AOJITPackageRepair {
         END { if (bad || !ok || !v || n!=total) exit 1; print "AOJIT-PLAN-OK", v, n }'
     }
     info_version() { printf '%s\n' "$1" | awk '$1=="AOJIT-PLAN-OK" {print $2; exit}'; }
-    info_count() { printf '%s\n' "$1" | awk '$1=="AOJIT-PLAN-OK" {print $3; exit}'; }
     info_names() { printf '%s\n' "$1" | awk '$1!="AOJIT-PLAN-OK" && NF==2 {print $1"="$2}' | sort; }
-    index_fingerprint() {
-        set -- "$cache"/APKINDEX.*.tar.gz
-        [ -f "$1" ] || return 1
-        hashes=
-        for index do
-            row=$(sha256sum "$index") || return 1
-            hashes="${hashes}${row%% *}
-            "
-        done
-        printf '%s' "$hashes" | sort | sha256sum | awk '{print $1}'
-    }
-    simulate() { apk add --simulate --cache-dir "$cache" --no-progress "$1" 2>&1; }
+    # apk update 刷新索引后，模拟只使用本地缓存，避免重复触网改写索引。
+    simulate() { apk add --simulate --cache-dir "$cache" --no-network --no-progress "$1" 2>&1; }
     unchanged() {
         current=$(sha256sum "$world" "$db") || return 1
         # [T-aojit-plan-diagnostics] Say WHICH file moved, not just that
@@ -636,47 +602,22 @@ private enum AOJITPackageRepair {
         return 1
     }
     requested=$recorded
-    if [ -n "$candidate" ]; then requested="$pkg=$candidate"; fi
     # Keep the real guest world and installed database in the solver. Only the
     # index and signed packages use a private, per-attempt cache directory.
     cache=$(mktemp -d "$cacheRoot/minis-aojit-index.XXXXXX") || exit 20
     trap 'exit 130' HUP INT TERM
     trap 'rm -rf "$cache"' EXIT
     apk update --cache-dir "$cache" --no-progress || exit 23
-    indexes=$(sha256sum "$cache"/APKINDEX.*.tar.gz) || exit 20
-    indexDigest=$(index_fingerprint) || exit 20
-    # Re-baseline now that apk has refreshed its indexes: this is the state the
-    # solver and the install will actually see. See the note at the first
-    # `snapshot=` assignment.
+    # apk update 会触及 apk 状态；以刷新后的 world/db 为计划漂移基线。
     snapshot=$(sha256sum "$world" "$db") || exit 20
-    if ! plan=$(simulate "$requested"); then
+    if ! plan=$(simulate "$recorded"); then
         printf '%s\n' "$plan"
         unchanged || exit 27
-        [ -z "$candidate" ] || exit 23
-        # Read-only discovery. The exact version may be absent from a refreshed
-        # Alpine repository even when apk omits a world[spec] clause. Trying
-        # the unpinned package is only a solver probe: parse_plan still rejects
-        # removals/upgrades, and the same-major/minor gate below stays in force.
-        #
-        # [T-aojit-auto-compatible] This used to STOP here and hand a candidate code to
-        # the app so it could offer a second "review compatible version" tap. The
-        # user asked for exactly the opposite: "就不能直接安装兼容的并且安装好？
-        # 基本python都是的。" The separate confirmation bought nothing — the same
-        # additions-only plan, the same major.minor check and the same fingerprint
-        # were all still enforced on the second pass, so the only thing it added
-        # was a second tap and a confusing red error. When the repository's only
-        # version is inside the recorded major.minor series the install now
-        # continues in this same run; a CROSS-series version still stops (code 25)
-        # because that is the case where the AOT image genuinely cannot serve the
-        # installed build.
-        #
-        # NOTE for future edits: the standalone test extracts THIS here-doc verbatim
-        # and greps it for the old stop code, so do not spell that code number out
-        # in this comment block.
+        # 固定版本不可用时才探测同系列版本；下载后仍须通过离线完整计划校验。
         alt=$(simulate "$pkg") || { printf '%s\n' "$alt"; exit 23; }
         unchanged || exit 27
         parsed=$(parse_plan "$alt") || { printf '%s\n' "$alt"; exit 24; }
-        version=$(info_version "$parsed"); count=$(info_count "$parsed")
+        version=$(info_version "$parsed")
         # Alpine versions may put a patch level after the numeric major.minor
         # (for example OpenSSH 9.9_p2-r0). Compare that numeric series only,
         # then accept the normal Alpine patch separators; splitting on `.` and
@@ -686,8 +627,7 @@ private enum AOJITPackageRepair {
         [ -n "$minor" ] || { echo "$pkg=$version"; exit 25; }
         case "$version" in "$minor".*|"$minor"_*|"$minor"-*) ;; *) echo "$pkg=$version"; exit 25 ;; esac
         [ "$version" != "$base" ] || exit 23
-        # Note which build the repository actually offers, so the transcript and
-        # the success message can name it instead of the recorded one.
+        # 记录仓库实际提供的同系列版本，最终成功信息会报告实际安装版本。
         echo "AOJIT-COMPATIBLE $pkg=$version"
         requested="$pkg=$version"
         plan=$alt
@@ -696,21 +636,18 @@ private enum AOJITPackageRepair {
     unchanged || exit 27
     [ "$(info_version "$parsed")" = "${requested#*=}" ] || exit 24
     names=$(info_names "$parsed")
-    if [ -n "$candidate" ]; then
-        hash=$(printf '%s\n' "$snapshot" "$indexDigest" "$(info_version "$parsed")" "$(info_count "$parsed")" "$names" | sha256sum) || exit 20
-        fingerprint=${hash%% *}
-        [ "$fingerprint" = "$approved" ] || exit 27
-    fi
     # Download the solver-selected packages, then verify the staged package
     # set is precisely the plan. The final transaction is offline, preventing
-    # a moving repository index from changing the approved plan.
+    # 已下载的包仅按离线计划安装，防止仓库变化替换本次解算结果。
     umask 077
     backup=$(mktemp -d "$cacheRoot/minis-aojit-add.XXXXXX") || exit 20
     cp "$world" "$backup/world" && cp "$db" "$backup/installed" && printf '%s\n' "$parsed" > "$backup/plan" || exit 20
     echo "Backup: $backup"
     umask 022
     apk cache --cache-dir "$cache" --no-progress --add-dependencies download "$requested" || exit 30
-    [ "$(sha256sum "$cache"/APKINDEX.*.tar.gz)" = "$indexes" ] && unchanged || exit 27
+    # apk cache download 可能重写索引压缩字节，不能以字节指纹代表解算计划。
+    # 先检查 world/db 未变，再用离线模拟比对准确包名和版本；计划漂移则 exit 27。
+    unchanged || exit 27
     live_plan=$(apk add --simulate --cache-dir "$cache" --no-network --no-progress "$requested" 2>&1) || { printf '%s\n' "$live_plan"; exit 30; }
     live_parsed=$(parse_plan "$live_plan") || { printf '%s\n' "$live_plan"; exit 24; }
     [ "$(info_version "$live_parsed")" = "$(info_version "$parsed")" ] && [ "$(info_names "$live_parsed")" = "$names" ] || exit 27
@@ -731,10 +668,9 @@ private enum AOJITPackageRepair {
     echo "AOJIT-INSTALLED $pkg=$have"
     """#
 
-    static func run(spec: String, candidate: AOJITCandidate?) -> (Int32, String) {
-        // spec is a constant from AOJITImage.catalog. Never interpolate raw
-        // repository diagnostics into a command; candidate fields are validated.
-        let args = "set -- '\(spec)' '\(candidate?.version ?? "")' '\(candidate?.fingerprint ?? "")' ''\n"
+    static func run(spec: String) -> (Int32, String) {
+        // 规格来自固定目录；仓库诊断文本绝不拼进 guest 命令。
+        let args = "set -- '\(spec)' ''\n"
         let result = ISHShellExecutor.executeCommandSync(args + script, timeout: 600, lineCallback: nil)
         let text = [result.output, result.errorOutput].filter { !$0.isEmpty }.joined(separator: "\n")
             .replacingOccurrences(of: "\r", with: "")
@@ -771,11 +707,11 @@ final class AOJITSettingsModel: ObservableObject {
     @Published var enabled: Bool = ISHKernel.isAOJITEnabled()
     @Published var states: [String: AOJITModuleState] = [:]
     @Published var runtime = AOJITRuntimeStatus(report: "")
+    @Published private(set) var didRefresh = false
     @Published var installedPackageVersions: [String: String] = [:]
     @Published var fixing: String?
     @Published var fixError: String?
     @Published var fixNotice: String?
-    @Published fileprivate var candidate: AOJITCandidate?
     @Published var resultModule: String?
 
     func setEnabled(_ on: Bool) {
@@ -785,6 +721,7 @@ final class AOJITSettingsModel: ObservableObject {
     }
 
     func refresh() {
+        didRefresh = false
         for image in AOJITImage.catalog { states[image.id] = .checking }
         Task.detached(priority: .userInitiated) {
             let result = Dictionary(uniqueKeysWithValues: AOJITImage.catalog.map { ($0.id, AOJITModuleProbe.state(for: $0)) })
@@ -794,6 +731,7 @@ final class AOJITSettingsModel: ObservableObject {
                 self.states = result
                 self.installedPackageVersions = installedPackages
                 self.runtime = AOJITRuntimeStatus(report: report)
+                self.didRefresh = true
             }
         }
     }
@@ -808,22 +746,20 @@ final class AOJITSettingsModel: ObservableObject {
     /// so the user was told to go somewhere else and come back for every
     /// package. Now the button starts the kernel itself, shows that it is
     /// starting, and continues with the install once it is up.
-    fileprivate func fix(_ image: AOJITImage, compatible: AOJITCandidate? = nil) {
+    fileprivate func fix(_ image: AOJITImage) {
         guard let spec = image.apkSpec, fixing == nil else { return }
-        if let compatible, candidate != compatible || resultModule != image.id { return }
         resultModule = image.id
-        candidate = nil
         fixError = nil
         fixNotice = nil
         guard !ISHKernel.shared.isBooted else {
-            performFix(image, spec: spec, compatible: compatible)
+            performFix(image, spec: spec)
             return
         }
         fixing = image.id
         KernelAutoBoot.ensureBooted(reason: "aojit-fix") { outcome in
             switch outcome {
             case .booted:
-                self.performFix(image, spec: spec, compatible: compatible)
+                self.performFix(image, spec: spec)
             case .maintenance:
                 self.fixing = nil
                 self.fixError = AppLocalized("Linux is not started in RootFS maintenance mode. Open Rootfs Management to finish maintenance or exit the mode.")
@@ -836,10 +772,10 @@ final class AOJITSettingsModel: ObservableObject {
 
     /// The install itself, split out so the boot-then-install path above and
     /// the already-booted path run exactly the same code.
-    private func performFix(_ image: AOJITImage, spec: String, compatible: AOJITCandidate?) {
+    private func performFix(_ image: AOJITImage, spec: String) {
         fixing = image.id
         Task.detached(priority: .userInitiated) {
-            let (code, output) = AOJITPackageRepair.run(spec: spec, candidate: compatible)
+            let (code, output) = AOJITPackageRepair.run(spec: spec)
             let state = AOJITModuleProbe.state(for: image)
             let detail = String(output.suffix(1000))
             let backup = output.split(separator: "\n").first { $0.hasPrefix("Backup: ") }.map(String.init) ?? ""
@@ -848,13 +784,15 @@ final class AOJITSettingsModel: ObservableObject {
             // what actually landed, not what was requested.
             let installed = output.split(separator: "\n")
                 .first { $0.hasPrefix("AOJIT-COMPATIBLE ") }
-                .map { $0.replacingOccurrences(of: "AOJIT-COMPATIBLE ", with: "") }?
-                .split(separator: "=").last.map(String.init)
+                .flatMap { line -> String? in
+                    guard let equal = line.firstIndex(of: "=") else { return nil }
+                    return String(line[line.index(after: equal)...])
+                }
             await MainActor.run {
                 self.fixing = nil
                 switch code {
                 case 0:
-                    let target = compatible?.version ?? installed ?? image.build.package
+                    let target = installed ?? image.build.package
                     switch state {
                     case .matched: self.fixNotice = AppLocalized("Installed \(target). The recorded build ID matches.")
                     case .family: self.fixNotice = AppLocalized("Installed \(target). Partial AOJIT only; coverage depends on the code executed.")
@@ -866,9 +804,6 @@ final class AOJITSettingsModel: ObservableObject {
                 case 23: self.fixError = AppLocalized("The repository or dependencies could not satisfy the request. Nothing was installed.\n\(detail)")
                 case 24: self.fixError = AppLocalized("The simulation was not a verified additions-only plan. No packages were changed.\n\(detail)")
                 case 25: self.fixError = AppLocalized("The available version is outside the recorded major/minor series. Nothing was installed.\n\(detail)")
-                case 26:
-                    self.candidate = AOJITCandidate(output: output)
-                    self.fixError = AppLocalized("The repository cannot install \(spec). Nothing was changed. A compatible version needs separate confirmation.")
                 // [T-aojit-plan-diagnostics] `detail` already carries whatever the script
                 // printed. When the snapshot moved it now names the file
                 // ("AOJIT-CHANGED world" / "AOJIT-CHANGED installed-db"), which
@@ -893,7 +828,6 @@ final class AOJITSettingsModel: ObservableObject {
     func restore(_ image: AOJITImage) {
         guard !image.restorePackages.isEmpty, fixing == nil else { return }
         resultModule = image.id
-        candidate = nil
         fixError = nil
         fixNotice = nil
         // [T-aojit-restore-bundled] The .apk files next to restore.sh are
@@ -977,7 +911,6 @@ struct AOJITSettingsSection: View {
     @StateObject private var model = AOJITSettingsModel.shared
     /// The module whose Fix is waiting for the user to confirm it.
     @State private var pendingFix: AOJITImage?
-    @State private var pendingCandidate: AOJITCandidate?
     /// The core module whose restore is waiting for the user to confirm it.
     @State private var pendingRestore: AOJITImage?
     /// [T-list-onappear-once] Inside a List, iOS 14/15 re-fire onAppear every
@@ -1037,10 +970,22 @@ struct AOJITSettingsSection: View {
     @ViewBuilder
     private var footerContent: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Runs JIT code recorded and compiled ahead of time for the libraries below, instead of emulating them instruction by instruction. Shell pipelines typically run 2–4× faster. Applies to commands started after switching.")
-            // [T-aojit-family]
-            Text("Each library has one image, recorded from the build listed: that build runs at full speed. Other versions of the same library still run the code that did not change from the image and emulate the rest, so they get part of the gain.")
-            if !model.enabled {
+            if model.didRefresh, model.runtime.imageCount == 0 {
+                Text(AppLocalized("This build has no AOJIT images; installing packages will not enable AOJIT acceleration."))
+                    .font(.caption.weight(.semibold)).foregroundColor(.orange)
+            } else if model.didRefresh, (model.runtime.imageCount ?? 0) > 0 {
+                Text(AppLocalized("Runs JIT code recorded and compiled ahead of time for the libraries below, instead of emulating them instruction by instruction. Shell pipelines typically run 2–4× faster. Applies to commands started after switching."))
+                // [T-aojit-family]
+                Text(AppLocalized("Each library has one image, recorded from the build listed: that build runs at full speed. Other versions of the same library still run the code that did not change from the image and emulate the rest, so they get part of the gain."))
+            } else if model.didRefresh {
+                Text(AppLocalized("AOJIT image availability could not be read."))
+                    .font(.caption2).foregroundColor(.secondary)
+            } else {
+                Text(AppLocalized("Checking AOJIT image availability…"))
+                    .font(.caption2).foregroundColor(.secondary)
+            }
+            // 没有镜像时不再列出“覆盖”的模块，避免让用户误以为这些模块有加速。
+            if !model.enabled, (model.runtime.imageCount ?? 0) > 0 {
                 // Joined outside the interpolation: the nested string literal
                 // inside `\(…)` made the iOS 14 checker give up.
                 let covered = AOJITImage.catalog.map(\.name).joined(separator: ", ")
@@ -1049,32 +994,20 @@ struct AOJITSettingsSection: View {
         }
     }
 
-    private var fixTitle: String {
-        if let candidate = pendingCandidate { return AppLocalized("Install compatible version \(candidate.version)?") }
-        return pendingFix.map { AppLocalized("Install \($0.build.package)?") } ?? ""
-    }
+    private var fixTitle: String { pendingFix.map { AppLocalized("Install \($0.build.package)?") } ?? "" }
 
     private var fixPresented: Binding<Bool> {
-        Binding(get: { pendingFix != nil }, set: { if !$0 { pendingFix = nil; pendingCandidate = nil } })
+        Binding(get: { pendingFix != nil }, set: { if !$0 { pendingFix = nil } })
     }
 
     private func fixMessage(_ image: AOJITImage) -> String {
-        if let candidate = pendingCandidate {
-            return AppLocalized("\(image.name) \(candidate.version) is not the recorded build (\(image.build.package)). AOJIT coverage may be partial or absent. After another simulation, apk will add \(candidate.count) packages including dependencies and pin the requested version in /etc/apk/world. Existing packages will not be replaced. Back up important data first.")
-        }
         return AppLocalized("Simulate apk add \(image.apkSpec ?? "") first. Only new packages and dependencies are allowed. The requested version will be pinned in /etc/apk/world. Existing packages and constraints will not be replaced. Back up important data first.")
     }
 
     @CompatAlertBuilder
     private func fixActions(_ image: AOJITImage) -> [CompatAlertElement] {
-        if let candidate = pendingCandidate {
-            CompatAlertAction(AppLocalized("Install compatible version \(candidate.version)")) {
-                model.fix(image, compatible: candidate)
-            }
-        } else {
-            CompatAlertAction("Install \(image.build.package)") {
-                model.fix(image)
-            }
+        CompatAlertAction("Install \(image.build.package)") {
+            model.fix(image)
         }
         CompatAlertAction("Cancel", role: .cancel) {
         }
@@ -1118,20 +1051,27 @@ struct AOJITSettingsSection: View {
             Text(image.binaries).font(.system(.caption, design: .monospaced)).foregroundColor(.secondary)
             Text(image.affects).font(.caption).foregroundColor(.secondary)
             Text("Image recorded from \(image.build.package)").font(.caption2).foregroundColor(Color(UIColor.tertiaryLabel))
-            // [T-aojit-family] What the installed file gets from the image.
-            switch state {
-            case .matched:
-                Text("Full speed: this is the recorded build.").font(.caption2).foregroundColor(.secondary)
-            case .family(let file):
-                Text("Another version is installed (\(file)): code unchanged since \(image.build.package) runs from the image, the rest is emulated.")
-                    .font(.caption2).foregroundColor(.secondary)
-            case .mismatch:
-                Text("The installed file is not a version this image can serve, so it runs without AOJIT.")
-                    .font(.caption2).foregroundColor(.secondary)
-            default:
-                EmptyView()
+            if model.didRefresh, model.runtime.imageCount == 0 {
+                Text(AppLocalized("No AOJIT images in this build")).font(.caption2).foregroundColor(.secondary)
+            } else if model.didRefresh, model.runtime.imageCount == nil {
+                Text(AppLocalized("AOJIT image availability could not be read.")).font(.caption2).foregroundColor(.secondary)
+            } else if model.didRefresh {
+                // [T-aojit-family] 仅当运行时确实报告存在镜像时才给出覆盖结论。
+                switch state {
+                case .matched:
+                    Text("Full speed: this is the recorded build.").font(.caption2).foregroundColor(.secondary)
+                case .family(let file):
+                    Text("Another version is installed (\(file)): code unchanged since \(image.build.package) runs from the image, the rest is emulated.")
+                        .font(.caption2).foregroundColor(.secondary)
+                case .mismatch:
+                    Text("The installed file is not a version this image can serve, so it runs without AOJIT.")
+                        .font(.caption2).foregroundColor(.secondary)
+                default:
+                    EmptyView()
+                }
             }
-            if let c = model.runtime.coverage(for: image), c.blocks > 0 {
+            if model.didRefresh, (model.runtime.imageCount ?? 0) > 0,
+               let c = model.runtime.coverage(for: image), c.blocks > 0 {
                 Text("AOT coverage: \(Self.percent(c.hits, of: c.blocks)) of \(c.blocks) blocks").font(.caption2).foregroundColor(Color(UIColor.tertiaryLabel))
                 if c.moved > 0 {
                     Text("\(c.moved) of them reused from another version by content").font(.caption2).foregroundColor(Color(UIColor.tertiaryLabel))
@@ -1151,7 +1091,8 @@ struct AOJITSettingsSection: View {
             // restore.sh alone; offering the button there produced a guaranteed
             // failure ("missing bundled package for musl", exit 10). Show the
             // reason instead of a control that cannot work.
-            if !image.restorePackages.isEmpty, case .mismatch = state {
+            if model.didRefresh, (model.runtime.imageCount ?? 0) > 0,
+               !image.restorePackages.isEmpty, case .mismatch = state {
                 if AOJITPackageRepair.bundledAPKsAvailable(for: image) {
                     Text("You can put back the build bundled with Minis.")
                         .font(.caption2).foregroundColor(.secondary)
@@ -1174,7 +1115,6 @@ struct AOJITSettingsSection: View {
             }
             if image.apkSpec != nil, needsFix(image) {
                 Button {
-                    pendingCandidate = nil
                     pendingFix = image
                 } label: {
                     if model.fixing == image.id {
@@ -1202,11 +1142,6 @@ struct AOJITSettingsSection: View {
             if model.resultModule == image.id {
                 if let error = model.fixError { Text(error).font(.caption).foregroundColor(.red) }
                 if let notice = model.fixNotice { Text(notice).font(.caption).foregroundColor(.green) }
-                // [T-aojit-auto-compatible] The "review compatible version"
-                // button used to live here, gated on `model.candidate`. The
-                // script no longer stops at a same-series build to ask, so
-                // nothing ever sets `candidate` any more — the button was
-                // unreachable code that only promised a second tap.
             }
         }
         .padding(.vertical, 2)
@@ -1234,7 +1169,13 @@ struct AOJITSettingsSection: View {
 
     @ViewBuilder
     private func stateBadge(_ image: AOJITImage) -> some View {
-        if model.runtime.rejected.contains(image.recordedPath) {
+        if model.didRefresh, model.runtime.imageCount == 0 {
+            badge("No image", color: .secondary)
+        } else if !model.didRefresh {
+            ProgressView().compatControlSize(.mini)
+        } else if model.runtime.imageCount == nil {
+            Text(AppLocalized("AOJIT image availability could not be read.")).font(.caption2).foregroundColor(.secondary)
+        } else if model.runtime.rejected.contains(image.recordedPath) {
             badge("Rejected", color: .red)
         } else {
             switch model.states[image.id] ?? .checking {

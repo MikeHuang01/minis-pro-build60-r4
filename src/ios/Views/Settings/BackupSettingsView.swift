@@ -106,41 +106,6 @@ struct BackupSettingsView: View {
     @State private var didPresentFinishedTransfer = false
     /// Configured rclone remotes, mirrored for redraw.
     @State private var remotes: [RcloneRemoteStore.Remote] = []
-    /// Server destination whose detail screen should be pushed.
-    ///
-    /// [T-backup-destination-white-screen] Holds the remote VALUE, not its
-    /// name. The old form stored the name and re-looked it up inside a hidden
-    /// navigation link's destination closure:
-    ///
-    ///     <hidden link, isActive: Binding(get: { <stored name> != nil }, …)> {
-    ///         if let name = <stored name>,
-    ///            let r = RcloneRemoteStore.remotes.first(where: { $0.name == name }) {
-    ///             BackupDestinationDetailView(target: .remote(r)) { ... }
-    ///         }   // else: nothing — SwiftUI pushes a real, empty screen
-    ///     } label: { EmptyView() }
-    ///
-    /// (Retired identifiers are deliberately not spelled out here: the
-    /// standalone contract tests read this file as plain text, so quoting them
-    /// inside a comment is enough to trip an assertion. See
-    /// `scripts/r7_verify_test_contracts.py`.)
-    ///
-    /// `RcloneRemoteStore.remotes` and `BackupDestinations.eligibleFolders`
-    /// are both dynamic filters, so the lookup could fail for a single body
-    /// pass and the closure then yielded NO content: a title-less all-white
-    /// page that the user could not get out of (reported as
-    /// "储存目的地里的路径点击是一片空白"). The same destination opened fine
-    /// from the add-destination sheet because that path passes the value
-    /// straight in. This is the defect already fixed for the provider row
-    /// under [T-swipe-edit-white-screen].
-    ///
-    /// Both payload types are `Equatable`, so the value can be captured once
-    /// at tap time and no `if` is needed in the destination — there is no
-    /// branch left that can produce an empty screen.
-    @State private var openedRemote: RcloneRemoteStore.Remote?
-    /// Folder destination whose detail screen should be pushed — see above.
-    /// Also holds the VALUE, for the same reason.
-    @State private var openedFolder: MountedFolderEntry?
-
     /// [T-backup-device-name-setting] Working copy of the user's device name.
     ///
     /// Held in @State and committed on change rather than bound straight to
@@ -528,23 +493,6 @@ struct BackupSettingsView: View {
             // time this screen appears (and after a relaunch).
             RcloneRemoteStore.syncToRclone()
         }
-        // Destination rows push their details through these value-driven links
-        // rather than wrapping the row in a visible NavigationLink, which would
-        // draw a disclosure chevron immediately left of the row's toggle.
-        //
-        // [T-backup-destination-white-screen] The payload is captured at tap
-        // time and handed to the destination, so the push can never resolve to
-        // an empty screen. See the note on `openedRemote` above.
-        .swipeEditDestination(item: $openedRemote) { remote in
-            BackupDestinationDetailView(target: .remote(remote)) {
-                remotes = RcloneRemoteStore.remotes
-            }
-        }
-        .swipeEditDestination(item: $openedFolder) { folder in
-            BackupDestinationDetailView(target: .folder(folder)) {
-                destinationIds = BackupDestinations.selectedIds
-            }
-        }
         .sheet(isPresented: $showAddDestination) {
             BackupDestinationPicker {
                 destinationIds = BackupDestinations.selectedIds
@@ -830,25 +778,35 @@ struct BackupSettingsView: View {
                 // chevron needs to mean that is the trailing edge, and the
                 // switch already owns it.
                 //
-                // The row is still tappable: navigation moves to an explicit
-                // hidden link driven by state, so the label area pushes the
-                // detail view and the switch keeps its own hit area.
                 HStack(spacing: 12) {
-                    Image(systemName: CompatSymbol.resolve(RcloneBackendCatalog.backend(for: r.backend)?.icon
-                          ?? "externaldrive.connected.to.line.below"))
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundColor(.primary)
-                        .frame(width: 28, height: 28)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(r.name)
-                        Text("\(r.backend.uppercased()) · /\(r.path)")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
+                    // iOS 16 的 NavigationStack 直接承载可见目标；目标值
+                    // 在点击时由闭包捕获，避免动态列表重算时丢失路径。
+                    NavigationLink {
+                        BackupDestinationDetailView(target: .remote(r)) {
+                            remotes = RcloneRemoteStore.remotes
+                        }
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: CompatSymbol.resolve(RcloneBackendCatalog.backend(for: r.backend)?.icon
+                                  ?? "externaldrive.connected.to.line.below"))
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundColor(.primary)
+                                .frame(width: 28, height: 28)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(r.name)
+                                Text("\(r.backend.uppercased()) · /\(r.path)")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
+                        }
                     }
-                    // Claims the gap between the text and the switch, so the
-                    // whole left side of the row opens the details.
-                    Spacer(minLength: 8)
-                        .contentShape(Rectangle())
+                    // The link takes the flexible space and the switch keeps the
+                    // trailing edge. Same shape as the session Memory rows
+                    // (`SessionMemoryView`): a sibling NavigationLink + Toggle,
+                    // never a Toggle nested inside the link's label — so tapping
+                    // the switch can only flip the switch and cannot push the
+                    // detail screen.
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     Toggle(AppLocalized(""), isOn: Binding(
                         get: { r.enabled },
                         set: { on in
@@ -859,8 +817,6 @@ struct BackupSettingsView: View {
                     .labelsHidden()
                     .fixedSize()
                 }
-                .contentShape(Rectangle())
-                .onTapGesture { openedRemote = r }
                 .compatSwipeActions(edge: .trailing) {
 
                     CompatSwipeAction(AppLocalized("Remove"), systemImage: CompatSymbol.resolve("trash"), role: .destructive) {
@@ -887,28 +843,35 @@ struct BackupSettingsView: View {
                 // Same badge treatment as the category rows above, so the two
                 // lists read as one screen rather than two styles.
                 ForEach(eligible) { folder in
-                    // Same shape as the server rows above — no NavigationLink
-                    // inside the Toggle, so no chevron pinched against the
-                    // switch.
                     HStack(spacing: 12) {
-                        Image(systemName: CompatSymbol.resolve("folder.fill"))
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundColor(.primary)
-                            .frame(width: 28, height: 28)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(folder.name)
-                            Text(folder.sourceDisplayName)
-                                .font(.caption)
-                                .foregroundColor(.secondary)
+                        // 文件夹同样使用可见 NavigationLink；Toggle 独立在
+                        // 链接外，点击开关不会触发导航。
+                        NavigationLink {
+                            BackupDestinationDetailView(target: .folder(folder)) {
+                                destinationIds = BackupDestinations.selectedIds
+                            }
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: CompatSymbol.resolve("folder.fill"))
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundColor(.primary)
+                                    .frame(width: 28, height: 28)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(folder.name)
+                                    Text(folder.sourceDisplayName)
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                }
+                            }
                         }
-                        Spacer(minLength: 8)
-                            .contentShape(Rectangle())
+                        // Same sibling layout as the server rows above: the link
+                        // flexes, the switch owns the trailing edge, and the
+                        // switch is outside the link so it cannot navigate.
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         Toggle(AppLocalized(""), isOn: destinationBinding(for: folder))
                             .labelsHidden()
                             .fixedSize()
                     }
-                    .contentShape(Rectangle())
-                    .onTapGesture { openedFolder = folder }
                     .compatSwipeActions(edge: .trailing) {
                         // Removes it from THIS list only. The underlying mount
                         // survives, because the user may also have added it for

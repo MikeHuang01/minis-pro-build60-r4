@@ -43,29 +43,69 @@ check("the visible control toggles the existing master preference",
 // [T-background-voice-prefetch] The catalog is still primed while Permissions
 // is visible, but navigation no longer WAITS for it.
 //
-// [T-settings-row-white-screen] Seventh device pass: the old flow armed a
-// hidden `NavigationLink(isActive: $showBackgroundSettings)` whose destination
-// re-read that same flag, and the row only navigated once the voice catalog had
-// loaded. On the device that produced two visible defects — a blank extra row
-// under "Background" (the hidden link was a List row of its own) and an
-// all-white pushed screen (the `isEnabled` flag and the destination's own read
-// of it disagreed for one pass, so the closure yielded `EmptyView`).
+// [T-settings-row-white-screen] Eighth device pass. Two earlier attempts at
+// this push both failed ON A DEVICE (iOS 16.0.2, Settings hosted in a
+// `NavigationStack(path:)`):
 //
-// The row is now a plain Button that captures a value and the push is
-// value-driven; the subpage renders its own "Loading…" state for the voice
-// section, so navigation never depends on the catalog. The prefetch itself is
-// unchanged and still starts from this page.
+//   1. an `isActive:`-driven `NavigationLink` whose destination re-read the
+//      same flag re-produced a blank extra List row (the hidden link was a
+//      row of its own) and, when the flag and the destination disagreed for one
+//      pass, an all-white pushed screen (the closure yielded `EmptyView`);
+//   2. a hidden, `swipeEditDestination`-driven link — still a programmatic push
+//      that drew nothing in the row, so on a real device it read as dead.
+//
+// The row is now a plain VISIBLE `NavigationLink { … } label: { … }`: the
+// `NavigationStack` resolves it natively, the tap target is the row the user
+// actually sees, and there is exactly one destination — so neither the blank
+// extra row nor the collapsing-to-nothing white page can happen. The subpage
+// renders its own "Loading…" state for the voice section, so navigation never
+// depends on the catalog; the prefetch itself is unchanged and still starts
+// from this page.
 check("Permissions prefetches the voice catalog without gating navigation on it",
       permissions.contains("voiceCatalog.prefetchIfNeeded()")
-      && permissions.contains("backgroundPage = .background")
       && !permissions.contains("pendingBackgroundNavigation")
       && !permissions.contains("NavigationLink(isActive"))
-check("the Background subpage is pushed by value, not by re-read state",
-      permissions.contains("swipeEditDestination(item: $backgroundPage)")
-      && permissions.contains("EnhancedBackgroundSettingsView()"))
+check("the Background row is a VISIBLE NavigationLink to the enhanced subpage",
+      permissions.contains("NavigationLink {")
+      && permissions.components(separatedBy: "EnhancedBackgroundSettingsView()").count - 1 == 1
+      && !permissions.contains("NavigationLink(destination:"))
+check("no hidden programmatic-push plumbing survives on the Background row",
+      !permissions.contains("swipeEditDestination")
+      && !permissions.contains("backgroundPage"))
+check("the Background row cannot render an empty/hidden target or a blank extra row",
+      !permissions.contains("EmptyView()")
+      && !permissions.contains(".frame(width: 0, height: 0)")
+      && !permissions.contains(".opacity(0)")
+      && !permissions.contains(".hidden()"))
+check("the Background row does not draw a second chevron over the native one",
+      !permissions.contains("chevron.right"))
 check("the Background row restores the original r2 bare icon",
       permissions.contains("SettingsRowIcon(symbol: \"location.circle.fill\", classic: true)")
       && !permissions.contains("settingsIconChrome(Color(UIColor.systemIndigo)"))
+
+// [T-backup-destination-white-screen] Ninth device pass: "储存目的地 → 已保存目的地"
+// still went all-white. The push had been the round-7 hidden, state-driven
+// link, whose destination re-looked-up `RcloneRemoteStore.remotes` /
+// `BackupDestinations.eligibleFolders` — both DYNAMIC filters — so a single
+// miss yielded an `EmptyView` and a real, title-less white screen. The rows
+// are now visible `NavigationLink`s that capture the destination VALUE in the
+// link itself, with the enable/disable `Toggle` as a SIBLING of the link (never
+// inside its label) so the switch keeps its own tap target and cannot navigate.
+let backup = source("Views/Settings/BackupSettingsView.swift")
+check("Backup server rows push a visible NavigationLink to the destination value",
+      backup.contains("BackupDestinationDetailView(target: .remote("))
+check("Backup folder rows push a visible NavigationLink to the destination value",
+      backup.contains("BackupDestinationDetailView(target: .folder("))
+check("Backup uses no eager NavigationLink(destination:)",
+      !backup.contains("NavigationLink(destination:"))
+check("no id-then-relookup / hidden-push state survives on the Backup rows",
+      !backup.contains("openedRemote")
+      && !backup.contains("openedFolder")
+      && !backup.contains("swipeEditDestination"))
+check("Backup rows cannot render an empty/hidden target or a blank extra row",
+      !backup.contains("EmptyView()")
+      && !backup.contains(".frame(width: 0, height: 0)")
+      && !backup.contains("NavigationLink(isActive"))
 check("system speech voices are queried only by the detached catalog loader",
       background.contains("Task.detached(priority: .utility)")
       && background.contains("AVSpeechSynthesisVoice.speechVoices()")
