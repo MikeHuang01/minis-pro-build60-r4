@@ -190,7 +190,13 @@ check("runtime JIT is reachable from Settings › Tools, exactly once",
 check("the section reuses the existing attach sheet instead of a second flow",
       section.contains("JITSetupSheet(attached: $debuggerAttached)"))
 check("the section does not claim platform-application is sufficient",
-      section.contains("Signature") && section.contains("platform-application \\(facts.platformApplication ? \"✓\" : \"✗\")"))
+      // Spelling moved in the seventh pass: the two marks are computed into
+      // locals so the whole diagnostic renders as ONE caption2 line instead of
+      // two stacked label/value rows. The requirement is unchanged — both facts
+      // must still be rendered, each with its own ✓/✗.
+      section.contains("let signatureLabel = AppLocalized(\"Signature\")")
+      && section.contains("let applicationMark = facts.platformApplication ? \"✓\" : \"✗\"")
+      && section.contains("\": platform-application \" + applicationMark + \" no-sandbox \" + sandboxMark"))
 check("the section renders a single self-contained Section",
       section.contains("var body: some View {\n        Section {")
       && section.contains("} header: {")

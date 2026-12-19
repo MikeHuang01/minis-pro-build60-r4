@@ -305080,30 +305080,7 @@
         }
       }
     },
-    "Runtime JIT gives iSH’s ARM64 translator executable memory so it can translate Linux code as it runs" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Runtime JIT gives iSH’s ARM64 translator executable memory so it can translate Linux code as it runs"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "运行时 JIT 给 iSH 的 ARM64 翻译器可执行内存，让它能边运行边把 Linux 代码翻译成芯片指令。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "運行時 JIT 給 iSH 的 ARM64 翻譯器可執行內存，讓它能邊執行邊把 Linux 代碼翻譯成芯片指令。"
-          }
-        }
-      }
-    },
-    "Files import verifies the pinned kit’s SHA-256; direct HTTPS download is available in Advanced." : {
+        "Files import verifies the pinned kit’s SHA-256; direct HTTPS download is available in Advanced." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
@@ -305122,6 +305099,52 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "從「文件」匯入會校驗固定版工具包的 SHA-256；直連 HTTPS 下載在「進階」裡。"
+          }
+        }
+      }
+    },
+    "Runtime JIT gives iSH’s ARM64 translator executable memory so it can translate Linux code as it runs." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Runtime JIT gives iSH’s ARM64 translator executable memory so it can translate Linux code as it runs."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "运行时 JIT 给 iSH 的 ARM64 翻译器可执行内存，让它能边运行边把 Linux 代码翻译成芯片指令。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "運行時 JIT 給 iSH 的 ARM64 翻譯器可執行內存，讓它能邊執行邊把 Linux 代碼翻譯成芯片指令。"
+          }
+        }
+      }
+    },
+    "Runtime JIT is independent of AOJIT; AOJIT keeps its own switch." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Runtime JIT is independent of AOJIT; AOJIT keeps its own switch."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "运行时 JIT 与 AOJIT 互相独立：AOJIT 保留自己的开关。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "運行時 JIT 與 AOJIT 互相獨立：AOJIT 保留自己的開關。"
           }
         }
       }

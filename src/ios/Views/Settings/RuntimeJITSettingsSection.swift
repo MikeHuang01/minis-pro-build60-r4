@@ -57,6 +57,12 @@ struct RuntimeJITSettingsSection: View {
             }
             .font(.footnote)
 
+        } header: {
+            // Kept: the header is what anchors this card when it is dropped
+            // into the Tools list after "Linux Acceleration". It names the
+            // group; the row label names the switch. Same key on purpose.
+            Text(AppLocalized("Runtime JIT"))
+                .textCase(nil)
         } footer: {
             VStack(alignment: .leading, spacing: 5) {
                 Text(AppLocalized("Runtime JIT gives iSH’s ARM64 translator executable memory so it can translate Linux code as it runs."))
@@ -85,6 +91,16 @@ struct RuntimeJITSettingsSection: View {
                         .foregroundColor(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+
+                // [T-aojit-independence] One short line, not the long comparison
+                // this used to carry: the user asked for a plain explanation of
+                // what JIT IS, and the old paragraph explained an internal
+                // relationship instead. AOJIT still keeps its own switch, which
+                // is the only fact a user needs from here.
+                Text(AppLocalized("Runtime JIT is independent of AOJIT; AOJIT keeps its own switch."))
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 // The debugger route is the only one Minis cannot confirm
                 // ahead of time: whether StikDebug answers the handshake is
