@@ -192,7 +192,6 @@ check("dependency plan installs the same-series package and its new dependency i
         && dependencyOutput.contains("AOJIT-INSTALLED python3=3.12.16-r0")
         && dependencyDB.contains("P:ca-certificates")
         && dependencyDB.contains("P:python3"))
-let driftRoot = try freshRoot("drift-root")
 // [T-aojit-auto-compatible] A same-series build no longer splits into
 // preview→approve, so drift cannot be staged by running twice: the first call
 // now installs, and the second would stop at "already installed" (21) before it
