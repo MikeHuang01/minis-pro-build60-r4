@@ -172,7 +172,9 @@ check("RootHide Documents removal exists but stays inside the verified plan",
         && !view.contains("removeLegacyRootHideMinisDev")
         && !view.contains("removeHiddenRootHideMinisDev")
         && view.contains("case .installed, .legacy, .conflict, .unavailable: return true")
-        && view.contains("minisDevHasHiddenManaged || viewModel.minisDevHasLegacyRootHideCopy"))
+        // R8：重复的橙色提示已从 minisDevDetails 去重，统一由 minisDevNotice
+        // 展示；断言跟随真实展示点，仍要求 read-only/legacy 状态进入同一提示。
+        && view.contains("if minisDevHasHiddenManaged || minisDevHasLegacyRootHideCopy {"))
 check("outer environment ZIP import extracts exactly one MinisDevOfflineKit.tar.gz",
        rootfs.contains("static func prepareImportedArchive(from sourceURL: URL, to destinationURL: URL)")
        && rootfs.contains("matches.count == 1")
