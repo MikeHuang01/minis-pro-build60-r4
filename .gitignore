@@ -14,6 +14,12 @@ captures/
 .cxx/
 *.aab
 *.apk
+# [T-aojit-restore-bundled] …except the signed packages the AOJIT restore path
+# ships. `restore.sh` looks for them next to itself and exits 10 when one is
+# missing, so ignoring them silently produced releases whose "Restore bundled
+# …" button could never work. Order matters: the whitelist must come AFTER the
+# rule that excludes them.
+!src/ios/AOJITRestore/*.apk
 output-metadata.json
 
 # IntelliJ

@@ -304987,7 +304987,145 @@
     "Replace the managed environment with kit %@" : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Replace the managed environment with kit %@"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"用套件 %@ 替换受管理的环境"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"以套件 %@ 替換受管理的環境"}}}},
     "previous model" : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"previous model"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"先前的模型"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"先前的模型"}}}},
     "Retry sub agent" : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Retry sub agent"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"重试子代理"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"重試子代理"}}}},
-    "Remove RootFS MinisDev Copy" : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Remove RootFS MinisDev Copy"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"移除 RootFS MinisDev 副本"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"移除 RootFS MinisDev 副本"}}}}
+    "Remove RootFS MinisDev Copy" : {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Remove RootFS MinisDev Copy"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"移除 RootFS MinisDev 副本"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"移除 RootFS MinisDev 副本"}}}},
+    "The Shell Container could not start: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The Shell Container could not start: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shell 容器无法启动：%@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shell 容器無法啟動：%@"
+          }
+        }
+      }
+    },
+    "Starting the Shell Container…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Starting the Shell Container…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在启动 Shell 容器…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在啟動 Shell 容器…"
+          }
+        }
+      }
+    },
+    "This build does not include the bundled packages, so the recorded build cannot be restored here. Use Fix above to install from the repository." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This build does not include the bundled packages, so the recorded build cannot be restored here. Use Fix above to install from the repository."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个版本没有内置这些软件包，因此无法在这里恢复录制时的版本。请用上方的“修复”从软件源安装。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個版本沒有內建這些軟體套件，因此無法在這裡還原錄製時的版本。請用上方的「修復」從軟體源安裝。"
+          }
+        }
+      }
+    },
+    "This build does not include the bundled packages for %@, so it cannot restore them. Use “Fix” above to install from the repository instead." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This build does not include the bundled packages for %@, so it cannot restore them. Use “Fix” above to install from the repository instead."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个版本没有内置 %@ 的软件包，因此无法恢复。请改用上方的“修复”从软件源安装。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個版本沒有內建 %@ 的軟體套件，因此無法還原。請改用上方的「修復」從軟體源安裝。"
+          }
+        }
+      }
+    },
+    "Runtime JIT gives iSH’s ARM64 translator executable memory so it can translate Linux code as it runs" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Runtime JIT gives iSH’s ARM64 translator executable memory so it can translate Linux code as it runs"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "运行时 JIT 给 iSH 的 ARM64 翻译器可执行内存，让它能边运行边把 Linux 代码翻译成芯片指令。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "運行時 JIT 給 iSH 的 ARM64 翻譯器可執行內存，讓它能邊執行邊把 Linux 代碼翻譯成芯片指令。"
+          }
+        }
+      }
+    },
+    "Files import verifies the pinned kit’s SHA-256; direct HTTPS download is available in Advanced." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Files import verifies the pinned kit’s SHA-256; direct HTTPS download is available in Advanced."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从“文件”导入会校验固定版工具包的 SHA-256；直连 HTTPS 下载在“高级”里。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "從「文件」匯入會校驗固定版工具包的 SHA-256；直連 HTTPS 下載在「進階」裡。"
+          }
+        }
+      }
+    }
   },
   "version" : "1.0"
 }

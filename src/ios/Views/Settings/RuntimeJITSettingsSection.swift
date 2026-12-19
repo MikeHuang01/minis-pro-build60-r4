@@ -6,27 +6,8 @@
 //  existing "ARM64 translator" engine mode, the route it would use, the reason
 //  when this device has none, and the one action that changes it.
 //
-//  [T-rootfs-ui-jit-card] Layout, second device pass:
-//
-//  The first version put the whole status SENTENCE in the trailing column of
-//  the title row:
-//
-//      HStack { Text("JIT"); Spacer(); Text(statusTitle) }
-//
-//  On a phone that column is ~40% of the row, so "On — the ARM64 translator
-//  runs guest code" wrapped into four short lines of green text squeezed next
-//  to the title, the signature diagnostics were pushed to the right edge the
-//  same way, and "Stop Using Runtime JIT" was painted full-row red even though
-//  turning JIT off destroys nothing. What the card shows now, in order:
-//
-//    1. a compact title row: name + one SHORT state badge (On / Next launch /
-//       Unavailable / Off) — never a sentence there;
-//    2. the state explanation as its own full-width, left-aligned, secondary
-//       line, so it wraps like normal prose under the title;
-//    3. route and signature as left-aligned label / value pairs (a diagnostic,
-//       not a right-aligned value column);
-//    4. one neutral action row, in the normal accent colour and one step down
-//       in weight, because none of the three actions deletes anything.
+//  [T-rootfs-ui-jit-card] Keep the visible controls compact: a toggle, a short
+//  status value and always-visible explanatory / diagnostic footer copy.
 //
 //  This view is SELF-CONTAINED on purpose. It renders exactly one `Section`, so
 //  the host settings page only has to place `RuntimeJITSettingsSection()` once
@@ -57,7 +38,6 @@ struct RuntimeJITSettingsSection: View {
     /// `JITSetupSheet`'s binding: whether a debugger is attached right now.
     @State private var debuggerAttached: Bool?
     @State private var showSetup = false
-    @State private var showDiagnostics = false
 
     var body: some View {
         Section {
@@ -73,52 +53,49 @@ struct RuntimeJITSettingsSection: View {
                 Text(statusSummary)
                     .foregroundColor(facts.map { statusColor(for: $0) } ?? .secondary)
                     .multilineTextAlignment(.trailing)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(1)
             }
+            .font(.footnote)
 
-            if isProbing && facts == nil {
-                HStack(spacing: 6) {
-                    ProgressView().compatControlSize(.mini)
-                    Text(AppLocalized("Checking this device…"))
+        } footer: {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(AppLocalized("Runtime JIT gives iSH’s ARM64 translator executable memory so it can translate Linux code as it runs."))
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if let detail = statusDetail {
+                    Text(detail)
                         .font(.caption2)
                         .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-            }
 
-            DisclosureGroup(isExpanded: $showDiagnostics) {
-                VStack(alignment: .leading, spacing: 6) {
-                    if let detail = statusDetail {
-                        Text(detail)
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    if let facts, let route = resolvedRoute {
-                        factRow(AppLocalized("Route"), RuntimeJITCapability.title(for: route))
-                    }
-                    if let facts {
-                        factRow(AppLocalized("Signature"),
-                                "platform-application \(facts.platformApplication ? "✓" : "✗")  ·  no-sandbox \(facts.noSandbox ? "✓" : "✗")",
-                                monospaced: true)
-                    }
+                if let facts {
+                    let route = resolvedRoute.map { RuntimeJITCapability.title(for: $0) }
+                        ?? AppLocalized("Unavailable")
+                    let routeLabel = AppLocalized("Route")
+                    let signatureLabel = AppLocalized("Signature")
+                    let applicationMark = facts.platformApplication ? "✓" : "✗"
+                    let sandboxMark = facts.noSandbox ? "✓" : "✗"
+                    let diagnostic = routeLabel + ": " + route + " · " + signatureLabel
+                        + ": platform-application " + applicationMark + " no-sandbox " + sandboxMark
+                    Text(diagnostic)
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-            } label: {
-                Text(AppLocalized("JIT details"))
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-            }
-        } header: {
-            Text(AppLocalized("Runtime JIT"))
-        } footer: {
-            VStack(alignment: .leading, spacing: 6) {
+
                 // The debugger route is the only one Minis cannot confirm
                 // ahead of time: whether StikDebug answers the handshake is
                 // known at launch, not now. Say so instead of promising that
                 // the next launch will definitely be faster.
                 if let facts, case .pendingLaunch(.debugger) = RuntimeJITCapability.modeState(facts) {
                     Text(AppLocalized("If the debugger does not answer at launch, Minis keeps this setting but runs on the gadget engine."))
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Text(AppLocalized("Runtime JIT is independent of AOJIT: AOJIT runs the AOT images linked into the app, runtime JIT hands the emulator executable memory for blocks it compiles as it runs. AOJIT keeps its own switch."))
             }
         }
         .compatTask {
@@ -229,23 +206,16 @@ struct RuntimeJITSettingsSection: View {
 
     // MARK: - Presentation helpers
 
-    /// Short human-readable status stays in the primary visual hierarchy;
-    /// detailed reasons and route/signature diagnostics are folded below.
+    /// A compact status value stays beside the label; details live in footer.
     private var statusSummary: String {
         guard let facts else {
             return isProbing ? AppLocalized("Checking…") : AppLocalized("Status unavailable")
         }
-        switch RuntimeJITCapability.modeState(facts) {
-        case .active(.debugger): return AppLocalized("Enabled (debugger connected)")
-        case .active(.selfMap): return AppLocalized("Enabled")
-        case .pendingLaunch: return AppLocalized("Takes effect next launch")
-        case .requestedUnavailable: return AppLocalized("Enabled, but executable memory is unavailable")
-        case .off: return AppLocalized("Disabled")
-        }
+        return RuntimeJITCapability.badge(for: RuntimeJITCapability.modeState(facts))
     }
 
-    /// The full-width explanation of what the badge means right now, or nil
-    /// while the first probe is still running (the spinner says that).
+    /// The full-width caption explaining the current state, or nil while the
+    /// first probe is still running.
     private var statusDetail: String? {
         guard let facts else {
             return isProbing
@@ -289,24 +259,6 @@ struct RuntimeJITSettingsSection: View {
         }
     }
 
-    /// Label above value, both left aligned: the same shape the rest of the
-    /// app's diagnostic rows use, so nothing has to be read across the row.
-    private func factRow(_ label: String, _ value: String, monospaced: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(label)
-                .font(.caption2)
-                .foregroundColor(.secondary)
-            Group {
-                if monospaced {
-                    Text(value).font(.system(.caption2, design: .monospaced))
-                } else {
-                    Text(value).font(.caption)
-                }
-            }
-            .foregroundColor(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-        }
-    }
 }
 
 /// What one probe pass collects, gathered off the main thread.

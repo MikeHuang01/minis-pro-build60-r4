@@ -57,6 +57,7 @@
 		AA26CCBC2F324FE400AECF2D /* FileBrowserView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA26CCBB2F324FE400AECF2D /* FileBrowserView.swift */; };
 		AA26CCBE2F31080100AECF2D /* RootfsManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA26CCBF2F31080100AECF2D /* RootfsManager.swift */; };
 		E5KBTHREAD00000000000001 /* KernelBootThread.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5KBTHREAD00000000000002 /* KernelBootThread.swift */; };
+		E5KAUTOBOOT00000000000001 /* KernelAutoBoot.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5KAUTOBOOT00000000000002 /* KernelAutoBoot.swift */; };
 		AA26CCC12F31090000AECF2D /* SystemConfiguration.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AA26CCC22F31090000AECF2D /* SystemConfiguration.framework */; };
 		AA26CCC32F31090100AECF2D /* libresolv.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = AA26CCC42F31090100AECF2D /* libresolv.tbd */; };
 		AA71B0222F44BEB200A28A5E /* Launch Screen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = AA71B0212F44BEB200A28A5E /* Launch Screen.storyboard */; };
@@ -847,6 +848,7 @@
 		AA26CCBD2F31080100AECF2D /* ISHTerminalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ISHTerminalView.swift; sourceTree = "<group>"; };
 		AA26CCBF2F31080100AECF2D /* RootfsManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootfsManager.swift; sourceTree = "<group>"; };
 		E5KBTHREAD00000000000002 /* KernelBootThread.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KernelBootThread.swift; sourceTree = "<group>"; };
+		E5KAUTOBOOT00000000000002 /* KernelAutoBoot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KernelAutoBoot.swift; sourceTree = "<group>"; };
 		AA26CCC02F31080100AECF2D /* ISHKernel.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ISHKernel.h; sourceTree = "<group>"; };
 		AA26CCC22F31090000AECF2D /* SystemConfiguration.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SystemConfiguration.framework; path = System/Library/Frameworks/SystemConfiguration.framework; sourceTree = SDKROOT; };
 		AA26CCC42F31090100AECF2D /* libresolv.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libresolv.tbd; path = usr/lib/libresolv.tbd; sourceTree = SDKROOT; };
@@ -2010,6 +2012,7 @@
 				E55000012 /* ISHShellExecutor.m */,
 				AA26CCBF2F31080100AECF2D /* RootfsManager.swift */,
 				E5KBTHREAD00000000000002 /* KernelBootThread.swift */,
+				E5KAUTOBOOT00000000000002 /* KernelAutoBoot.swift */,
 				AA26CCB62F31067900AECF2D /* alpine-rootfs.zip */,
 				AA0838D32F3B941A00049557 /* RootfsPatch.bundle */,
 			);
@@ -3204,6 +3207,7 @@
 				AA26CCBC2F324FE400AECF2D /* FileBrowserView.swift in Sources */,
 				AA26CCBE2F31080100AECF2D /* RootfsManager.swift in Sources */,
 				E5KBTHREAD00000000000001 /* KernelBootThread.swift in Sources */,
+				E5KAUTOBOOT00000000000001 /* KernelAutoBoot.swift in Sources */,
 				E51000001 /* MinisApp.swift in Sources */,
 				E5FPBH02 /* FileProviderBootHealth.swift in Sources */,
 				E5QA0001 /* QuickActionRouter.swift in Sources */,

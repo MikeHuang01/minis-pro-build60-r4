@@ -417,10 +417,9 @@ struct RootfsManagementView: View {
     // device where they did not the whole action area looked broken and
     // answered no tap at all.
     //
-    // Now: one status line, ONE diagnostic summary that is not copied to a
-    // second place, an action area that stays interactive and answers a
-    // blocked tap with the reason, and the long reference details folded into
-    // "Advanced". Only an operation in flight disables the controls.
+    // Now: one compact status line, Files as the primary action, and URL
+    // download / destructive actions in the collapsed Advanced group. Any
+    // maintenance prerequisite and diagnostics stay in the small footer.
 
     private var minisDevSection: some View {
         // [T-minisdev-header-casing] "MinisDev环境构建" keeps the product's own
@@ -429,35 +428,36 @@ struct RootfsManagementView: View {
         // the supported opt-out and matches the other headers in the app that
         // pin their case (ContentView+SectionHeaders, ModelPicker).
         Section(header: Text(LKey("MinisDev Build Environment")).textCase(nil),
-                footer: VStack(alignment: .leading, spacing: 6) {
-                     Text(AppLocalized("Imports environment.zip or MinisDevOfflineKit.tar.gz from Files. A ZIP is searched for the unique pinned kit archive; its SHA-256 is verified before deployment. The canonical build environment is Linux /root/MinisDev in this RootFS. A verified legacy RootHide Documents copy is detected to avoid duplicate deployment. RootFS Reset deletes the canonical copy; keep the original archive outside RootFS. The included SDK is for personal use; do not upload it publicly."))
-                }, content: {
-                    minisDevStatusRow
-
-                    if let notice = viewModel.minisDevNotice {
+                footer: VStack(alignment: .leading, spacing: 5) {
+                    if let notice = viewModel.minisDevNotice,
+                       !(minisDevNeedsColdLaunch && notice.message == AppLocalized("To deploy or remove this environment, relaunch Minis and open Rootfs Management before opening a chat; the Linux RootFS is already mounted in this process.")) {
                         Text(notice.message)
-                            .font(.caption)
+                            .font(.caption2)
                             .foregroundColor(notice.tone.color)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-
-                    if let archiveName = viewModel.minisDevArchiveName {
-                        Text(String(format: AppLocalized("Selected: %@"), archiveName))
-                            .font(.caption2)
-                            .foregroundColor(.secondary)
-                            .lineLimit(2)
-                    }
-
-                    // Actions. A prerequisite that does not hold is answered by
-                    // the tap (the notice line above, plus a toast), never by a
-                    // control that looks dead and says nothing.
-                    //
-                    // [T-minisdev-cold-launch-shortcut] The one prerequisite a
-                    // tap cannot satisfy is the mounted kernel. Rather than
-                    // only refusing, offer the step that actually gets there.
                     if minisDevNeedsColdLaunch {
-                        Button {
-                            armMinisDevColdLaunch()
+                        Text(AppLocalized("To deploy or remove this environment, relaunch Minis and open Rootfs Management before opening a chat; the Linux RootFS is already mounted in this process."))
+                            .font(.caption2)
+                            .foregroundColor(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Text(AppLocalized("Choose environment.zip or the inner MinisDevOfflineKit.tar.gz file."))
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(AppLocalized("Files import verifies the pinned kit’s SHA-256; direct HTTPS download is available in Advanced."))
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }, content: {
+                     minisDevStatusRow
+
+                     // When Linux is already mounted, make the real first step
+                     // explicit before offering the file picker.
+                     if minisDevNeedsColdLaunch {
+                         Button {
+                             armMinisDevColdLaunch()
                         } label: {
                             Label(AppLocalized("Prepare Maintenance Launch for MinisDev"),
                                   systemImage: CompatSymbol.resolve("clock.arrow.circlepath"))
@@ -470,76 +470,89 @@ struct RootfsManagementView: View {
                     } label: {
                         Label(AppLocalized("Choose MinisDevOfflineKit.tar.gz from Files"),
                               systemImage: CompatSymbol.resolve("doc.badge.arrow.up"))
-                    }
-                    .disabled(minisDevControlsDisabled)
+                     }
+                     .disabled(minisDevControlsDisabled)
 
-                    minisDevURLField
+                     DisclosureGroup(isExpanded: $showMinisDevDetails) {
+                         minisDevURLField
+                         Button {
+                             viewModel.downloadMinisDevFromURL()
+                         } label: {
+                             Label(AppLocalized("Download and Deploy"),
+                                   systemImage: CompatSymbol.resolve("arrow.down.circle"))
+                         }
+                         .disabled(minisDevControlsDisabled)
 
-                    Button {
-                        viewModel.downloadMinisDevFromURL()
-                    } label: {
-                        Label(AppLocalized("Download and Deploy"),
-                              systemImage: CompatSymbol.resolve("arrow.down.circle"))
-                    }
-                    .disabled(minisDevControlsDisabled)
+                         if viewModel.minisDevIsManaged {
+                             CompatRoleButton(.destructive) {
+                                 beginMinisDevRemoval()
+                             } label: {
+                                 Label(AppLocalized(Compat14LocalizationValue(viewModel.hasAnyRootHideMinisDevCopy ? "Remove RootFS MinisDev Copy" : "Remove MinisDev Environment")),
+                                       systemImage: CompatSymbol.resolve("trash"))
+                             }
+                             .disabled(minisDevControlsDisabled)
+                         }
 
-                    if viewModel.minisDevIsManaged {
-                        CompatRoleButton(.destructive) {
-                            beginMinisDevRemoval()
-                        } label: {
-                            Label(AppLocalized(Compat14LocalizationValue(viewModel.hasAnyRootHideMinisDevCopy ? "Remove RootFS MinisDev Copy" : "Remove MinisDev Environment")),
-                                  systemImage: CompatSymbol.resolve("trash"))
-                        }
-                        .disabled(minisDevControlsDisabled)
-                    }
+                         // RootHide-copy removal is destructive, so keep it
+                         // grouped with the other advanced controls.
+                         if viewModel.minisDevRootHideRemovalPlan != nil {
+                             CompatRoleButton(.destructive) {
+                                 viewModel.showRootHideRemovalConfirmation = true
+                             } label: {
+                                 Label(AppLocalized(viewModel.minisDevHasLegacyRootHideCopy
+                                                    ? "Remove Legacy RootHide Documents Copy"
+                                                    : "Remove RootHide Documents Copy"),
+                                       systemImage: CompatSymbol.resolve("trash.slash"))
+                             }
+                             .disabled(viewModel.isProcessing || viewModel.isMinisDevOperation)
+                         }
+                         minisDevDetails
+                     } label: {
+                         Text(AppLocalized("Advanced"))
+                             .font(.footnote)
+                     }
 
-                    // [T-minisdev-roothide-removal] The old RootHide deployment
-                    // is an obstacle to deploying into this RootFS, so the way
-                    // past it belongs here — next to the deploy actions, not
-                    // buried in "Advanced". It is offered only when a scan
-                    // produced a verified removal plan.
-                    if viewModel.minisDevRootHideRemovalPlan != nil {
-                        CompatRoleButton(.destructive) {
-                            viewModel.showRootHideRemovalConfirmation = true
-                        } label: {
-                            Label(AppLocalized(viewModel.minisDevHasLegacyRootHideCopy
-                                               ? "Remove Legacy RootHide Documents Copy"
-                                               : "Remove RootHide Documents Copy"),
-                                  systemImage: CompatSymbol.resolve("trash.slash"))
-                        }
-                        .disabled(viewModel.isProcessing || viewModel.isMinisDevOperation)
-                    }
-
-                    if viewModel.isMinisDevOperation {
-                        minisDevProgressRow
-                    }
-
-                    DisclosureGroup(isExpanded: $showMinisDevDetails) {
-                        minisDevDetails
-                    } label: {
-                        Text(AppLocalized("Advanced"))
-                            .font(.footnote)
-                    }
-        })
+                     if let archiveName = viewModel.minisDevArchiveName {
+                         Text(String(format: AppLocalized("Selected: %@"), archiveName))
+                             .font(.caption2)
+                             .foregroundColor(.secondary)
+                             .lineLimit(2)
+                     }
+                     if viewModel.isMinisDevOperation {
+                         minisDevProgressRow
+                     }
+         })
     }
 
-    /// The card's one status line: field name above, state underneath, both
-    /// left aligned so a long state wraps like prose instead of fighting a
-    /// trailing column.
+    /// Compact label/value row; exceptional detail stays in the footer.
     private var minisDevStatusRow: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        HStack(alignment: .firstTextBaseline) {
             Text(AppLocalized("Status"))
-                .font(.footnote)
+                .font(.caption2)
+                .foregroundColor(.secondary)
+            Spacer(minLength: 8)
             Text(viewModel.minisDevStateText)
-                .font(.caption)
-                .foregroundColor(viewModel.minisDevIsManaged ? .secondary : .orange)
-                .fixedSize(horizontal: false, vertical: true)
+                .font(.footnote)
+                .foregroundColor(minisDevStatusColor)
+                .lineLimit(1)
+                .truncationMode(.tail)
         }
     }
 
-    /// Deploying from a URL is the alternative to a local archive, so the field
-    /// is always editable and visibly a field (filled, rounded, monospaced);
-    /// only an operation in flight locks it.
+    private var minisDevStatusColor: Color {
+        if viewModel.hasBothMinisDevCopies || viewModel.minisDevHasHiddenConflict
+            || viewModel.minisDevHasLegacyRootHideCopy || !viewModel.isRootHideTargetResolved {
+            return .orange
+        }
+        switch viewModel.minisDevState {
+        case .installed: return .green
+        case .unmanagedConflict, .invalidManaged: return .orange
+        case .absent: return .secondary
+        }
+    }
+
+    /// The direct HTTPS URL remains editable, but is a secondary path inside
+    /// Advanced instead of a disabled-looking placeholder on the main card.
     private var minisDevURLField: some View {
         VStack(alignment: .leading, spacing: 5) {
             // URL is an acronym in every supported language. Keep it verbatim:
@@ -560,6 +573,10 @@ struct RootfsManagementView: View {
                 .compatBackground(Color(UIColor.tertiarySystemFill),
                                   in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .disabled(minisDevControlsDisabled)
+            Text(AppLocalized("Enter a direct HTTPS link to MinisDevOfflineKit.tar.gz."))
+                .font(.caption2)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -589,6 +606,11 @@ struct RootfsManagementView: View {
     /// read-only copy and host-tool notes stay one tap away.
     @ViewBuilder
     private var minisDevDetails: some View {
+        Text(AppLocalized("Imports environment.zip or MinisDevOfflineKit.tar.gz from Files. A ZIP is searched for the unique pinned kit archive; its SHA-256 is verified before deployment. The canonical build environment is Linux /root/MinisDev in this RootFS. A verified legacy RootHide Documents copy is detected to avoid duplicate deployment. RootFS Reset deletes the canonical copy; keep the original archive outside RootFS. The included SDK is for personal use; do not upload it publicly."))
+            .font(.caption2)
+            .foregroundColor(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+
         if viewModel.hasBothMinisDevCopies {
             VStack(alignment: .leading, spacing: 2) {
                 Text(AppLocalized("RootHide Documents"))

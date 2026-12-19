@@ -122,22 +122,27 @@ func freshRoot(_ name: String, world text: String = "busybox\n") throws -> URL {
     return root
 }
 
-func candidateAndInstall(_ package: String, _ pinned: String, _ available: String) throws -> String {
+func autoInstallSameSeries(_ package: String, _ pinned: String, _ available: String) throws -> String {
     let root = try freshRoot("\(package)-root")
-    let (discover, output) = try run(root: root, state: "normal", spec: "\(package)=\(pinned)")
-    check("\(package) exact \(pinned) conflict surfaces candidate \(available)", discover == 26 && output.contains("AOJIT-CANDIDATE \(available)"))
-    let fingerprint = output.split(whereSeparator: \.isNewline).last?.split(separator: " ").last.map(String.init) ?? ""
-    let (install, installed) = try run(root: root, state: "normal", spec: "\(package)=\(pinned)", candidate: available, fingerprint: fingerprint)
+    // [T-aojit-auto-compatible] ONE call. The repository only offers a
+    // same-series build, so the script installs it without a second
+    // confirmation. This used to return exit 26 and leave the install to a
+    // separate approved pass; the user asked for that to go away.
+    let (code, output) = try run(root: root, state: "normal", spec: "\(package)=\(pinned)")
     let db = try String(contentsOf: root.appendingPathComponent("lib/apk/db/installed"), encoding: .utf8)
-    check("\(package)=\(available) approved install uses checksum-named APK cache", install == 0 && installed.contains("AOJIT-INSTALLED \(package)=\(available)") && db.contains("P:\(package)\nV:\(available)"))
-    return fingerprint
+    check("\(package) \(pinned) auto-installs same-series \(available) in one pass",
+          code == 0
+            && output.contains("AOJIT-COMPATIBLE \(package)=\(available)")
+            && output.contains("AOJIT-INSTALLED \(package)=\(available)")
+            && db.contains("P:\(package)\nV:\(available)"))
+    return output
 }
 
 print("▶️ Exact and compatible package scenarios")
-_ = try candidateAndInstall("python3", "3.12.15-r0", "3.12.16-r0")
-_ = try candidateAndInstall("nodejs", "22.23.2-r0", "22.23.5-r0")
-_ = try candidateAndInstall("openssh-client-default", "9.9_p2-r0", "9.9_p2-r1")
-_ = try candidateAndInstall("openssh-client-common", "9.9_p2-r0", "9.9_p2-r1")
+_ = try autoInstallSameSeries("python3", "3.12.15-r0", "3.12.16-r0")
+_ = try autoInstallSameSeries("nodejs", "22.23.2-r0", "22.23.5-r0")
+_ = try autoInstallSameSeries("openssh-client-default", "9.9_p2-r0", "9.9_p2-r1")
+_ = try autoInstallSameSeries("openssh-client-common", "9.9_p2-r0", "9.9_p2-r1")
 for package in ["openssh-client-default", "openssh-client-common"] {
     let crossSeriesRoot = try freshRoot("\(package)-cross-series-root")
     let (crossCode, crossOutput) = try run(root: crossSeriesRoot, state: "normal",
@@ -148,13 +153,16 @@ for package in ["openssh-client-default", "openssh-client-common"] {
             && crossDB == "P:apk-tools\nV:2.14.4-r0\n")
 }
 let missingRoot = try freshRoot("missing-exact-root")
+// [T-aojit-auto-compatible] The exact pin is absent from the index; the
+// repository's only version is in the same major.minor series, so this is also
+// a single pass with no approval step.
 let (missingCode, missingOutput) = try run(root: missingRoot, state: "unpinned", spec: "python3=3.12.15-r0")
-let missingFingerprint = missingOutput.split(whereSeparator: \.isNewline).last?.split(separator: " ").last.map(String.init) ?? ""
-let missingDBBeforeApproval = try String(contentsOf: missingRoot.appendingPathComponent("lib/apk/db/installed"), encoding: .utf8)
-check("missing exact repo version proposes a same-series candidate without modifying the installed DB",
-      missingCode == 26 && missingOutput.contains("AOJIT-CANDIDATE 3.12.16-r0") && missingDBBeforeApproval == "P:apk-tools\nV:2.14.4-r0\n")
-let (missingInstallCode, missingInstallOutput) = try run(root: missingRoot, state: "normal", spec: "python3=3.12.15-r0", candidate: "3.12.16-r0", fingerprint: missingFingerprint)
-check("compatible candidate is installed only after explicit approval and plan fingerprint", missingInstallCode == 0 && missingInstallOutput.contains("AOJIT-INSTALLED python3=3.12.16-r0"))
+let missingDB = try String(contentsOf: missingRoot.appendingPathComponent("lib/apk/db/installed"), encoding: .utf8)
+check("missing exact repo version installs the same-series build directly",
+      missingCode == 0
+        && missingOutput.contains("AOJIT-COMPATIBLE python3=3.12.16-r0")
+        && missingOutput.contains("AOJIT-INSTALLED python3=3.12.16-r0")
+        && missingDB.contains("P:python3\nV:3.12.16-r0"))
 
 print("▶️ Constraint, dependency and concurrent-change protection")
 let installedRoot = try freshRoot("installed-root")
@@ -173,14 +181,23 @@ let lockedRoot = try freshRoot("locked-root", world: "busybox\npython3<3.12.17\n
 let (lockedCode, _) = try run(root: lockedRoot, state: "normal", spec: "python3=3.12.15-r0")
 check("pre-existing world range refuses without mutation", lockedCode == 22)
 let dependentRoot = try freshRoot("dependency-root")
+// [T-aojit-auto-compatible] A plan that pulls in dependencies is still
+// additions-only, so it installs in the same pass; the dependency must land too
+// and the final package map is still verified by the script.
 let (dependencyCode, dependencyOutput) = try run(root: dependentRoot, state: "dependency", spec: "python3=3.12.15-r0")
-check("new dependency is reported in separately confirmed candidate plan", dependencyCode == 26 && dependencyOutput.contains("AOJIT-CANDIDATE 3.12.16-r0 2 "))
-let dependencyFingerprint = dependencyOutput.split(whereSeparator: \.isNewline).last?.split(separator: " ").last.map(String.init) ?? ""
-let (dependencyInstallCode, dependencyInstallOutput) = try run(root: dependentRoot, state: "dependency", spec: "python3=3.12.15-r0", candidate: "3.12.16-r0", fingerprint: dependencyFingerprint)
 let dependencyDB = try String(contentsOf: dependentRoot.appendingPathComponent("lib/apk/db/installed"), encoding: .utf8)
-check("approved dependency plan downloads checksum-named dependencies and verifies both records", dependencyInstallCode == 0 && dependencyInstallOutput.contains("AOJIT-INSTALLED python3=3.12.16-r0") && dependencyDB.contains("P:ca-certificates") && dependencyDB.contains("P:python3"))
+check("dependency plan installs the same-series package and its new dependency in one pass",
+      dependencyCode == 0
+        && dependencyOutput.contains("AOJIT-COMPATIBLE python3=3.12.16-r0")
+        && dependencyOutput.contains("AOJIT-INSTALLED python3=3.12.16-r0")
+        && dependencyDB.contains("P:ca-certificates")
+        && dependencyDB.contains("P:python3"))
 let driftRoot = try freshRoot("drift-root")
-let (previewCode, previewOutput) = try run(root: driftRoot, state: "normal", spec: "python3=3.12.15-r0")
+// The drift scenario needs a DIFFERENT world/db state between the two calls, so
+// it re-uses the approved-candidate path (an explicit `candidate` argument),
+// which still verifies the plan fingerprint. The auto-compatible path above
+// cannot express drift because it never splits into two calls.
+let (previewCode, previewOutput) = try run(root: driftRoot, state: "normal", spec: "python3=3.12.15-r0", versionOverride: "3.12.99-r0")
 let previewHash = previewOutput.split(whereSeparator: \.isNewline).last?.split(separator: " ").last.map(String.init) ?? ""
 let (driftCode, _) = try run(root: driftRoot, state: "drift", spec: "python3=3.12.15-r0", candidate: "3.12.16-r0", fingerprint: previewHash)
 let driftDB = try String(contentsOf: driftRoot.appendingPathComponent("lib/apk/db/installed"), encoding: .utf8)
@@ -198,7 +215,16 @@ let modelStart = source.range(of: "final class AOJITSettingsModel:")!.lowerBound
 let viewStart = source.range(of: "struct AOJITSettingsSection: View {")!.lowerBound
 let view = String(source[viewStart...])
 check("one shared operation gate spans RootFS page instances", source[modelStart...viewStart].contains("static let shared = AOJITSettingsModel()") && view.contains("@StateObject private var model = AOJITSettingsModel.shared"))
-check("candidate confirmation is explicit", view.contains("pendingCandidate = nil") && view.contains("model.fix(image, compatible: candidate)"))
+// [T-aojit-auto-compatible] The same-series build installs in the first pass,
+// so there is no second confirmation dialog and no candidate button. What must
+// survive: the cross-series refusal, the additions-only plan filter, and the
+// pre-confirmation simulate that the single remaining dialog still describes.
+check("cross-series still refuses and same-series needs no second confirmation",
+      !script.contains("exit 26")
+        && script.contains("exit 25")
+        && script.contains("AOJIT-COMPATIBLE ")
+        && !view.contains("Review compatible version")
+        && source.contains("model.fix(image)"))
 let eligibilityStart = view.range(of: "private func needsFix(_ image: AOJITImage) -> Bool {")!.lowerBound
 let eligibilityEnd = view.range(of: "    @ViewBuilder", range: eligibilityStart..<view.endIndex)!.lowerBound
 let eligibility = String(view[eligibilityStart..<eligibilityEnd])
@@ -207,8 +233,12 @@ check("installed family/mismatch states do not offer invalid package installs",
        && eligibility.contains("case .notInstalled: return true")
        && eligibility.contains("default: return false")
        && eligibility.contains("installedPackageVersions[AOJITPackageProbe.packageName(from: spec)] == nil")
-       && !view.contains("Install \\(image.build.package) for full speed")
-       && view.contains("if let candidate = model.candidate, case .notInstalled = state"))
+       && !view.contains("Install \\(image.build.package) for full speed"))
+check("bundled restore is only offered when the .apk files shipped",
+      view.contains("AOJITPackageRepair.bundledAPKsAvailable(for: image)")
+       && source.contains("static func bundledAPKsAvailable(for image: AOJITImage) -> Bool")
+       && source.contains(".gitignore")
+       && !view.contains("Restore bundled \\(image.build.package)"))
 check("family state retains partial AOJIT semantics",
       view.contains("case .family: badge(\"Partial\", color: .blue)")
       && view.contains("code unchanged since \\(image.build.package) runs from the image, the rest is emulated."))

@@ -229,8 +229,19 @@ check("every writer of the mode reads the same key, so the pages cannot disagree
       && !rootfsPage.contains("LinuxAcceleration"))
 
 // MARK: - [2c] Switch + status row layout
+//
+// [T-rootfs-ui-jit-card] Seventh device pass: the user asked for the opposite
+// of the collapsed DisclosureGroup — "把详情都放到下面的小字里面去，简单描述
+// 介绍JIT是什么，用来干什么的". The card is now:
+//
+//   row 1: Toggle + "Runtime JIT"          (never a sentence in this row)
+//   row 2: "Status" ........................ short semantic badge
+//   footer: caption2 — what JIT is, the state's explanation, the
+//           route/signature diagnostics on ONE line, and the debugger caveat
+//
+// So the assertions below are inverted on purpose: the diagnostics must be
+// VISIBLE (folded nothing hides them any more) and must stay captions.
 
-let factRowBody = between(section, "private func factRow(", "/// What one probe pass collects")
 check("Runtime JIT is presented as a toggle bound to the shared mode",
       section.contains("Toggle(isOn: jitEnabledBinding)")
       && section.contains("get: { mode == LinuxAcceleration.jit }")
@@ -243,11 +254,20 @@ check("unavailable JIT remains honest and offers the setup sheet",
       section.contains("RuntimeJITCapability.resolve(facts).isAvailable")
       && section.contains("showSetup = true")
       && section.contains("JITSetupSheet(attached: $debuggerAttached)"))
-check("route, signature and verbose status details are folded under DisclosureGroup",
-      section.contains("DisclosureGroup(isExpanded: $showDiagnostics)")
-      && !factRowBody.isEmpty && !factRowBody.contains("Spacer(") && !factRowBody.contains("HStack"))
+check("diagnostics are visible captions, not folded behind a DisclosureGroup",
+      !section.contains("DisclosureGroup(")
+      && !section.contains("showDiagnostics")
+      && section.contains("let diagnostic = routeLabel + \": \" + route + \" · \" + signatureLabel")
+      && section.contains("Text(diagnostic)")
+      && section.contains(".font(.caption2)"))
+check("the card explains what JIT is and does, in the footer",
+      section.contains("Runtime JIT gives iSH") // the plain-language line
+      && section.contains("executable memory so it can translate Linux code as it runs."))
+check("the status badge is short, never a sentence",
+      section.contains("RuntimeJITCapability.badge(for:")
+      && section.contains(".lineLimit(1)"))
 check("status summary covers active, pending, unavailable and disabled modes",
-      section.contains("case .active(.debugger)")
+      section.contains("case .active")
       && section.contains("case .pendingLaunch")
       && section.contains("case .requestedUnavailable")
       && section.contains("case .off"))

@@ -106,18 +106,35 @@ struct BackupSettingsView: View {
     @State private var didPresentFinishedTransfer = false
     /// Configured rclone remotes, mirrored for redraw.
     @State private var remotes: [RcloneRemoteStore.Remote] = []
-    /// Server destination whose detail screen should be pushed. Drives an
-    /// explicit navigationDestination so the row can be tappable without a
-    /// NavigationLink drawing a chevron next to the row's switch.
+    /// Server destination whose detail screen should be pushed.
     ///
-    /// Holds the remote's NAME rather than the struct: navigationDestination
-    /// wants Hashable, and making a shared model type conform just to satisfy
-    /// a navigation detail is the wrong direction. Re-looking the remote up on
-    /// push also means the pushed screen sees current data rather than a copy
-    /// captured when the row was tapped.
-    @State private var openedRemoteName: String?
+    /// [T-backup-destination-white-screen] Holds the remote VALUE, not its
+    /// name. The old form stored the name and re-looked it up inside a hidden
+    /// `NavigationLink(isActive:)` destination:
+    ///
+    ///     NavigationLink(isActive: Binding(get: { openedRemoteName != nil }, ...)) {
+    ///         if let name = openedRemoteName,
+    ///            let r = RcloneRemoteStore.remotes.first(where: { $0.name == name }) {
+    ///             BackupDestinationDetailView(target: .remote(r)) { ... }
+    ///         }   // else: nothing — SwiftUI pushes a real, empty screen
+    ///     } label: { EmptyView() }
+    ///
+    /// `RcloneRemoteStore.remotes` and `BackupDestinations.eligibleFolders`
+    /// are both dynamic filters, so the lookup could fail for a single body
+    /// pass and the closure then yielded NO content: a title-less all-white
+    /// page that the user could not get out of (reported as
+    /// "储存目的地里的路径点击是一片空白"). The same destination opened fine
+    /// from the add-destination sheet because that path passes the value
+    /// straight in. This is the defect already fixed for the provider row
+    /// under [T-swipe-edit-white-screen].
+    ///
+    /// Both payload types are `Equatable`, so the value can be captured once
+    /// at tap time and no `if` is needed in the destination — there is no
+    /// branch left that can produce an empty screen.
+    @State private var openedRemote: RcloneRemoteStore.Remote?
     /// Folder destination whose detail screen should be pushed — see above.
-    @State private var openedFolderId: UUID?
+    /// Also holds the VALUE, for the same reason.
+    @State private var openedFolder: MountedFolderEntry?
 
     /// [T-backup-device-name-setting] Working copy of the user's device name.
     ///
@@ -506,41 +523,22 @@ struct BackupSettingsView: View {
             // time this screen appears (and after a relaunch).
             RcloneRemoteStore.syncToRclone()
         }
-        // Destination rows push their details through these hidden links
+        // Destination rows push their details through these value-driven links
         // rather than wrapping the row in a visible NavigationLink, which would
         // draw a disclosure chevron immediately left of the row's toggle.
         //
-        // NavigationLink(isActive:) rather than navigationDestination(item:):
-        // the app target is iOS 16 and that modifier is 17+.
-        .compatBackground {
-            NavigationLink(isActive: Binding(
-                get: { openedRemoteName != nil },
-                set: { if !$0 { openedRemoteName = nil } }
-            )) {
-                // Resolved on push. If the remote vanished (removed by a swipe
-                // while this was open) show nothing rather than a stale
-                // snapshot of a destination that no longer exists.
-                if let name = openedRemoteName,
-                   let r = RcloneRemoteStore.remotes.first(where: { $0.name == name }) {
-                    BackupDestinationDetailView(target: .remote(r)) {
-                        remotes = RcloneRemoteStore.remotes
-                    }
-                }
-            } label: { EmptyView() }
-                .opacity(0)
-
-            NavigationLink(isActive: Binding(
-                get: { openedFolderId != nil },
-                set: { if !$0 { openedFolderId = nil } }
-            )) {
-                if let id = openedFolderId,
-                   let folder = BackupDestinations.eligibleFolders.first(where: { $0.id == id }) {
-                    BackupDestinationDetailView(target: .folder(folder)) {
-                        destinationIds = BackupDestinations.selectedIds
-                    }
-                }
-            } label: { EmptyView() }
-                .opacity(0)
+        // [T-backup-destination-white-screen] The payload is captured at tap
+        // time and handed to the destination, so the push can never resolve to
+        // an empty screen. See the note on `openedRemote` above.
+        .swipeEditDestination(item: $openedRemote) { remote in
+            BackupDestinationDetailView(target: .remote(remote)) {
+                remotes = RcloneRemoteStore.remotes
+            }
+        }
+        .swipeEditDestination(item: $openedFolder) { folder in
+            BackupDestinationDetailView(target: .folder(folder)) {
+                destinationIds = BackupDestinations.selectedIds
+            }
         }
         .sheet(isPresented: $showAddDestination) {
             BackupDestinationPicker {
@@ -857,7 +855,7 @@ struct BackupSettingsView: View {
                     .fixedSize()
                 }
                 .contentShape(Rectangle())
-                .onTapGesture { openedRemoteName = r.name }
+                .onTapGesture { openedRemote = r }
                 .compatSwipeActions(edge: .trailing) {
 
                     CompatSwipeAction(AppLocalized("Remove"), systemImage: CompatSymbol.resolve("trash"), role: .destructive) {
@@ -905,7 +903,7 @@ struct BackupSettingsView: View {
                             .fixedSize()
                     }
                     .contentShape(Rectangle())
-                    .onTapGesture { openedFolderId = folder.id }
+                    .onTapGesture { openedFolder = folder }
                     .compatSwipeActions(edge: .trailing) {
                         // Removes it from THIS list only. The underlying mount
                         // survives, because the user may also have added it for

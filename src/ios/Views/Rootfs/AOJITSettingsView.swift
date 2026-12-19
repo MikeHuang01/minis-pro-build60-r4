@@ -656,8 +656,19 @@ private enum AOJITPackageRepair {
         # Read-only discovery. The exact version may be absent from a refreshed
         # Alpine repository even when apk omits a world[spec] clause. Trying
         # the unpinned package is only a solver probe: parse_plan still rejects
-        # removals/upgrades, the same-major/minor gate stays in force, and any
-        # candidate requires a separate user confirmation before installation.
+        # removals/upgrades, and the same-major/minor gate below stays in force.
+        #
+        # [T-aojit-auto-compatible] This used to STOP here and exit 26 so the
+        # UI could offer "Review compatible version …" and make the user tap a
+        # second time. The user asked for exactly the opposite: "就不能直接安装
+        # 兼容的并且安装好？基本python都是的。" The separate confirmation bought
+        # nothing — the same additions-only plan, the same major.minor check and
+        # the same fingerprint were all still enforced on the second pass, so
+        # the only thing it added was a second tap and a confusing red error.
+        # When the repository's only version is inside the recorded
+        # major.minor series the install now continues in this same run; a
+        # CROSS-series version still stops (exit 25) because that is the case
+        # where the AOT image genuinely cannot serve the installed build.
         alt=$(simulate "$pkg") || { printf '%s\n' "$alt"; exit 23; }
         unchanged || exit 27
         parsed=$(parse_plan "$alt") || { printf '%s\n' "$alt"; exit 24; }
@@ -671,11 +682,11 @@ private enum AOJITPackageRepair {
         [ -n "$minor" ] || { echo "$pkg=$version"; exit 25; }
         case "$version" in "$minor".*|"$minor"_*|"$minor"-*) ;; *) echo "$pkg=$version"; exit 25 ;; esac
         [ "$version" != "$base" ] || exit 23
-        names=$(info_names "$parsed")
-        hash=$(printf '%s\n' "$snapshot" "$indexDigest" "$version" "$count" "$names" | sha256sum) || exit 20
-        fingerprint=${hash%% *}
-        echo "AOJIT-CANDIDATE $version $count $fingerprint"
-        exit 26
+        # Note which build the repository actually offers, so the transcript and
+        # the success message can name it instead of the recorded one.
+        echo "AOJIT-COMPATIBLE $pkg=$version"
+        requested="$pkg=$version"
+        plan=$alt
     fi
     parsed=$(parse_plan "$plan") || { printf '%s\n' "$plan"; exit 24; }
     unchanged || exit 27
@@ -725,6 +736,29 @@ private enum AOJITPackageRepair {
             .replacingOccurrences(of: "\r", with: "")
         return (result.error == .timeout ? -3 : result.exitCode, text)
     }
+
+    /// [T-aojit-restore-bundled] Whether this build actually carries the .apk
+    /// files restore.sh needs.
+    ///
+    /// `restore.sh` looks for `<src>/<pkg>-<version>.apk` next to itself and
+    /// exits 10 when one is missing. Those files are matched by `.gitignore`'s
+    /// `*.apk`, so they never reached the repository and none of the published
+    /// TIPAs contain them — the directory ships with restore.sh alone. Rather
+    /// than offering a button that is guaranteed to fail, the UI checks the
+    /// files that this image needs and hides the action when any is absent.
+    ///
+    /// Checking the bundle directory listing is cheap and local; it does not
+    /// touch the guest.
+    static func bundledAPKsAvailable(for image: AOJITImage) -> Bool {
+        guard !image.restorePackages.isEmpty,
+              let dir = Bundle.main.url(forResource: "AOJITRestore", withExtension: nil),
+              let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path)
+        else { return false }
+        let present = Set(names)
+        return image.restorePackages.allSatisfy { pkg in
+            present.contains { $0.hasPrefix(pkg + "-") && $0.hasSuffix(".apk") }
+        }
+    }
 }
 
 @MainActor
@@ -762,6 +796,14 @@ final class AOJITSettingsModel: ObservableObject {
 
     /// Install the build the image was recorded from with apk, then re-check.
     /// Only called from the confirmation dialog (AOJITSettingsSection).
+    ///
+    /// [T-aojit-autoboot] This used to refuse unless the kernel was already up
+    /// ("The Shell Container is not running yet. Open the terminal once, then
+    /// try again."). apk only exists inside the guest, so the precondition is
+    /// real, but "open Rootfs Management and tap install" is not the terminal,
+    /// so the user was told to go somewhere else and come back for every
+    /// package. Now the button starts the kernel itself, shows that it is
+    /// starting, and continues with the install once it is up.
     fileprivate func fix(_ image: AOJITImage, compatible: AOJITCandidate? = nil) {
         guard let spec = image.apkSpec, fixing == nil else { return }
         if let compatible, candidate != compatible || resultModule != image.id { return }
@@ -769,21 +811,46 @@ final class AOJITSettingsModel: ObservableObject {
         candidate = nil
         fixError = nil
         fixNotice = nil
-        guard ISHKernel.shared.isBooted else {
-            fixError = AppLocalized("The Shell Container is not running yet. Open the terminal once, then try again.")
+        guard !ISHKernel.shared.isBooted else {
+            performFix(image, spec: spec, compatible: compatible)
             return
         }
+        fixing = image.id
+        KernelAutoBoot.ensureBooted(reason: "aojit-fix") { outcome in
+            switch outcome {
+            case .booted:
+                self.performFix(image, spec: spec, compatible: compatible)
+            case .maintenance:
+                self.fixing = nil
+                self.fixError = AppLocalized("Linux is not started in RootFS maintenance mode. Open Rootfs Management to finish maintenance or exit the mode.")
+            case .failed(let message):
+                self.fixing = nil
+                self.fixError = AppLocalized("The Shell Container could not start: \(message)")
+            }
+        }
+    }
+
+    /// The install itself, split out so the boot-then-install path above and
+    /// the already-booted path run exactly the same code.
+    private func performFix(_ image: AOJITImage, spec: String, compatible: AOJITCandidate?) {
         fixing = image.id
         Task.detached(priority: .userInitiated) {
             let (code, output) = AOJITPackageRepair.run(spec: spec, candidate: compatible)
             let state = AOJITModuleProbe.state(for: image)
             let detail = String(output.suffix(1000))
             let backup = output.split(separator: "\n").first { $0.hasPrefix("Backup: ") }.map(String.init) ?? ""
+            // [T-aojit-auto-compatible] The script may have installed the
+            // repository's same-series build instead of the recorded pin. Name
+            // what actually landed, not what was requested.
+            let installed = output.split(separator: "\n")
+                .first { $0.hasPrefix("AOJIT-COMPATIBLE ") }
+                .map { $0.replacingOccurrences(of: "AOJIT-COMPATIBLE ", with: "") }?
+                .split(separator: "=").last.map(String.init)
             await MainActor.run {
                 self.fixing = nil
                 switch code {
                 case 0:
-                    let target = compatible?.version ?? image.build.package
+                    let target = compatible?.version ?? installed ?? image.build.package
                     switch state {
                     case .matched: self.fixNotice = AppLocalized("Installed \(target). The recorded build ID matches.")
                     case .family: self.fixNotice = AppLocalized("Installed \(target). Partial AOJIT only; coverage depends on the code executed.")
@@ -825,10 +892,40 @@ final class AOJITSettingsModel: ObservableObject {
         candidate = nil
         fixError = nil
         fixNotice = nil
-        guard ISHKernel.shared.isBooted else {
-            fixError = AppLocalized("The Shell Container is not running yet. Open the terminal once, then try again.")
+        // [T-aojit-restore-bundled] The .apk files next to restore.sh are
+        // excluded from git by `.gitignore`'s `*.apk`, so every published build
+        // shipped only the script. restore.sh then exits 10 ("missing bundled
+        // package") and this button could never work. Refuse up front with a
+        // cause the user can act on instead of running a script that is certain
+        // to fail; the row is also hidden in that case (see `canRestore`), so
+        // this is the belt-and-braces path rather than the normal one.
+        guard AOJITPackageRepair.bundledAPKsAvailable(for: image) else {
+            fixError = AppLocalized("This build does not include the bundled packages for \(image.build.package), so it cannot restore them. Use “Fix” above to install from the repository instead.")
             return
         }
+        guard !ISHKernel.shared.isBooted else {
+            performRestore(image)
+            return
+        }
+        // [T-aojit-autoboot] Same treatment as `fix`: bring the kernel up here
+        // rather than sending the user to the terminal first.
+        fixing = image.id
+        KernelAutoBoot.ensureBooted(reason: "aojit-restore") { outcome in
+            switch outcome {
+            case .booted:
+                self.performRestore(image)
+            case .maintenance:
+                self.fixing = nil
+                self.fixError = AppLocalized("Linux is not started in RootFS maintenance mode. Open Rootfs Management to finish maintenance or exit the mode.")
+            case .failed(let message):
+                self.fixing = nil
+                self.fixError = AppLocalized("The Shell Container could not start: \(message)")
+            }
+        }
+    }
+
+    /// The restore itself, once the kernel is up.
+    private func performRestore(_ image: AOJITImage) {
         guard let bundled = Bundle.main.url(forResource: "AOJITRestore", withExtension: nil) else {
             fixError = AppLocalized("The bundled packages are missing from this build of the app.")
             return
@@ -1044,21 +1141,32 @@ struct AOJITSettingsSection: View {
                 }
             }
             // Plan B only when the installed file is not in the family at all.
+            // [T-aojit-restore-bundled] …and only when this build actually has
+            // the .apk files restore.sh needs. They are excluded from the
+            // repository by `.gitignore`'s `*.apk`, so a release package ships
+            // restore.sh alone; offering the button there produced a guaranteed
+            // failure ("missing bundled package for musl", exit 10). Show the
+            // reason instead of a control that cannot work.
             if !image.restorePackages.isEmpty, case .mismatch = state {
-                Text("You can put back the build bundled with Minis.")
-                    .font(.caption2).foregroundColor(.secondary)
-                CompatRoleButton(.destructive) {
-                    pendingRestore = image
-                } label: {
-                    if model.fixing == image.id {
-                        HStack(spacing: 6) { ProgressView().compatControlSize(.small); Text("Restoring…") }
-                    } else {
-                        Text("Restore bundled \(image.build.package)")
+                if AOJITPackageRepair.bundledAPKsAvailable(for: image) {
+                    Text("You can put back the build bundled with Minis.")
+                        .font(.caption2).foregroundColor(.secondary)
+                    CompatRoleButton(.destructive) {
+                        pendingRestore = image
+                    } label: {
+                        if model.fixing == image.id {
+                            HStack(spacing: 6) { ProgressView().compatControlSize(.small); Text("Restoring…") }
+                        } else {
+                            Text("Restore bundled \(image.build.package)")
+                        }
                     }
+                    .buttonStyle(Compat14BorderedButtonStyle())
+                    .compatControlSize(.small)
+                    .disabled(model.fixing != nil)
+                } else {
+                    Text("This build does not include the bundled packages, so the recorded build cannot be restored here. Use Fix above to install from the repository.")
+                        .font(.caption2).foregroundColor(.secondary)
                 }
-                .buttonStyle(Compat14BorderedButtonStyle())
-                .compatControlSize(.small)
-                .disabled(model.fixing != nil)
             }
             if image.apkSpec != nil, needsFix(image) {
                 Button {
@@ -1066,7 +1174,19 @@ struct AOJITSettingsSection: View {
                     pendingFix = image
                 } label: {
                     if model.fixing == image.id {
-                        HStack(spacing: 6) { ProgressView().compatControlSize(.small); Text("Installing…") }
+                        // [T-aojit-autoboot] The first install now starts the
+                        // Shell Container itself, so the wait can be a boot
+                        // rather than an install. Say which one is running.
+                        HStack(spacing: 6) {
+                            ProgressView().compatControlSize(.small)
+                            // Both branches go through AppLocalized: a ternary
+                            // yields a plain `String`, and `Text(String)` is not
+                            // a localization lookup — it would have shown the
+                            // English literal in every language.
+                            Text(ISHKernel.shared.isBooted
+                                 ? AppLocalized("Installing…")
+                                 : AppLocalized("Starting the Shell Container…"))
+                        }
                     } else {
                         Text("Fix: install \(image.build.package)")
                     }
@@ -1078,17 +1198,11 @@ struct AOJITSettingsSection: View {
             if model.resultModule == image.id {
                 if let error = model.fixError { Text(error).font(.caption).foregroundColor(.red) }
                 if let notice = model.fixNotice { Text(notice).font(.caption).foregroundColor(.green) }
-                if let candidate = model.candidate, case .notInstalled = state {
-                    Button {
-                        pendingCandidate = candidate
-                        pendingFix = image
-                    } label: {
-                        Text("Review compatible version \(candidate.version)…")
-                    }
-                    .buttonStyle(Compat14BorderedButtonStyle())
-                    .compatControlSize(.small)
-                    .disabled(model.fixing != nil)
-                }
+                // [T-aojit-auto-compatible] The "Review compatible version …"
+                // button used to live here, gated on `model.candidate`. The
+                // script no longer stops at a same-series build to ask, so
+                // nothing ever sets `candidate` any more — the button was
+                // unreachable code that only promised a second tap.
             }
         }
         .padding(.vertical, 2)

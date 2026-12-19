@@ -40,14 +40,29 @@ check("the background Settings destination remains available",
 check("the visible control toggles the existing master preference",
       background.contains("Toggle(AppLocalized(\"Enhanced Background Execution\"), isOn: $keepAlive.enhancedBackgroundEnabled)"))
 
-// [T-background-voice-prefetch] The catalog must be primed while Permissions
-// is visible; tapping Background waits on that prefetch rather than blocking
-// the navigation frame or briefly presenting empty voice pickers.
-check("Permissions prefetches the voice catalog before Background navigation",
+// [T-background-voice-prefetch] The catalog is still primed while Permissions
+// is visible, but navigation no longer WAITS for it.
+//
+// [T-settings-row-white-screen] Seventh device pass: the old flow armed a
+// hidden `NavigationLink(isActive: $showBackgroundSettings)` whose destination
+// re-read that same flag, and the row only navigated once the voice catalog had
+// loaded. On the device that produced two visible defects — a blank extra row
+// under "Background" (the hidden link was a List row of its own) and an
+// all-white pushed screen (the `isEnabled` flag and the destination's own read
+// of it disagreed for one pass, so the closure yielded `EmptyView`).
+//
+// The row is now a plain Button that captures a value and the push is
+// value-driven; the subpage renders its own "Loading…" state for the voice
+// section, so navigation never depends on the catalog. The prefetch itself is
+// unchanged and still starts from this page.
+check("Permissions prefetches the voice catalog without gating navigation on it",
       permissions.contains("voiceCatalog.prefetchIfNeeded()")
-      && permissions.contains("if voiceCatalog.isReadyForCurrentLanguage")
-      && permissions.contains("pendingBackgroundNavigation = true")
-      && permissions.contains("showBackgroundSettings = true"))
+      && permissions.contains("backgroundPage = .background")
+      && !permissions.contains("pendingBackgroundNavigation")
+      && !permissions.contains("NavigationLink(isActive"))
+check("the Background subpage is pushed by value, not by re-read state",
+      permissions.contains("swipeEditDestination(item: $backgroundPage)")
+      && permissions.contains("EnhancedBackgroundSettingsView()"))
 check("the Background row restores the original r2 bare icon",
       permissions.contains("SettingsRowIcon(symbol: \"location.circle.fill\", classic: true)")
       && !permissions.contains("settingsIconChrome(Color(UIColor.systemIndigo)"))

@@ -8,6 +8,14 @@ import SwiftUI
 ///   3. the existing per-command **privacy** rows for `apple-*`,
 /// plus a read-only device-capabilities block that only appears on a
 /// jailbroken device.
+///
+/// [T-settings-row-white-screen] The payload of the one programmatic push on
+/// this page. A single-case enum, not a `Bool`, because the destination must
+/// receive a value rather than re-read the state that triggered it.
+private enum BackgroundPage: Hashable {
+    case background
+}
+
 struct OffloadPermissionSettingsView: View {
     @ObservedObject private var manager = OffloadPermissionManager.shared
     @ObservedObject private var configGate = MinisConfigPermissionStore.shared
@@ -17,19 +25,49 @@ struct OffloadPermissionSettingsView: View {
     @AppStorage(DeviceRootExecution.enabledKey) private var runAsRoot: Bool = true
     @State private var showClearCorrectionConfirm = false
     @State private var correctionDataCleared = false
-    @State private var showBackgroundSettings = false
-    @State private var pendingBackgroundNavigation = false
+    /// [T-settings-row-white-screen] Non-nil while the Background subpage is
+    /// pushed. One value drives both "is something pushed" and "what is
+    /// pushed", so the two can never disagree — that disagreement was what
+    /// produced the blank page.
+    @State private var backgroundPage: BackgroundPage?
 
     var body: some View {
         List {
             Section(header: Text(LKey("Background"))) {
+                // [T-settings-row-white-screen] Was a Button that armed a
+                // hidden `NavigationLink(isActive:)` whose destination re-read
+                // `showBackgroundSettings` for itself:
+                //
+                //     NavigationLink(isActive: $showBackgroundSettings) {
+                //         if showBackgroundSettings { EnhancedBackgroundSettingsView() }
+                //         else { EmptyView() }
+                //     } label: { EmptyView() }.frame(width: 0, height: 0).hidden()
+                //
+                // Two separate problems came out of that, both seen on a real
+                // device:
+                //
+                //  1. The hidden link was a top-level view INSIDE the Section,
+                //     so `List` gave it a row of its own. `.frame(0,0)` and
+                //     `.hidden()` shrink and hide the CONTENT, they do not
+                //     remove the row, so a blank ~44 pt band appeared under the
+                //     "Background" row.
+                //  2. `isActive` and the destination content are two separate
+                //     reads of the same `@State`. When they disagree for a
+                //     single pass the closure yields `EmptyView()` and SwiftUI
+                //     pushes a real, empty, opaque screen — the all-white page
+                //     with no title. This is the same defect already fixed for
+                //     the provider row under [T-swipe-edit-white-screen]; see
+                //     Views/Providers/SwipeEditDestination.swift.
+                //
+                // The row is now a plain Button that only captures the value,
+                // and the push lives outside the List via `swipeEditDestination`,
+                // whose destination takes the payload directly and therefore has
+                // no branch that can collapse to nothing. It is also not tied to
+                // the voice catalog being warm: the subpage renders its own
+                // "Loading…" state, so navigation never has to wait.
                 Button {
-                    if voiceCatalog.isReadyForCurrentLanguage {
-                        showBackgroundSettings = true
-                    } else {
-                        pendingBackgroundNavigation = true
-                        voiceCatalog.prefetchIfNeeded()
-                    }
+                    backgroundPage = .background
+                    voiceCatalog.prefetchIfNeeded()
                 } label: {
                     // Match the r2 source exactly: the original Label used a
                     // bare `location.circle.fill` glyph (no colored disc).
@@ -51,19 +89,6 @@ struct OffloadPermissionSettingsView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(.isLink)
-                NavigationLink(isActive: $showBackgroundSettings) {
-                    // Do not build the child view at all until the voice catalog
-                    // is warm and the user actually asks to navigate.
-                    if showBackgroundSettings {
-                        EnhancedBackgroundSettingsView()
-                    } else {
-                        EmptyView()
-                    }
-                } label: {
-                    EmptyView()
-                }
-                .frame(width: 0, height: 0)
-                .hidden()
             }
 
             Section {
@@ -134,6 +159,11 @@ struct OffloadPermissionSettingsView: View {
             }
         }
         .compatInsetGroupedList()
+        // [T-settings-row-white-screen] The push lives OUTSIDE the List: no row
+        // is consumed, and the destination cannot collapse to a blank page.
+        .swipeEditDestination(item: $backgroundPage) { _ in
+            EnhancedBackgroundSettingsView()
+        }
         .navigationTitle(LKey("Permissions"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -158,11 +188,6 @@ struct OffloadPermissionSettingsView: View {
             // This runs once per bundle/language and performs its speech-daemon
             // query and large-list processing off the main actor.
             voiceCatalog.prefetchIfNeeded()
-        }
-        .onReceive(voiceCatalog.$isReady) { _ in
-            guard pendingBackgroundNavigation, voiceCatalog.isReadyForCurrentLanguage else { return }
-            pendingBackgroundNavigation = false
-            showBackgroundSettings = true
         }
     }
 

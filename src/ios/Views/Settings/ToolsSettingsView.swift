@@ -302,36 +302,79 @@ struct ToolsSettingsView: View {
                         }
                     }
                 }
-                // [T-builtin-shell] Manual console for the device side. Always
-                // offered: the built-in shell works without a jailbreak too.
-                NavigationLink(destination: DeviceShellConsoleView()) {
+                // [T-tools-lazy-destinations] Every row below used
+                // `NavigationLink(destination: SomeView())`. That overload
+                // BUILDS the destination view when the row is evaluated, not
+                // when it is tapped, so opening this page also constructed the
+                // seven screens behind these rows.
+                //
+                // Constructing one of them is NOT free: `MarketplaceView` reads
+                // `MCPStore.shared` / `SkillStore.shared` as stored properties,
+                // and those singletons open SQLite, create tables, run a legacy
+                // JSON migration and `loadSkills()` (a read of every SKILL.md
+                // plus a directory discovery walk) inside their `init`. That
+                // work is synchronous and lands on whichever thread first
+                // touches the property.
+                //
+                // What the device logs actually show is: the first Settings open
+                // after launch stalling for seconds (measured 1015 / 1505 /
+                // 1953 / 2433 / 3931 / 4707 / 5441 / 15921 / 23906 ms) with
+                // `[MemMonitor]` rising tens of MB/s, and the user reporting
+                // that tapping anything under Runtime Environment freezes the
+                // app. Whether the destination construction above is the whole
+                // cause of that stall is NOT established — the logs contain no
+                // per-destination timing, and this change is a reduction of
+                // work that provably happens on every evaluation, not a proven
+                // fix. Do not read this comment as "the 15–24 s is explained".
+                //
+                // The trailing-closure form takes a builder SwiftUI runs only
+                // when the push happens. It is the same API this file already
+                // used at the Model Optimization row, and 12+ other views in
+                // this project use it, so it is compatible with the iOS 14
+                // deployment target. The label is unchanged, so the rows look
+                // identical.
+                NavigationLink {
+                    DeviceShellConsoleView()
+                } label: {
                     Label(LKey("Device Terminal"), systemImage: CompatSymbol.resolve("terminal"))
                 }
                 // [T-device-status] [T-git-workspace] [T-device-packages]
-                NavigationLink(destination: DeviceStatusView()) {
+                NavigationLink {
+                    DeviceStatusView()
+                } label: {
                     Label(LKey("Device Status"), systemImage: CompatSymbol.resolve("gauge"))
                 }
                 // [T-marketplace]
-                NavigationLink(destination: MarketplaceView()) {
+                NavigationLink {
+                    MarketplaceView()
+                } label: {
                     Label(LKey("Marketplace"), systemImage: CompatSymbol.resolve("bag"))
                 }
-                NavigationLink(destination: GitWorkspaceView(embedsNavigation: false)) {
+                NavigationLink {
+                    GitWorkspaceView(embedsNavigation: false)
+                } label: {
                     Label(LKey("Git Workspace"), systemImage: CompatSymbol.resolve("arrow.triangle.branch"))
                 }
                 if DeviceEnvironmentInfo.current.supportsDeviceShell {
-                    NavigationLink(destination: DevicePackagesView()) {
+                    NavigationLink {
+                        DevicePackagesView()
+                    } label: {
                         Label(LKey("Packages"), systemImage: CompatSymbol.resolve("shippingbox"))
                     }
                 }
                 // [T-device-file-browser] Only where the app can see the device.
                 if DeviceEnvironmentInfo.current.supportsDeviceShell, !DeviceEnvironmentInfo.current.isSandboxed {
-                    NavigationLink(destination: FileBrowserView.deviceRoot()) {
+                    NavigationLink {
+                        FileBrowserView.deviceRoot()
+                    } label: {
                         Label(LKey("Device Files"), systemImage: CompatSymbol.resolve("folder"))
                     }
                 }
                 // [T-system-write-backup]
                 if environmentOptions.count > 1 {
-                    NavigationLink(destination: SystemChangesView()) {
+                    NavigationLink {
+                        SystemChangesView()
+                    } label: {
                         Label(LKey("System Changes"), systemImage: CompatSymbol.resolve("clock.arrow.circlepath"))
                     }
                 }
