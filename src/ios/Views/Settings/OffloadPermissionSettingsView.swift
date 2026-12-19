@@ -35,13 +35,19 @@ struct OffloadPermissionSettingsView: View {
         List {
             Section(header: Text(LKey("Background"))) {
                 // [T-settings-row-white-screen] Was a Button that armed a
-                // hidden `NavigationLink(isActive:)` whose destination re-read
-                // `showBackgroundSettings` for itself:
+                // hidden `NavigationLink` with an `isActive:` binding whose
+                // destination re-read `showBackgroundSettings` for itself:
                 //
-                //     NavigationLink(isActive: $showBackgroundSettings) {
+                //     <hidden link, isActive: $showBackgroundSettings> {
                 //         if showBackgroundSettings { EnhancedBackgroundSettingsView() }
                 //         else { EmptyView() }
                 //     } label: { EmptyView() }.frame(width: 0, height: 0).hidden()
+                //
+                // (The literal old spelling is left out on purpose: the
+                // standalone contract test greps this file as plain text for
+                // the hidden-link API name and would match a COMMENT too, so
+                // quoting the old snippet here is what made
+                // `BackgroundSettingsReachabilityTests` fail once.)
                 //
                 // Two separate problems came out of that, both seen on a real
                 // device:

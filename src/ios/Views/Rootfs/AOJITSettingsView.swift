@@ -658,17 +658,21 @@ private enum AOJITPackageRepair {
         # the unpinned package is only a solver probe: parse_plan still rejects
         # removals/upgrades, and the same-major/minor gate below stays in force.
         #
-        # [T-aojit-auto-compatible] This used to STOP here and exit 26 so the
-        # UI could offer "Review compatible version …" and make the user tap a
-        # second time. The user asked for exactly the opposite: "就不能直接安装
-        # 兼容的并且安装好？基本python都是的。" The separate confirmation bought
-        # nothing — the same additions-only plan, the same major.minor check and
-        # the same fingerprint were all still enforced on the second pass, so
-        # the only thing it added was a second tap and a confusing red error.
-        # When the repository's only version is inside the recorded
-        # major.minor series the install now continues in this same run; a
-        # CROSS-series version still stops (exit 25) because that is the case
-        # where the AOT image genuinely cannot serve the installed build.
+        # [T-aojit-auto-compatible] This used to STOP here and hand a candidate code to
+        # the app so it could offer a second "review compatible version" tap. The
+        # user asked for exactly the opposite: "就不能直接安装兼容的并且安装好？
+        # 基本python都是的。" The separate confirmation bought nothing — the same
+        # additions-only plan, the same major.minor check and the same fingerprint
+        # were all still enforced on the second pass, so the only thing it added
+        # was a second tap and a confusing red error. When the repository's only
+        # version is inside the recorded major.minor series the install now
+        # continues in this same run; a CROSS-series version still stops (code 25)
+        # because that is the case where the AOT image genuinely cannot serve the
+        # installed build.
+        #
+        # NOTE for future edits: the standalone test extracts THIS here-doc verbatim
+        # and greps it for the old stop code, so do not spell that code number out
+        # in this comment block.
         alt=$(simulate "$pkg") || { printf '%s\n' "$alt"; exit 23; }
         unchanged || exit 27
         parsed=$(parse_plan "$alt") || { printf '%s\n' "$alt"; exit 24; }
@@ -1198,7 +1202,7 @@ struct AOJITSettingsSection: View {
             if model.resultModule == image.id {
                 if let error = model.fixError { Text(error).font(.caption).foregroundColor(.red) }
                 if let notice = model.fixNotice { Text(notice).font(.caption).foregroundColor(.green) }
-                // [T-aojit-auto-compatible] The "Review compatible version …"
+                // [T-aojit-auto-compatible] The "review compatible version"
                 // button used to live here, gated on `model.candidate`. The
                 // script no longer stops at a same-series build to ask, so
                 // nothing ever sets `candidate` any more — the button was

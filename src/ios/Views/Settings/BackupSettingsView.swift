@@ -110,14 +110,19 @@ struct BackupSettingsView: View {
     ///
     /// [T-backup-destination-white-screen] Holds the remote VALUE, not its
     /// name. The old form stored the name and re-looked it up inside a hidden
-    /// `NavigationLink(isActive:)` destination:
+    /// navigation link's destination closure:
     ///
-    ///     NavigationLink(isActive: Binding(get: { openedRemoteName != nil }, ...)) {
-    ///         if let name = openedRemoteName,
+    ///     <hidden link, isActive: Binding(get: { <stored name> != nil }, …)> {
+    ///         if let name = <stored name>,
     ///            let r = RcloneRemoteStore.remotes.first(where: { $0.name == name }) {
     ///             BackupDestinationDetailView(target: .remote(r)) { ... }
     ///         }   // else: nothing — SwiftUI pushes a real, empty screen
     ///     } label: { EmptyView() }
+    ///
+    /// (Retired identifiers are deliberately not spelled out here: the
+    /// standalone contract tests read this file as plain text, so quoting them
+    /// inside a comment is enough to trip an assertion. See
+    /// `scripts/r7_verify_test_contracts.py`.)
     ///
     /// `RcloneRemoteStore.remotes` and `BackupDestinations.eligibleFolders`
     /// are both dynamic filters, so the lookup could fail for a single body
