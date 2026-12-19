@@ -21,6 +21,7 @@ func check(_ label: String, _ value: Bool) {
 
 let settings = source("Views/Settings/SettingsSheet.swift")
 let background = source("Views/Settings/EnhancedBackgroundSettingsView.swift")
+let permissions = source("Views/Settings/OffloadPermissionSettingsView.swift")
 let manager = source("Agent/Background/BackgroundKeepAliveManager.swift")
 
 // The two footers that used to be raw literals: line 30's master description
@@ -38,6 +39,23 @@ check("the background Settings destination remains available",
       settings.contains("case .background:\n                EnhancedBackgroundSettingsView()"))
 check("the visible control toggles the existing master preference",
       background.contains("Toggle(AppLocalized(\"Enhanced Background Execution\"), isOn: $keepAlive.enhancedBackgroundEnabled)"))
+
+// [T-background-voice-prefetch] The catalog must be primed while Permissions
+// is visible; tapping Background waits on that prefetch rather than blocking
+// the navigation frame or briefly presenting empty voice pickers.
+check("Permissions prefetches the voice catalog before Background navigation",
+      permissions.contains("voiceCatalog.prefetchIfNeeded()")
+      && permissions.contains("if voiceCatalog.isReadyForCurrentLanguage")
+      && permissions.contains("pendingBackgroundNavigation = true")
+      && permissions.contains("showBackgroundSettings = true"))
+check("the Background row restores the original r2 bare icon",
+      permissions.contains("SettingsRowIcon(symbol: \"location.circle.fill\", classic: true)")
+      && !permissions.contains("settingsIconChrome(Color(UIColor.systemIndigo)"))
+check("system speech voices are queried only by the detached catalog loader",
+      background.contains("Task.detached(priority: .utility)")
+      && background.contains("AVSpeechSynthesisVoice.speechVoices()")
+      && background.contains("if voiceCatalog.isReadyForCurrentLanguage")
+      && background.contains("voiceCatalog.prefetchIfNeeded()"))
 
 // [T-background-settings-footer-localization] Every user-visible string in
 // this page must go through AppLocalized, and the two footers above must

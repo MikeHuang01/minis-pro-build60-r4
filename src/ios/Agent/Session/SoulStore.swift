@@ -1083,6 +1083,37 @@ struct SoulPersonalityLibrary: Codable, Equatable {
         return result
     }
 
+    /// [T-memory-per-file-injection] The SOUL.md switch as the prompt actually
+    /// sees it (`SystemPromptBuilder.identitySection()` reads `primaryEnabled`).
+    /// A missing library file is the legacy single-file install, where the
+    /// primary prompt is on. An unreadable library makes `identitySection` skip
+    /// every personality, so report off instead of claiming it is injected.
+    static func primaryEnabledForPrompt() -> Bool {
+        (try? load())?.primaryEnabled ?? false
+    }
+
+    /// Flip the SOUL.md personality switch from the "Memories in Session"
+    /// screen. Reuses the Soul editor's validated, atomic save so drafts,
+    /// additional personality files and the file-protection class are all
+    /// preserved. Returns false (and changes nothing) if the library cannot be
+    /// read or written.
+    @MainActor
+    @discardableResult
+    static func setPrimaryEnabledForPrompt(_ enabled: Bool) -> Bool {
+        do {
+            let original = try load()
+            guard original.primaryEnabled != enabled else { return true }
+            var next = original
+            next.primaryEnabled = enabled
+            try next.save(replacing: original)
+            NotificationCenter.default.post(name: .soulMdChanged, object: nil)
+            return true
+        } catch {
+            AppLogger(category: "Soul").warning("[Soul] could not change the SOUL.md personality switch: \(error.localizedDescription)")
+            return false
+        }
+    }
+
     static func validName(_ name: String) -> Bool {
         !name.isEmpty && name.count <= 128 && !name.hasPrefix(".")
             && name.rangeOfCharacter(from: .controlCharacters) == nil

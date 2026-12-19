@@ -10,6 +10,10 @@ import SwiftUI
 struct SessionMemoryView: View {
     @ObservedObject var vm: AIChatViewModel
     @Environment(\.presentationMode) private var presentationMode
+    /// [T-memory-per-file-injection] Bumped whenever a per-file switch changes
+    /// (here, in another view, or from a settings reset) so `autoInjected`
+    /// re-reads the persisted policy and files.
+    @State private var refreshToken = 0
 
     var body: some View {
         CompatNavigationStack {
@@ -17,16 +21,32 @@ struct SessionMemoryView: View {
                 // Section 1: Auto-injected memories
                 Section {
                     ForEach(autoInjected, id: \.name) { item in
-                        NavigationLink {
-                            MemoryContentView(title: item.name, content: item.content, fileURL: item.fileURL)
-                        } label: {
-                            row(name: item.name, detail: item.detail, icon: item.icon)
+                        HStack(spacing: 8) {
+                            NavigationLink {
+                                MemoryContentView(title: item.name, content: item.content, fileURL: item.fileURL)
+                            } label: {
+                                row(name: item.name, detail: item.detail, icon: item.icon,
+                                    dimmed: !item.hasContent ? false : !item.isInjected)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            // [T-memory-per-file-injection] One switch per file:
+                            // off = excluded from the system prompt for every
+                            // chat on this device; the file itself stays intact.
+                            Toggle(AppLocalized("Inject into system prompt"), isOn: injectionBinding(for: item))
+                                .labelsHidden()
+                                .fixedSize()
+                                .disabled(!item.hasContent)
+                                .accessibilityLabel(Text(item.fileName))
                         }
                     }
                 } header: {
                     Text(AppLocalized("Auto-injected"))
                 } footer: {
-                    Text(AppLocalized("Loaded into system prompt at the start of each agent turn."))
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(AppLocalized("Loaded into system prompt at the start of each agent turn."))
+                        Text(AppLocalized("Turn off a switch to stop injecting that file. The file stays on disk and can be turned back on at any time. This applies to every chat on this device."))
+                        Text(AppLocalized("Only the 3 most recent enabled daily logs are injected. Turning off SOUL.md stops its personality text; the assistant's name and response style still apply."))
+                    }
                 }
 
                 // Section 2: Tool-recalled memories
@@ -52,6 +72,13 @@ struct SessionMemoryView: View {
             }
             .navigationTitle(LKey("Memories in Session"))
             .navigationBarTitleDisplayMode(.inline)
+            .onAppear { refreshToken &+= 1 }
+            .onReceive(NotificationCenter.default.publisher(for: MemoryInjectionPolicy.didChangeNotification)) { _ in
+                refreshToken &+= 1
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .soulMdChanged)) { _ in
+                refreshToken &+= 1
+            }
             .toolbar {
                 ToolbarItem(placement: .compatTopBarTrailing) {
                     Button(AppLocalized("Done")) { presentationMode.wrappedValue.dismiss() }
@@ -62,7 +89,7 @@ struct SessionMemoryView: View {
 
     // MARK: - Row
 
-    private func row(name: String, detail: String, icon: String) -> some View {
+    private func row(name: String, detail: String, icon: String, dimmed: Bool = false) -> some View {
         HStack(spacing: 10) {
             Image(systemName: CompatSymbol.resolve(icon))
                 .foregroundColor(.pink)
@@ -78,22 +105,55 @@ struct SessionMemoryView: View {
                 }
             }
         }
+        .opacity(dimmed ? 0.5 : 1)
     }
 
     // MARK: - Auto-injected
 
+    private enum AutoKind {
+        case soul, global, daily
+    }
+
     private struct AutoItem {
+        let fileName: String
+        let kind: AutoKind
         let name: String
         let detail: String
         let icon: String
         let content: String
         let fileURL: URL?
+        let hasContent: Bool
+        /// The user's switch for this file.
+        let isEnabled: Bool
+        /// True when the file will actually be in the next built prompt
+        /// (enabled + non-empty +, for daily logs, inside the 3-log budget).
+        let isInjected: Bool
+    }
+
+    private func injectionBinding(for item: AutoItem) -> Binding<Bool> {
+        Binding(get: { item.isEnabled }, set: { on in
+            switch item.kind {
+            case .soul:
+                // SOUL.md uses the personality library's own switch, the same
+                // one the Soul settings screen flips.
+                Task { @MainActor in
+                    _ = SoulPersonalityLibrary.setPrimaryEnabledForPrompt(on)
+                    refreshToken &+= 1
+                }
+            case .global, .daily:
+                MemoryInjectionPolicy.setInjectionEnabled(on, fileName: item.fileName)
+                refreshToken &+= 1
+            }
+        })
     }
 
     private var autoInjected: [AutoItem] {
+        _ = refreshToken
         var items: [AutoItem] = []
         let fm = FileManager.default
         let memDir = AIChatViewModel.minisMemoryPersistentDir
+        let offDetail = AppLocalized("Off — not injected")
+        let overLimitDetail = AppLocalized("On — over the 3-log limit, not injected")
 
         // SOUL.md — listed first because it's the identity/personality
         // layer that SystemPromptBuilder.identitySection() injects at
@@ -101,75 +161,92 @@ struct SessionMemoryView: View {
         // previously only surfaced GLOBAL.md + daily logs, so users had
         // no way to confirm SOUL.md was reaching the model.
         let soulURL = memDir.appendingPathComponent("SOUL.md")
+        let soulEnabled = SoulPersonalityLibrary.primaryEnabledForPrompt()
         if fm.fileExists(atPath: soulURL.path),
            let content = try? String(contentsOf: soulURL, encoding: .utf8),
            !content.isEmpty {
             let lineCount = content.components(separatedBy: "\n").count
             items.append(AutoItem(
+                fileName: MemoryInjectionPolicy.soulFileName,
+                kind: .soul,
                 name: "SOUL.md",
-                detail: "\(lineCount) lines (full)",
+                detail: soulEnabled ? "\(lineCount) lines (full)" : offDetail,
                 icon: "person.fill",
                 content: content,
-                fileURL: soulURL
+                fileURL: soulURL,
+                hasContent: true,
+                isEnabled: soulEnabled,
+                isInjected: soulEnabled
             ))
         } else {
-            items.append(AutoItem(name: "SOUL.md", detail: "Empty", icon: "person", content: "(empty)", fileURL: soulURL))
+            items.append(AutoItem(
+                fileName: MemoryInjectionPolicy.soulFileName,
+                kind: .soul,
+                name: "SOUL.md", detail: "Empty", icon: "person", content: "(empty)", fileURL: soulURL,
+                hasContent: false, isEnabled: soulEnabled, isInjected: false))
         }
 
         // GLOBAL.md
         let globalURL = memDir.appendingPathComponent("GLOBAL.md")
+        let globalEnabled = MemoryInjectionPolicy.isInjectionEnabled(MemoryInjectionPolicy.globalFileName)
         if fm.fileExists(atPath: globalURL.path),
            let content = try? String(contentsOf: globalURL, encoding: .utf8),
            !content.isEmpty {
             let lineCount = content.components(separatedBy: "\n").count
             items.append(AutoItem(
+                fileName: MemoryInjectionPolicy.globalFileName,
+                kind: .global,
                 name: "GLOBAL.md",
-                detail: "\(lineCount) lines (full)",
+                detail: globalEnabled ? "\(lineCount) lines (full)" : offDetail,
                 icon: "star.fill",
                 content: content,
-                fileURL: globalURL
+                fileURL: globalURL,
+                hasContent: true,
+                isEnabled: globalEnabled,
+                isInjected: globalEnabled
             ))
         } else {
-            items.append(AutoItem(name: "GLOBAL.md", detail: "Empty", icon: "star", content: "(empty)", fileURL: globalURL))
+            items.append(AutoItem(
+                fileName: MemoryInjectionPolicy.globalFileName,
+                kind: .global,
+                name: "GLOBAL.md", detail: "Empty", icon: "star", content: "(empty)", fileURL: globalURL,
+                hasContent: false, isEnabled: globalEnabled, isInjected: false))
         }
 
-        // Most recent 3 daily logs with content (matches system prompt injection logic)
-        let dateFmt = DateFormatter()
-        dateFmt.dateFormat = "yyyy-MM-dd"
-        let today = Date()
-        var found = 0
-        var dayOffset = 0
-        let maxLookback = 30
-
-        while found < 3 && dayOffset < maxLookback {
-            let date = today.addingTimeInterval(-Double(dayOffset) * 86400)
-            let dateStr = dateFmt.string(from: date)
-            let fileName = "\(dateStr).md"
-            let fileURL = memDir.appendingPathComponent(fileName)
-            if fm.fileExists(atPath: fileURL.path),
-               let content = try? String(contentsOf: fileURL, encoding: .utf8),
-               !content.isEmpty {
-                let lineCount = content.components(separatedBy: "\n").count
-                let injected = min(lineCount, 200)
-                let detail = lineCount > 200
-                    ? "\(injected)/\(lineCount) lines injected"
-                    : "\(lineCount) lines (full)"
-                let label: String
-                switch dayOffset {
-                case 0: label = AppLocalized("Today")
-                case 1: label = AppLocalized("Yesterday")
-                default: label = dateStr
-                }
-                items.append(AutoItem(
-                    name: "\(label) — \(fileName)",
-                    detail: detail,
-                    icon: "calendar",
-                    content: content,
-                    fileURL: fileURL
-                ))
-                found += 1
+        // [T-memory-per-file-injection] Every daily log in the look-back window
+        // is listed, including switched-off ones (so they can be turned back
+        // on). `isInjected` comes from the same policy the prompt loader uses:
+        // the first 3 ENABLED logs are injected, the rest are visible but
+        // marked as over the limit.
+        for candidate in MemoryInjectionPolicy.dailyLogCandidates() {
+            let detail: String
+            if !candidate.isEnabled {
+                detail = offDetail
+            } else if !candidate.isInjected {
+                detail = overLimitDetail
+            } else if candidate.lineCount > 200 {
+                detail = "\(candidate.previewLineCount)/\(candidate.lineCount) lines injected"
+            } else {
+                detail = "\(candidate.lineCount) lines (full)"
             }
-            dayOffset += 1
+            let label: String
+            switch candidate.dayOffset {
+            case 0: label = AppLocalized("Today")
+            case 1: label = AppLocalized("Yesterday")
+            default: label = candidate.dateStr
+            }
+            items.append(AutoItem(
+                fileName: candidate.fileName,
+                kind: .daily,
+                name: "\(label) — \(candidate.fileName)",
+                detail: detail,
+                icon: "calendar",
+                content: candidate.content,
+                fileURL: memDir.appendingPathComponent(candidate.fileName),
+                hasContent: true,
+                isEnabled: candidate.isEnabled,
+                isInjected: candidate.isInjected
+            ))
         }
 
         return items

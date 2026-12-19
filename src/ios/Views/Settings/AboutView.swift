@@ -110,6 +110,12 @@ struct AboutView: View {
                         Text("Version \(appVersion)")
                             .font(.subheadline)
                             .foregroundColor(.secondary)
+                        // 二改作者署名: one quiet caption line under the version,
+                        // not a contributor card. Localized through the catalog
+                        // like every other About string.
+                        Text(AppLocalized("Modified by MikeHuang01"))
+                            .font(.caption)
+                            .foregroundColor(.secondary)
                         Text("Built \(buildDate)")
                             .font(.caption)
                             .foregroundColor(Color(UIColor.tertiaryLabel))
@@ -146,13 +152,9 @@ struct AboutView: View {
                                 .foregroundColor(.secondary)
                         }
                     } icon: {
-                        // [T-settings-plain-icons] Same colored-disc language as
-                        // the rest of Settings. These two rows were the last
-                        // holders of `classic: true` outside the offload page,
-                        // which drew a bare 17pt glyph next to rows that all use
-                        // a 25pt tinted disc — the one visual outlier left in
-                        // the About page.
-                        SettingsRowIcon(symbol: "link.circle.fill", size: 10.5, color: .blue)
+                        // r2 (build 60) About page: the GitHub row keeps the
+                        // bare system symbol instead of a tinted disc.
+                        SettingsRowIcon(symbol: "link.circle.fill", classic: true)
                     }
                 }
                 Link(destination: URL(string: "https://github.com/OpenMinis/OpenMinis/issues")!) {
@@ -166,7 +168,8 @@ struct AboutView: View {
                                 .foregroundColor(.secondary)
                         }
                     } icon: {
-                        SettingsRowIcon(symbol: "exclamationmark.circle.fill", size: 10.5, color: .orange)
+                        // r2 (build 60): this row's icon is a bare SF Symbol.
+                        Image(systemName: CompatSymbol.resolve("exclamationmark.circle.fill"))
                     }
                 }
             }

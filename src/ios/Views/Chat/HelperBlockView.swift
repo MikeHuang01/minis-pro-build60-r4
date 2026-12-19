@@ -390,32 +390,241 @@ struct HelperBlockInfo {
     /// "already being resumed", which re-enables the button.
     static func canRetryManually(_ info: HelperBlockInfo, hasChildSession: Bool) -> Bool {
         guard hasChildSession else { return false }
+        // A timeout detected by the UI may race with a still-live child. Keep
+        // Retry hidden until the real Stop path ends that run; otherwise
+        // resumeInterruptedHelper would simply refuse the active child.
+        guard info.retryState != "ui_timeout_waiting_stop" else { return false }
         guard case .finished(let status, _, _, _, _, _, _, _) = info.phase else { return false }
         return manuallyRetryableStatuses.contains(status)
     }
 
-    /// [T-helper-retry-affordance] Whether a block that still READS as running
-    /// has nothing live behind it.
-    ///
-    /// A run is live only while `AgentJobRegistry` holds a `.running` or
-    /// `.pending` job whose `runSessionId` is the child session. The registry
-    /// is in memory: after the app restarts, or when a job is dropped, the
-    /// card can keep showing "running" while nothing drives the child. That is
-    /// the ONE running state that offers the refresh button — from there
-    /// `resumeInterruptedHelper` can continue the child's transcript.
-    ///
-    /// A genuinely live run offers NO refresh button on purpose:
-    /// `resumeInterruptedHelper` returns early for a running/pending job, so
-    /// the press could only be a no-op. It gets the gray time-budget hint
-    /// below instead. `looksStuck` is deliberately not treated as stalled
-    /// here: the job is still in the registry, so the resume entry point
-    /// refuses that child too and the button would again be a lie.
-    @MainActor
-    static func isStalledRun(_ info: HelperBlockInfo, childId: String) -> Bool {
-        guard info.isRunning else { return false }
-        return !AgentJobRegistry.shared.list().contains {
-            $0.runSessionId == childId && ($0.state == .running || $0.state == .pending)
+    /// Startup gets a generous grace period: resolving the model, creating a
+    /// child session and loading its transcript normally take seconds, while
+    /// 45 seconds catches a wedged launch without flagging a slow device.
+    static let startingStallAfter: TimeInterval = 45
+
+    /// A helper block is active only after the tool invocation leaves its
+    /// argument-streaming state. Background `delegate_task` returns a successful
+    /// tool_result containing `status: running`, so `.success` is valid here too.
+    private static func helperInvocationStarted(_ block: AssistantBlock) -> Bool {
+        switch block.toolStatus {
+        case .some(.running), .some(.success): return true
+        case .some(.streaming), .some(.failed), .some(.cancelled), .none: return false
         }
+    }
+
+    /// The time available for a child to produce a result is the same budget
+    /// HelperRunner enforces, plus its documented wrap-up turn grace. Keep the
+    /// UI backstop aligned with that policy rather than inventing another limit.
+    static func helperTimeout(for block: AssistantBlock) -> TimeInterval? {
+        guard let minutes = budgetMinutes(for: block), minutes > 0 else { return nil }
+        return TimeInterval(minutes * 60) + AIChatViewModel.helperWrapUpGraceSeconds
+    }
+
+    /// A registry record is matched first by the child session, then by the
+    /// parent tool-use id. The latter covers the short `.pending` interval
+    /// before HelperRunner has attached a child session id to the job.
+    @MainActor
+    static func hasLiveHelperJob(for block: AssistantBlock, childId: String? = nil) -> Bool {
+        liveHelperJob(for: block, childId: childId) != nil
+    }
+
+    /// The exact active helper job for a block, including its pending period
+    /// before a child session is attached to the job.
+    @MainActor
+    static func liveHelperJob(for block: AssistantBlock, childId: String? = nil) -> AgentJob? {
+        AgentJobRegistry.shared.list().first { job in
+            guard job.state == .running || job.state == .pending,
+                  case .childOfCurrent(_, let parentToolUseId) = job.target else { return false }
+            if let childId, job.runSessionId == childId { return true }
+            return block.toolUseId != nil && parentToolUseId == block.toolUseId
+        }
+    }
+
+    /// Whether the child itself is still processing. This is a second source
+    /// of truth for the brief interval where the job registry was lost or has
+    /// not yet received its loop-end notification; Stop remains real there,
+    /// and Retry is suppressed because `resumeInterruptedHelper` would no-op.
+    @MainActor
+    static func hasLiveHelperProcess(childId: String?) -> Bool {
+        guard let childId else { return false }
+        return ViewModelCache.shared.get(for: childId)?.isProcessing == true
+    }
+
+    /// [T-helper-retry-affordance] A block that still reads as active but has
+    /// no live child job behind it. A missing registry job is enough to mark a
+    /// running block as interrupted; `.starting` gets the 45-second launch
+    /// grace because model resolution/session loading can briefly precede
+    /// registry registration. A timed-out startup is stalled even if a job
+    /// record still exists, so the UI can surface the real Stop control.
+    @MainActor
+    static func isStalledRun(_ info: HelperBlockInfo, block: AssistantBlock,
+                             childId: String?, now: Date = Date()) -> Bool {
+        // `.streaming` means the model is still emitting tool arguments; it is
+        // not a launched helper and must not age into a false timeout. Background
+        // delegates do have `.success` tool status while their JSON says running.
+        guard info.isRunning, helperInvocationStarted(block) else { return false }
+        let hasJob = hasLiveHelperJob(for: block, childId: childId)
+        let hasProcess = hasLiveHelperProcess(childId: childId)
+        if case .starting = info.phase {
+            guard let startedAt = block.toolStartTime else {
+                // Reloaded active records do not retain `toolStartTime`. When
+                // the registry also has no backing job, this is an orphan,
+                // not a fresh launch — reconciliation will finish it below.
+                return !hasJob && !hasProcess
+            }
+            return now.timeIntervalSince(startedAt) >= startingStallAfter && !hasJob && !hasProcess
+        }
+        return !hasJob && !hasProcess
+    }
+
+    /// Convert an orphaned or over-budget card to a terminal failure, so it
+    /// cannot spin forever as "starting" / "running". A live timed-out child
+    /// remains stoppable; a missing registry entry is only failed when the VM
+    /// itself is no longer processing. No guessed elapsed/turn counts are
+    /// written into the payload (the detail digest only shows observed facts).
+    @MainActor
+    @discardableResult
+    static func reconcileStalledRun(_ info: HelperBlockInfo, block: AssistantBlock,
+                                    childId: String?, now: Date = Date()) -> Bool {
+        if !info.isRunning {
+            // Keep Retry hidden only while the timed-out work can still be
+            // stopped. Once it is truly gone, release the marker and let the
+            // normal manual safe-resume gate decide whether Retry is possible.
+            guard info.retryState == "ui_timeout_waiting_stop",
+                  !hasLiveHelperJob(for: block, childId: childId),
+                  !hasLiveHelperProcess(childId: childId),
+                  var payload = AIChatViewModel.parseDelegateResult(block.content) else { return false }
+            payload.removeValue(forKey: "retry_state")
+            guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
+                  let json = String(data: data, encoding: .utf8) else { return false }
+            block.content = json
+            return true
+        }
+        // Do not timeout a delegate_tool while its input arguments are still
+        // streaming from the model. The helper begins only after that block
+        // transitions to `.running` and HelperRunner is entered.
+        guard helperInvocationStarted(block) else { return false }
+        let isStarting: Bool = { if case .starting = info.phase { return true }; return false }()
+        let liveJob = liveHelperJob(for: block, childId: childId)
+        let hasLiveJob = liveJob != nil
+        // Running jobs use the registry's actual start time. On a reloaded
+        // transcript, an orphaned `.running` result may have no in-memory tool
+        // timestamp; absence of its registry job is still sufficient evidence
+        // to finish it as interrupted without inventing an elapsed duration.
+        let start = isStarting ? block.toolStartTime : (liveJob?.startedAt ?? block.toolStartTime)
+        let elapsed = start.map { now.timeIntervalSince($0) }
+        let startupTimedOut = isStarting && (elapsed.map { $0 >= startingStallAfter } ?? false)
+        let runTimedOut = !isStarting && (helperTimeout(for: block).flatMap { budget in
+            elapsed.map { $0 >= budget }
+        } ?? false)
+        let hasLiveProcess = hasLiveHelperProcess(childId: childId)
+        // Missing registry records mean a running child was lost. A `.starting`
+        // block gets its same 45-second launch grace before a missing job is
+        // treated as evidence; an extant but over-budget job becomes a failed
+        // card with a real Stop action rather than remaining "starting".
+        let missingJobExpired = !hasLiveJob && (isStarting
+            ? (elapsed.map { $0 >= startingStallAfter } ?? true)
+            : true)
+        // A pending job is still in asynchronous setup and cannot be cancelled
+        // by the registry's existing child-stop API. The card may report that
+        // startup exceeded its grace, but it shows no Stop until there is an
+        // actual running job/process; Retry remains gated on every live job.
+        guard missingJobExpired || startupTimedOut || runTimedOut else { return false }
+
+        let didTimeOut = startupTimedOut || runTimedOut
+        let missingRunningJob = missingJobExpired && !isStarting && !didTimeOut
+        // A vanished registry record after a confirmed run is interruption,
+        // not a fabricated execution failure. A startup/budget expiry is a
+        // timeout; other orphaned starts use the generic failure label.
+        let terminalStatus = missingRunningJob ? "interrupted" : "failed"
+        let reason = didTimeOut ? AppLocalized("Timed out")
+            : (missingRunningJob ? AppLocalized("Interrupted") : AppLocalized("Failed"))
+        var payload = AIChatViewModel.parseDelegateResult(block.content) ?? [:]
+        payload.merge([
+            "ok": false,
+            "status": terminalStatus,
+            "error_kind": reason,
+            "error_detail": reason,
+            "retryable": false,
+            "ui_timeout_reconciled": didTimeOut,
+        ]) { _, new in new }
+        // Keep reconciliation alive while any registry job remains. A `.pending`
+        // setup job is not stoppable yet (no child VM), so no button is shown;
+        // if it reaches `.running`, the next refresh reveals the real Stop
+        // action. This marker also blocks Retry while resume would be a no-op.
+        if hasLiveJob || hasLiveProcess {
+            payload["retry_state"] = "ui_timeout_waiting_stop"
+        }
+        if let childId { payload["child_session_id"] = childId }
+        if let toolUseId = block.toolUseId { payload["parent_tool_use_id"] = toolUseId }
+        if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
+           let json = String(data: data, encoding: .utf8) {
+            block.content = json
+            block.toolStatus = .failed(message: reason)
+            return true
+        }
+        return false
+    }
+
+    /// A stop is offered only when its registry or child-process action can
+    /// reach something live. In particular, `.starting` without either is
+    /// reconciled to a terminal state instead of showing a decorative button.
+    @MainActor
+    static func canStopHelper(block: AssistantBlock, childId: String?) -> Bool {
+        let job = liveHelperJob(for: block, childId: childId)
+        // The runner's `.pending` phase includes uninterruptible async setup.
+        // Even if the child VM has just started, cancelling it here can race
+        // with `markRunning` and produce a ghost job, so do not surface Stop.
+        if job?.state == .pending { return false }
+        if let job { return job.state == .running && job.runSessionId != nil }
+        // Registry-missing child process: direct cancel is the only real action.
+        return hasLiveHelperProcess(childId: childId)
+    }
+
+    /// Retry must not be offered while ANY real registry job remains active,
+    /// including pending setup: the shared resume path refuses that child.
+    @MainActor
+    static func canRetryHelper(_ info: HelperBlockInfo, block: AssistantBlock,
+                               childId: String?) -> Bool {
+        guard !hasLiveHelperJob(for: block, childId: childId),
+              !hasLiveHelperProcess(childId: childId) else { return false }
+        return canRetryManually(info, hasChildSession: childId != nil)
+    }
+
+    /// Reuse the registry's sibling-aware user-stop path when the child session
+    /// exists. Before that point, cancel the actual pending registry job and
+    /// mute the parent callback so a late result cannot restart the delegation.
+    @MainActor
+    @discardableResult
+    static func stopHelper(block: AssistantBlock, childId: String?) -> Bool {
+        let job = liveHelperJob(for: block, childId: childId)
+        // Match visibility gate: no cancellation API owns the asynchronous
+        // pre-running setup task, and cancelling the child there races with
+        // the runner's next `markRunning` call.
+        if job?.state == .pending { return false }
+        let resolvedChildId = childId ?? job?.runSessionId
+        if let resolvedChildId {
+            let stopped = AgentJobRegistry.shared.stopSubAgentByUser(
+                childSessionId: resolvedChildId, reason: "user stopped this sub agent")
+            if stopped > 0 { return true }
+            if let child = ViewModelCache.shared.get(for: resolvedChildId), child.isProcessing {
+                child.cancel()
+                if let job {
+                    AgentJobRegistry.shared.cancel(jobId: job.id,
+                                                  reason: "user stopped this sub agent", silent: true)
+                }
+                return true
+            }
+        }
+        // A pending job without a child VM cannot be stopped by the existing
+        // cancellation APIs. Do not render a button that would be a no-op.
+        guard let job, job.state == .running, job.runSessionId != nil else { return false }
+        if case .childOfCurrent(let parentId, _) = job.target {
+            ViewModelCache.shared.get(for: parentId)?.muteDelegationResults(reason: "user stopped this sub agent")
+        }
+        AgentJobRegistry.shared.cancel(jobId: job.id, reason: "user stopped this sub agent", silent: true)
+        return true
     }
 
     /// Seconds represented by a running card's "m:ss" clock. nil when the clock
@@ -690,10 +899,19 @@ struct HelperBlockView: View {
             // above instead. A finished run offers the refresh alone when it
             // has a child transcript to continue. Once a retry starts the
             // block turns .running and the control slot follows it.
-            if info.isRunning, let childId = helperChildId {
-                if isStalledRun(info, childId: childId) { retryControl(info) }
-                stopControl(childId)
-            } else if canManuallyRetry(info) {
+            if info.isRunning {
+                if isStalledRun(info, childId: helperChildId), helperChildId != nil {
+                    retryControl(info)
+                }
+                if canStopHelper(childId: helperChildId) {
+                    stopControl(helperChildId)
+                }
+            } else if canStopHelper(childId: helperChildId) {
+                // A time-budget backstop may have marked the card failed while
+                // the child is still unwinding. Stop stays available until the
+                // registry/process is actually gone; Retry stays hidden then.
+                stopControl(helperChildId)
+            } else if HelperBlockInfo.canRetryHelper(info, block: block, childId: helperChildId) {
                 retryControl(info)
             }
             Image(systemName: CompatSymbol.resolve("chevron.right"))
@@ -711,28 +929,23 @@ struct HelperBlockView: View {
         .contentShape(RoundedRectangle(cornerRadius: 12))
         .onTapGesture { detailBlock = block }
         .onAppear { pulse = true }
+        // Keep the card's state reconciled while it is visible. A five-second
+        // cadence is responsive enough for the launch grace and run budget,
+        // without adding a per-second timer to every transcript cell.
+        .compatTask(id: block.id) {
+            while !Task.isCancelled {
+                let keepReconciling = await MainActor.run {
+                    _ = HelperBlockInfo.reconcileStalledRun(
+                        HelperBlockInfo.parse(block), block: block, childId: helperChildId)
+                    let current = HelperBlockInfo.parse(block)
+                    return current.isRunning || current.retryState == "ui_timeout_waiting_stop"
+                }
+                guard keepReconciling else { return }
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+            }
+        }
         .accessibilityIdentifier("assistantDelegateBlock")
     }
-
-    /// Whether this card offers the refresh. The rule lives in
-    /// `HelperBlockInfo.canRetryManually` so the states it covers are one
-    /// list, not a condition spread over the view.
-    ///
-    /// [T-helper-retry-affordance] It used to require the payload's own
-    /// `retryable` flag and only `failed` / `timeout`, which left out exactly
-    /// the runs the report was about: a CANCELLED sub agent (the user stopped
-    /// it, or a sibling Stop did) had no way back, and a run the app lost
-    /// ("interrupted") was the only one with a button. Now the status list in
-    /// `HelperBlockInfo` is the only gate; the payload's `retryable` flag and
-    /// its persisted `retry_state` marker are automatic-retry bookkeeping and
-    /// never hide the manual button.
-    private func canManuallyRetry(_ info: HelperBlockInfo) -> Bool {
-        HelperBlockInfo.canRetryManually(info, hasChildSession: hasChildSession)
-    }
-
-    /// A child session to continue. The live block carries the link; a
-    /// reloaded one only has the result payload.
-    private var hasChildSession: Bool { helperChildId != nil }
 
     /// [T-helper-retry-affordance] A run whose block still says "running" but
     /// which nothing is driving any more — the process that owned the job is
@@ -741,8 +954,13 @@ struct HelperBlockView: View {
     /// no `.running` / `.pending` registry job with this child session id.
     /// A genuinely live run returns false and gets the gray budget hint.
     @MainActor
-    private func isStalledRun(_ info: HelperBlockInfo, childId: String) -> Bool {
-        HelperBlockInfo.isStalledRun(info, childId: childId)
+    private func isStalledRun(_ info: HelperBlockInfo, childId: String?) -> Bool {
+        HelperBlockInfo.isStalledRun(info, block: block, childId: childId)
+    }
+
+    @MainActor
+    private func canStopHelper(childId: String?) -> Bool {
+        HelperBlockInfo.canStopHelper(block: block, childId: childId)
     }
 
     /// [T-helper-retry-affordance] The gray long-running notice, ONLY for a
@@ -751,14 +969,14 @@ struct HelperBlockView: View {
     /// `HelperBlockInfo.runningTimeHint` for the 80%-of-budget rule.
     @MainActor
     private func runningTimeHint(_ info: HelperBlockInfo) -> String? {
-        guard info.isRunning, let childId = helperChildId,
-              !isStalledRun(info, childId: childId) else { return nil }
+        guard info.isRunning,
+              !isStalledRun(info, childId: helperChildId) else { return nil }
         return HelperBlockInfo.runningTimeHint(for: block, info: info)
     }
 
     /// [T-helper-block-stop-button] Classic stop-recording look: red disc with
     /// a white rounded square cut out of it.
-    private func stopControl(_ childId: String) -> some View {
+    private func stopControl(_ childId: String?) -> some View {
         Button {
             // [T-sub-agents-stop-silent] Go through the registry, not
             // straight to the child's `cancel()`. Stopping the child
@@ -777,12 +995,7 @@ struct HelperBlockView: View {
             // a new agent start (real case 2026-09-07 19:59:08).
             // Mute + cancel siblings live in the registry, shared with
             // the child's own page ([T-subagent-stop-from-own-page]).
-            let stopped = AgentJobRegistry.shared.stopSubAgentByUser(
-                childSessionId: childId, reason: "user stopped this sub agent")
-            // No job behind it (the registry is in-memory, so a run
-            // from a previous process has none): stop the loop itself,
-            // which is all there is left to stop.
-            if stopped == 0 { ViewModelCache.shared.get(for: childId)?.cancel() }
+            _ = HelperBlockInfo.stopHelper(block: block, childId: childId)
         } label: {
             ZStack {
                 Circle().fill(Color.red).frame(width: 24, height: 24)
@@ -1639,8 +1852,8 @@ struct ClaudeAgentRow: View {
     /// classic card, only for a run that still has a live job behind it.
     @MainActor
     private func runningTimeHint(_ info: HelperBlockInfo) -> String? {
-        guard info.isRunning, let childId,
-              !HelperBlockInfo.isStalledRun(info, childId: childId) else { return nil }
+        guard info.isRunning,
+              !HelperBlockInfo.isStalledRun(info, block: block, childId: childId) else { return nil }
         return HelperBlockInfo.runningTimeHint(for: block, info: info)
     }
 
@@ -1708,30 +1921,19 @@ struct ClaudeAgentRow: View {
                 }
             }
             Spacer(minLength: 4)
-            if info.isRunning, let childId {
+            if info.isRunning {
                 // [T-helper-retry-affordance] Only a stalled run (still reads
                 // running, no live registry job) offers the refresh; a live
                 // one keeps just Stop and the gray budget hint above.
-                if HelperBlockInfo.isStalledRun(info, childId: childId) {
+                if HelperBlockInfo.isStalledRun(info, block: block, childId: childId), childId != nil {
                     HelperRetryButton(block: block, isResume: false, diameter: 22)
                 }
-                // Same stop path as the card (HelperBlockView): through the
-                // registry, so the whole sibling set stops and no callback
-                // restarts it.
-                Button {
-                    let stopped = AgentJobRegistry.shared.stopSubAgentByUser(
-                        childSessionId: childId, reason: "user stopped this sub agent")
-                    if stopped == 0 { ViewModelCache.shared.get(for: childId)?.cancel() }
-                } label: {
-                    ZStack {
-                        Circle().fill(Color.red).frame(width: 22, height: 22)
-                        RoundedRectangle(cornerRadius: 2).fill(Color.white).frame(width: 8, height: 8)
-                    }
-                    .contentShape(Circle())
+                if HelperBlockInfo.canStopHelper(block: block, childId: childId) {
+                    helperStopControl(childId)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(AppLocalized("Stop"))
-            } else if HelperBlockInfo.canRetryManually(info, hasChildSession: childId != nil) {
+            } else if HelperBlockInfo.canStopHelper(block: block, childId: childId) {
+                helperStopControl(childId)
+            } else if HelperBlockInfo.canRetryHelper(info, block: block, childId: childId) {
                 // [T-helper-retry-affordance] failed / timeout / cancelled /
                 // interrupted — the same status list and the same safe resume
                 // call as the classic card, through `HelperRetryButton`.
@@ -1742,7 +1944,34 @@ struct ClaudeAgentRow: View {
         .padding(.vertical, 6)
         .contentShape(Rectangle())
         .onTapGesture { detailBlock = block }
+        .compatTask(id: block.id) {
+            while !Task.isCancelled {
+                let keepReconciling = await MainActor.run {
+                    _ = HelperBlockInfo.reconcileStalledRun(
+                        HelperBlockInfo.parse(block), block: block, childId: childId)
+                    let current = HelperBlockInfo.parse(block)
+                    return current.isRunning || current.retryState == "ui_timeout_waiting_stop"
+                }
+                guard keepReconciling else { return }
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+            }
+        }
         .accessibilityAddTraits(.isButton)
+    }
+
+    private func helperStopControl(_ childId: String?) -> some View {
+        Button {
+            _ = HelperBlockInfo.stopHelper(block: block, childId: childId)
+        } label: {
+            ZStack {
+                Circle().fill(Color.red).frame(width: 22, height: 22)
+                RoundedRectangle(cornerRadius: 2).fill(Color.white).frame(width: 8, height: 8)
+            }
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(AppLocalized("Stop"))
+        .accessibilityIdentifier("helperStopButton")
     }
 }
 

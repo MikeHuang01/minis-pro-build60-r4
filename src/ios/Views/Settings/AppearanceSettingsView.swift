@@ -438,6 +438,13 @@ struct AppearanceSettingsView: View {
                     Text(AppLocalized("Colored")).tag(SettingsIconStyle.colored.rawValue)
                     Text(AppLocalized("Plain")).tag(SettingsIconStyle.plain.rawValue)
                 }
+                // [T-settings-iconstyle-lookup] Keep the process cache in step
+                // with the stored key: the icon views no longer each hold an
+                // @AppStorage observer, so this is the one place that pushes
+                // the new value out.
+                .onChange(of: settingsIconStyle) { value in
+                    SettingsIconStyle.setCurrent(value)
+                }
             } footer: {
                 Text("Plain shows the settings icons as simple line glyphs without the colored circles.")
             }

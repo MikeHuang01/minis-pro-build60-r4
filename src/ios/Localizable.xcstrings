@@ -1,6 +1,259 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Only shown on a Jailbroken device. These capabilities are detected, not granted here." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only shown on a Jailbroken device. These capabilities are detected, not granted here."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅在越狱设备上显示。这些能力由系统探测，不能在这里授予。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "僅在越獄裝置上顯示。這些能力由系統偵測，不能在這裡授予。"
+          }
+        }
+      }
+    },
+    "Linux is mounted in this process, so these operations wait for the next launch." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Linux is mounted in this process, so these operations wait for the next launch."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Linux 已在当前进程中挂载，这些操作会等待下次启动时执行。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Linux 已在目前程序中掛載，這些操作會等待下次啟動時執行。"
+          }
+        }
+      }
+    },
+    "Force-quit Minis in the app switcher and reopen it within 10 minutes; the queued operation runs once. Minis cannot restart itself." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Force-quit Minis in the app switcher and reopen it within 10 minutes; the queued operation runs once. Minis cannot restart itself."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请从应用切换器中强制退出 Minis，并在 10 分钟内重新打开；排队的操作会执行一次。Minis 无法自行重启。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請從 App 切換器中強制結束 Minis，並在 10 分鐘內重新開啟；排隊的操作會執行一次。Minis 無法自行重新啟動。"
+          }
+        }
+      }
+    },
+    "If it's in iCloud Drive, on this iPhone, or on a server, open it once in the Files app, then pull down to refresh." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "If it's in iCloud Drive, on this iPhone, or on a server, open it once in the Files app, then pull down to refresh."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果它在 iCloud 云盘、「我的 iPhone」或服务器上，请先在「文件」App 中打开一次，然后下拉刷新。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果它在 iCloud 雲盤、「我的 iPhone」或伺服器上，請先在「檔案」App 中開啟一次，然後下拉重新整理。"
+          }
+        }
+      }
+    },
+    "Inject into system prompt" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inject into system prompt"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "注入到系统提示"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "注入到系統提示"
+          }
+        }
+      }
+    },
+    "Off — not injected" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Off — not injected"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已关闭 — 不注入"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已關閉 — 不注入"
+          }
+        }
+      }
+    },
+    "On — over the 3-log limit, not injected" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "On — over the 3-log limit, not injected"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已开启 — 超出 3 篇上限，不注入"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已開啟 — 超出 3 篇上限，不注入"
+          }
+        }
+      }
+    },
+    "Only the 3 most recent enabled daily logs are injected. Turning off SOUL.md stops its personality text; the assistant's name and response style still apply." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only the 3 most recent enabled daily logs are injected. Turning off SOUL.md stops its personality text; the assistant's name and response style still apply."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只注入最近 3 篇已启用的每日记录。关闭 SOUL.md 会停止其人格文本，但助手的名称与回复风格仍然生效。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只注入最近 3 篇已啟用的每日記錄。關閉 SOUL.md 會停止其人格文本，但助手的名稱與回覆風格仍然生效。"
+          }
+        }
+      }
+    },
+    "Run stopped without a result" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Run stopped without a result"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "运行已停止，没有返回结果"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "執行已停止，沒有返回結果"
+          }
+        }
+      }
+    },
+    "Turn off a switch to stop injecting that file. The file stays on disk and can be turned back on at any time. This applies to every chat on this device." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turn off a switch to stop injecting that file. The file stays on disk and can be turned back on at any time. This applies to every chat on this device."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭开关即可停止注入该文件。文件仍保留在磁盘上，随时可以重新打开。此设置对本机所有聊天生效。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "關閉開關即可停止注入該檔案。檔案仍保留在磁碟上，隨時可以重新開啟。此設定對本機所有聊天生效。"
+          }
+        }
+      }
+    },
+    "Modified by MikeHuang01" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modified by MikeHuang01"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "二改作者：MikeHuang01"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "二改作者：MikeHuang01"
+          }
+        }
+      }
+    },
     "Over 80 percent of its time budget used — still running" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -273736,6 +273989,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "运行失败"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "執行失敗"
           }
         }
       }

@@ -13,7 +13,6 @@ struct RootfsManagementView: View {
     @StateObject private var viewModel = RootfsManagementViewModel()
     @State private var showFileBrowser = false
     @State private var showRootfsActions = false
-    @State private var showMaintenanceDetails = false
     @State private var rootfsActionAfterDismiss: (() -> Void)?
     @State private var showMinisDevFileImporter = false
     /// [T-rootfs-ui-minisdev-card] The card's reference details start folded:
@@ -142,16 +141,21 @@ struct RootfsManagementView: View {
                         .font(.caption).foregroundColor(.secondary)
                 }
                 if viewModel.requiresMaintenanceForRootfsActions {
-                    DisclosureGroup(isExpanded: $showMaintenanceDetails) {
-                        Text(AppLocalized("The Linux filesystem is mounted in this process and cannot safely be reset or restored now. Minis cannot restart itself. Force-quit it from the app switcher and reopen it within 10 minutes; the queued operation runs once in maintenance mode. If the time expires, the operation is discarded and nothing changes."))
-                            .font(.caption2)
-                            .foregroundColor(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    } label: {
-                        Text(AppLocalized("Why is a cold restart required?"))
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
+                    // [T-rootfs-cold-restart-footnote] This was a
+                    // DisclosureGroup labelled "Why is a cold restart
+                    // required?" — an extra tap to read a sentence, and a
+                    // control that looked like an action. The user asked for it
+                    // to read like the other explanatory footnotes on this page
+                    // (the Info section's small grey lines), so it is one now:
+                    // a short cause, then the instruction, both caption2.
+                    Text(AppLocalized("Linux is mounted in this process, so these operations wait for the next launch."))
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(AppLocalized("Force-quit Minis in the app switcher and reopen it within 10 minutes; the queued operation runs once. Minis cannot restart itself."))
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if let queued = viewModel.pendingMaintenanceOperation {
                     Label(String(format: AppLocalized("Queued for the next launch: %@"), queued.localizedTitle),

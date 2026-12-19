@@ -51,4 +51,29 @@ let toolSheet = try source("Views/Chat/ToolLiveSheet.swift")
 check(toolSheet.contains("DetailCodeCard(text: outputText)")
       && toolSheet.contains("UIPasteboard.general.string = text"),
       "existing tool output card copy affordance remains intact")
+
+// [T-tool-doc-contrast] The classic "Minis Pro 电脑" document/output card used a
+// hardcoded near-black background in BOTH schemes, so light mode drew black
+// text on it. Pin the adaptive surface/text and the r2 About page contract.
+let colors = try source("Views/Chat/AIChatView/Support/ChatColors.swift")
+let textCard = (toolSheet.components(separatedBy: "private struct ComputerTextCardStyle: ViewModifier {").last ?? "")
+    .components(separatedBy: "// MARK: - Numbered diff").first ?? ""
+check(textCard.contains("ChatColors.documentCardBg")
+      && !textCard.contains(".background(Color(white: 0.12))"),
+      "document card surface follows the system appearance, not a hardcoded near-black")
+check(!toolSheet.contains("ComputerViewStyle.current == .cards ? .primary : accentColor")
+      && toolSheet.contains(".foregroundColor(ChatColors.documentCardText)"),
+      "tool document text is label-coloured in both Minis Computer styles")
+check(colors.contains("static let documentCardBg = Color(UIColor.secondarySystemBackground)")
+      && colors.contains("static let documentCardText = Color(UIColor.label)"),
+      "document card palette uses adaptive system colours for light and dark")
+let about = try source("Views/Settings/AboutView.swift")
+check(about.contains("Text(AppLocalized(\"Modified by MikeHuang01\"))"),
+      "About credits the second editor MikeHuang01")
+check(about.contains("Text(\"Built \\(buildDate)\")") && about.contains("Text(environmentLine)")
+      && !about.contains("contributorTitle"),
+      "About keeps the build date + environment lines and has no contributor card back")
+check(about.contains("SettingsRowIcon(symbol: \"link.circle.fill\", classic: true)")
+      && about.contains("Image(systemName: CompatSymbol.resolve(\"exclamationmark.circle.fill\"))"),
+      "About link rows use the bare r2 icons, matching the original layout")
 print("SummaryCopyTests passed")

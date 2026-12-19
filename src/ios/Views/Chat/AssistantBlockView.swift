@@ -647,6 +647,37 @@ struct ToolCapsuleView: View {
                     }
                     .buttonStyle(.plain)
                 }
+
+                // [T-tool-failure-surface-inline] How the call ENDED, folded
+                // into the capsule's own row instead of floating beside it.
+                //
+                // The first cut drew the reason + refresh as two separate chips
+                // OUTSIDE the pill, so a failed call read as three unrelated
+                // objects ("capsule … red text … circle"). A tool call and why
+                // it broke are one fact, so they now share the pill's
+                // background: `icon · call · │ reason ⟳`. The rule that decides
+                // which statuses carry a note (and what a cancellation says)
+                // lives in `inlineStatusNote`, so the pill and the fold row
+                // agree instead of each re-deriving "is this a failure?".
+                if isFailedTool || isCancelledTool, let note = Self.inlineStatusNote(block) {
+                    Rectangle()
+                        .fill(statusNoteColor.opacity(0.35))
+                        .frame(width: 1, height: 14)
+                    Text(note)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(statusNoteColor)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        // Yields width to the call's own title before it
+                        // truncates: the call is what identifies the row.
+                        .layoutPriority(-1)
+                        .frame(maxWidth: 170, alignment: .leading)
+                        .accessibilityLabel(Text(note))
+                }
+                // The refresh circle, now INSIDE the pill at its trailing end.
+                if isFailedTool {
+                    retryToolButton
+                }
             }
             .padding(.horizontal, 12)
             .frame(height: 36)
@@ -754,24 +785,6 @@ struct ToolCapsuleView: View {
                 }
                 .equatable()
             }
-            // [T-tool-failure-surface] A failed call says WHAT failed and WHY,
-            // next to it, and offers a retry. The capsule's own text is the
-            // call, its icon turns red, and the reason only existed inside the
-            // detail sheet — so a run of calls left the user tapping each one
-            // to find the broken call and read a paragraph to learn the cause.
-            if isFailedTool {
-                if let reason = Self.failureReason(block) {
-                    Text(reason)
-                        .font(.system(size: 11))
-                        .foregroundColor(.red)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .padding(.leading, 6)
-                        .frame(maxWidth: 220, alignment: .leading)
-                        .accessibilityLabel(Text(reason))
-                }
-                retryToolButton
-            }
             // [T-tool-bg-suspended-hint] Yellow ⓘ just outside the capsule's
             // trailing edge when this tool was likely suspended by the OS in the
             // background. Tapping shows an alert offering to enable enhanced
@@ -862,10 +875,84 @@ struct ToolCapsuleView: View {
     // MARK: - Failure surface [T-tool-failure-surface]
 
     /// The call ended in failure (not a cancellation, not a stop): the capsule
-    /// then names the reason beside itself and offers a retry.
+    /// then names the reason and offers a retry, both INSIDE the pill.
     private var isFailedTool: Bool {
         if case .failed = block.toolStatus { return true }
         return false
+    }
+
+    /// [T-tool-failure-surface-inline] The call was cancelled — the user's Stop,
+    /// a sibling Stop, or turn cleanup. It is NOT a failure (`.failed`) and gets
+    /// no retry, but it does get a one-word reason so "Cancelled" stops being an
+    /// unexplained terminal state. Kept apart from `isFailedTool` on purpose:
+    /// the old surface only handled `.failed`, which is exactly why a cancelled
+    /// call said nothing at all.
+    private var isCancelledTool: Bool {
+        if case .cancelled = block.toolStatus { return true }
+        return false
+    }
+
+    /// The colour the inline note wears: red for a real failure, the same
+    /// warning yellow the capsule's own icon uses for a cancellation.
+    private var statusNoteColor: Color {
+        isFailedTool ? .red : .yellow
+    }
+
+    /// [T-tool-failure-surface-inline] The one short note the pill shows for a
+    /// call that ended badly: the reason for a failure, or — for a cancellation
+    /// — WHAT was cancelled and how we know, so "已取消" alone is not the whole
+    /// story.
+    ///
+    /// It prefers the block's own reported text (which names the cause) and
+    /// only falls back to a generic localized word when the block carries none
+    /// (a turn-cleanup cancel writes no output, so there is nothing to quote).
+    /// The word itself is decided by `endingNote(block:)` so the fold row and
+    /// this pill cannot disagree.
+    static func inlineStatusNote(_ block: AssistantBlock) -> String? {
+        endingNote(block: block)
+    }
+
+    /// [T-tool-failure-surface-inline] The reason string for a call that ended
+    /// without success — shared by the pill and the fold row.
+    ///
+    /// `.failed`: the tool's own first error line (see `failureReason`), else
+    /// "Tool Failed". `.cancelled`: the cancellation text the loop wrote into
+    /// `content` (a user Stop leaves a system-reminder naming the operation; a
+    /// turn-cleanup cancel leaves nothing) with the markup stripped, else the
+    /// generic "Cancelled". Nil for any other status.
+    static func endingNote(block: AssistantBlock) -> String? {
+        switch block.toolStatus {
+        case .failed:
+            return failureReason(block) ?? AppLocalized("Tool Failed")
+        case .cancelled:
+            return cancelledReason(block) ?? AppLocalized("Cancelled")
+        default:
+            return nil
+        }
+    }
+
+    /// [T-tool-failure-surface-inline] Why a call was cancelled, read from the
+    /// only place that records it: the block's `content`.
+    ///
+    /// The loop writes one known marker when a call is stopped mid-flight —
+    /// `<system-reminder>The user cancelled this operation. The returned result
+    /// may be incomplete.</system-reminder>` (see `AIChatViewModel+ConcurrentTools`
+    /// precheck / CancellationError / tail-cancel paths). We map THAT marker to
+    /// the localized "Stopped" so the pill distinguishes "you stopped it" from
+    /// a silent turn-cleanup cancel, without leaking the English system text
+    /// into a localised UI. A turn-cleanup cancel writes no marker and any
+    /// other content is the call's own (partial) output, not a reason — both
+    /// return nil, so the caller shows the plain "Cancelled". We never invent a
+    /// cause we cannot read.
+    static func cancelledReason(_ block: AssistantBlock) -> String? {
+        let content = block.content.lowercased()
+        if content.contains("user cancelled this operation")
+            || content.contains("user canceled this operation")
+            || content.contains("this response was cancelled")
+            || content.contains("this response was canceled") {
+            return AppLocalized("Stopped")
+        }
+        return nil
     }
 
     /// The first line of the failure output — the error as the tool reported
@@ -937,16 +1024,18 @@ struct ToolCapsuleView: View {
             ZStack {
                 Circle()
                     .fill(Color.red.opacity(retryToolEnabled ? 0.15 : 0.07))
-                    .frame(width: 22, height: 22)
+                    .frame(width: 20, height: 20)
                 Image(systemName: CompatSymbol.resolve("arrow.clockwise"))
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 10, weight: .semibold))
                     .foregroundColor(retryToolEnabled ? .red : Color.red.opacity(0.35))
             }
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .disabled(!retryToolEnabled)
-        .padding(.leading, 6)
+        // Inside the pill now: a small leading gap, never extra side padding
+        // that would make the capsule wider than its 36 pt row.
+        .padding(.leading, 2)
         // Same wording as the long-press item that performs the same re-run.
         .accessibilityLabel(LKey("Re-run From Here"))
         .accessibilityIdentifier("toolRetryButton")
@@ -1035,6 +1124,11 @@ struct ToolGroupRowView: View {
     /// "1 failed" and stop there, so the one thing the reader wants — the name
     /// — was only available by opening the run.
     var failedToolName: String? = nil
+    /// [T-tool-failure-surface] Which call was CANCELLED ("shell_execute · npm
+    /// run dev"), from `ToolFoldPlanner.cancelledCallName(in:)`. The same
+    /// complaint as `failedToolName`: "1 cancelled" said how many but never
+    /// which call, so a stopped call could not be found without opening the run.
+    var cancelledToolName: String? = nil
 
     /// Fixed so the list can estimate the row exactly (see
     /// `estimateItemHeight`), with no first-measure correction.
@@ -1073,6 +1167,7 @@ struct ToolGroupRowView: View {
         if failedCount > 0 { parts.append(failedText) }
         if failedCount > 0, let failedToolName { parts.append(failedToolName) }
         if cancelledCount > 0 { parts.append(cancelledText) }
+        if cancelledCount > 0, let cancelledToolName { parts.append(cancelledToolName) }
         return parts.joined(separator: ", ")
     }
 
@@ -1106,6 +1201,18 @@ struct ToolGroupRowView: View {
                                 .foregroundColor(.red.opacity(0.85))
                         }
                     }
+                    // [T-tool-failure-surface] Same for a cancelled single call:
+                    // name which call was stopped, not just that one was.
+                    if cancelledCount > 0 {
+                        Text(cancelledText)
+                            .font(.system(size: 13))
+                            .foregroundColor(.yellow)
+                        if let cancelledToolName {
+                            Text(verbatim: cancelledToolName)
+                                .font(.system(size: 13))
+                                .foregroundColor(.yellow.opacity(0.85))
+                        }
+                    }
                 } else {
                 Image(systemName: CompatSymbol.resolve(claudeIcon))
                     .font(.system(size: 15, weight: .regular))
@@ -1128,6 +1235,19 @@ struct ToolGroupRowView: View {
                         Text(verbatim: failedToolName)
                             .font(.system(size: 13))
                             .foregroundColor(.red.opacity(0.85))
+                    }
+                }
+                // [T-tool-failure-surface] A cancelled run names its call too:
+                // "1 cancelled · shell_execute · npm run dev" — which call was
+                // stopped, not just that one was.
+                if cancelledCount > 0 {
+                    Text(cancelledText)
+                        .font(.system(size: 13))
+                        .foregroundColor(.yellow)
+                    if let cancelledToolName {
+                        Text(verbatim: cancelledToolName)
+                            .font(.system(size: 13))
+                            .foregroundColor(.yellow.opacity(0.85))
                     }
                 }
                 }
@@ -1173,6 +1293,11 @@ struct ToolGroupRowView: View {
                 if cancelledCount > 0 {
                     Text(verbatim: "·")
                     Text(cancelledText)
+                    if let cancelledToolName {
+                        Text(verbatim: cancelledToolName)
+                            .foregroundColor(.yellow.opacity(0.85))
+                            .truncationMode(.tail)
+                    }
                 }
             }
             .font(.system(size: 13))

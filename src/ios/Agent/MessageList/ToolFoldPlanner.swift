@@ -363,13 +363,30 @@ extension ToolFoldPlanner {
     /// this fixes. nil when nothing in the run failed, and for a run whose
     /// failure carries neither a tool name nor a summary.
     static func failedCallName(in blocks: ArraySlice<AssistantBlock>) -> String? {
-        guard let failed = blocks.first(where: { block in
-            if case .failed = block.toolStatus { return true }
-            return false
-        }) else { return nil }
-        let name = wireName(failed)
-        let summary: String? = failed.toolSummary?.isEmpty == false ? failed.toolSummary : nil
-        let raw = (summary ?? failed.toolDescription)
+        callName(in: blocks, matching: { if case .failed = $0.toolStatus { return true }; return false })
+    }
+
+    /// [T-tool-failure-surface] The first CANCELLED call of a folded run, named
+    /// the same way `failedCallName` names a failed one.
+    ///
+    /// A folded row that says "1 cancelled" answers *how many* but not *which*,
+    /// and a cancellation is exactly the case the user asked to identify — the
+    /// row should read "1 cancelled · shell_execute · npm run dev" so a stopped
+    /// call is findable without opening the run. nil when nothing in the run was
+    /// cancelled (or it carries no name).
+    static func cancelledCallName(in blocks: ArraySlice<AssistantBlock>) -> String? {
+        callName(in: blocks, matching: { if case .cancelled = $0.toolStatus { return true }; return false })
+    }
+
+    /// [T-tool-failure-surface] "wire name · short detail" for the first block a
+    /// predicate accepts. Shared by the failed / cancelled lookups so the two
+    /// rows format a call identically.
+    private static func callName(in blocks: ArraySlice<AssistantBlock>,
+                                 matching match: (AssistantBlock) -> Bool) -> String? {
+        guard let block = blocks.first(where: match) else { return nil }
+        let name = wireName(block)
+        let summary: String? = block.toolSummary?.isEmpty == false ? block.toolSummary : nil
+        let raw = (summary ?? block.toolDescription)
             .replacingOccurrences(of: "\n", with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         // A recap of the call, not a second line: long enough to recognise it,

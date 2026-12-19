@@ -869,6 +869,11 @@ struct FolderPackageListView: View {
     @Environment(\.presentationMode) private var presentationMode
     @State private var packages: [BackupDestinations.FoundPackage] = []
     @State private var loading = true
+    /// [T-backup-recognize-existing-packages] Non-nil when the folder has no
+    /// usable URL (bookmark still resolving after the retry, permission denied,
+    /// or removed). Kept separate from "empty" so an unreachable iCloud Drive
+    /// folder never reads as "there are no backups here".
+    @State private var unavailableText: String?
     /// [T-restore-list-swipe-delete] Package awaiting delete confirmation —
     /// the item itself, so the alert names it and a reload cannot retarget it.
     @State private var pendingDelete: BackupDestinations.FoundPackage?
@@ -895,12 +900,14 @@ struct FolderPackageListView: View {
                 // Hand-rolled rather than ContentUnavailableView: the
                 // deployment target is iOS 16 and that is iOS 17+.
                 VStack(spacing: 10) {
-                    Image(systemName: CompatSymbol.resolve("externaldrive.badge.questionmark"))
+                    Image(systemName: CompatSymbol.resolve(unavailableText == nil
+                          ? "externaldrive.badge.questionmark" : "exclamationmark.triangle"))
                         .font(.system(size: 40))
                         .foregroundColor(.secondary)
-                    Text(AppLocalized("No .minisbak files in this folder."))
+                    Text(unavailableText ?? AppLocalized("No .minisbak files in this folder."))
                         .font(.headline)
-                    Text(AppLocalized("If it's on a server, open it once in the Files app to reconnect, then pull down to refresh."))
+                        .multilineTextAlignment(.center)
+                    Text(AppLocalized("If it's in iCloud Drive, on this iPhone, or on a server, open it once in the Files app, then pull down to refresh."))
                         .font(.footnote)
                         .foregroundColor(.secondary)
                         .multilineTextAlignment(.center)
@@ -991,14 +998,19 @@ struct FolderPackageListView: View {
 
     private func reload() async {
         loading = true
-        // Enumerating a mounted share can block on I/O (it may be a NAS that
-        // has to be woken), so it is kept off the main actor — the same reason
-        // the server list detaches its rclone calls.
+        // [T-backup-recognize-existing-packages] The old call went straight to
+        // `listPackages`, which read `resolvedURL` synchronously. On a cold
+        // launch — especially iCloud Drive, whose bookmark resolve was measured
+        // at ~5s — that URL did not exist yet, so the list came back empty and
+        // the screen said "No .minisbak files". `scanPackages` joins (and, if
+        // needed, retries) activation first, then enumerates off the main
+        // actor: it may be a NAS that has to be woken or a FileProvider XPC.
         let id = folder.id
-        let found = await Task.detached(priority: .userInitiated) {
-            BackupDestinations.listPackages(folderId: id)
-        }.value
-        packages = found
+        let result = await BackupDestinations.scanPackages(folderId: id)
+        packages = result.packages
+        unavailableText = result.folderUnavailable
+            ? AppLocalized("This folder isn't available right now.")
+            : nil
         loading = false
     }
 }

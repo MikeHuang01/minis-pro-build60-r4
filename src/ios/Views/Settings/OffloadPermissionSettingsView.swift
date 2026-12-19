@@ -13,31 +13,57 @@ struct OffloadPermissionSettingsView: View {
     @ObservedObject private var configGate = MinisConfigPermissionStore.shared
     @ObservedObject private var correctionConsent = VoiceCorrectionCollectionConsent.shared
     @ObservedObject private var device = PermissionDeviceCapabilities.shared
+    @ObservedObject private var voiceCatalog = BackgroundVoiceCatalog.shared
     @AppStorage(DeviceRootExecution.enabledKey) private var runAsRoot: Bool = true
     @State private var showClearCorrectionConfirm = false
     @State private var correctionDataCleared = false
+    @State private var showBackgroundSettings = false
+    @State private var pendingBackgroundNavigation = false
 
     var body: some View {
         List {
             Section(header: Text(LKey("Background"))) {
-                NavigationLink {
-                    EnhancedBackgroundSettingsView()
-                } label: {
-                    // [T-settings-icon-chrome] Was the project's last
-                    // `SettingsRowIcon(…, classic: true)`: a bare glyph that
-                    // ignored Appearance → Settings Icons (Colored/Plain) and
-                    // rendered as an unadorned image at the label's default
-                    // size. Every other settings row uses the colored disc via
-                    // `settingsIconChrome`, so this one looked like a broken
-                    // placeholder. Same symbol, same color as the disc treatment
-                    // the row would have had, no `classic` left in the tree.
-                    Label {
-                        Text(LKey("Background"))
-                    } icon: {
-                        Image(systemName: CompatSymbol.resolve("location.circle.fill"))
-                            .settingsIconChrome(Color(UIColor.systemIndigo), width: 25, height: 25)
+                Button {
+                    if voiceCatalog.isReadyForCurrentLanguage {
+                        showBackgroundSettings = true
+                    } else {
+                        pendingBackgroundNavigation = true
+                        voiceCatalog.prefetchIfNeeded()
                     }
+                } label: {
+                    // Match the r2 source exactly: the original Label used a
+                    // bare `location.circle.fill` glyph (no colored disc).
+                    HStack(spacing: 8) {
+                        Label { Text(LKey("Background")) } icon: {
+                            SettingsRowIcon(symbol: "location.circle.fill", classic: true)
+                        }
+                        if !voiceCatalog.isReadyForCurrentLanguage {
+                            ProgressView().compatControlSize(.mini)
+                                .accessibilityLabel(Text(AppLocalized("Loading…")))
+                        }
+                        Spacer(minLength: 8)
+                        Image(systemName: CompatSymbol.resolve("chevron.right"))
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(Color(UIColor.tertiaryLabel))
+                            .accessibilityHidden(true)
+                    }
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(.isLink)
+                NavigationLink(isActive: $showBackgroundSettings) {
+                    // Do not build the child view at all until the voice catalog
+                    // is warm and the user actually asks to navigate.
+                    if showBackgroundSettings {
+                        EnhancedBackgroundSettingsView()
+                    } else {
+                        EmptyView()
+                    }
+                } label: {
+                    EmptyView()
+                }
+                .frame(width: 0, height: 0)
+                .hidden()
             }
 
             Section {
@@ -126,7 +152,18 @@ struct OffloadPermissionSettingsView: View {
                 }
             }
         }
-        .onAppear { device.probe() }
+        .onAppear {
+            device.probe()
+            // Warm the system TTS catalog before the user taps Background.
+            // This runs once per bundle/language and performs its speech-daemon
+            // query and large-list processing off the main actor.
+            voiceCatalog.prefetchIfNeeded()
+        }
+        .onReceive(voiceCatalog.$isReady) { _ in
+            guard pendingBackgroundNavigation, voiceCatalog.isReadyForCurrentLanguage else { return }
+            pendingBackgroundNavigation = false
+            showBackgroundSettings = true
+        }
     }
 
     // MARK: - Section 1: approval mode

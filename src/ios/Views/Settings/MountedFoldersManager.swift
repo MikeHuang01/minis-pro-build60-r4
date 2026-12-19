@@ -150,6 +150,18 @@ final class MountedFoldersManager {
     /// Resolved URL for each active mount (key = entry.id). Nil if activation failed.
     private var activeURLs: [UUID: URL] = [:]
 
+    /// [T-backup-recognize-existing-packages] Ids for which
+    /// `startAccessingSecurityScopedResource()` actually returned true, so
+    /// `stopAccessingSecurityScopedResource()` is called exactly once per
+    /// successful start. A bookmark to a folder that is already inside the
+    /// app's own container (e.g. "On My iPhone → Minis Pro") can resolve AND
+    /// be readable while `startAccessing…` returns false — there is no scope
+    /// to hold or release for it. The old code treated that false as
+    /// "permission denied", so such destinations silently produced no URL and
+    /// the restore list reported "No .minisbak files" although the backups
+    /// were right there.
+    private var heldSecurityScopes: Set<UUID> = []
+
     /// Symlink-resolved, standardized host path for each active mount
     /// (key = entry.id), computed **once** off the main thread when the mount
     /// activates.
@@ -473,9 +485,10 @@ final class MountedFoldersManager {
         guard let idx = entries.firstIndex(where: { $0.id == id }) else { return }
         let entry = entries[idx]
 
-        if let url = activeURLs[id] {
+        if let url = activeURLs[id], heldSecurityScopes.remove(id) != nil {
             url.stopAccessingSecurityScopedResource()
         }
+        heldSecurityScopes.remove(id)
         activeURLs.removeValue(forKey: id)
         canonicalMountPaths.removeValue(forKey: id)
         activationStates.removeValue(forKey: id)
@@ -587,6 +600,23 @@ final class MountedFoldersManager {
         await pass.value
     }
 
+    /// [T-backup-recognize-existing-packages] Make sure ONE destination has a
+    /// resolved URL before the restore listing reads it.
+    ///
+    /// Activation is asynchronous and a cold iCloud Drive bookmark was measured
+    /// at ~5s, while the restore screen used to read `resolvedURL` immediately
+    /// and conclude the folder was empty. If the launch pass is still running
+    /// this joins it; if that pass already finished without activating this
+    /// mount, its bookmark is retried once here.
+    func ensureActiveForScan(id: UUID) async {
+        if activeURLs[id] != nil { return }
+        await ensureActivated()
+        if activeURLs[id] == nil, let entry = entries.first(where: { $0.id == id }) {
+            mountLog.info("ensureActiveForScan: retrying bookmark resolve for '\(entry.name)'")
+            await Self.resolveAndCommit(entry: entry)
+        }
+    }
+
     /// `ensureActivated()` with a hard ceiling on how long the caller waits.
     ///
     /// The per-bookmark timeout inside `resolveAndCommit` bounds each mount,
@@ -658,9 +688,16 @@ final class MountedFoldersManager {
         }
         let started = Date()
         mountLog.info("resolveAndCommit '\(entry.name)' [\(idPrefix)] start — bookmark=\(entry.bookmark.count)B")
-        let timeoutNanos: UInt64 = 5 * 1_000_000_000
+        // [T-backup-recognize-existing-packages] Bumped from 5s: the iCloud
+        // resolve was measured at ~5.0s on a cold provider, i.e. right at the
+        // old deadline, so a legitimate slow resolve was recorded as failed.
+        let timeoutSeconds = 8
+        let timeoutNanos: UInt64 = UInt64(timeoutSeconds) * 1_000_000_000
 
-        let resolveTask = Task.detached(priority: .userInitiated) { () -> (URL, Bool) in
+        // [T-backup-recognize-existing-packages] The scope start and the
+        // readability probe live in this detached task too: both can go through
+        // the FileProvider XPC and must not park the main thread.
+        let resolveTask = Task.detached(priority: .userInitiated) { () -> ResolvedMountBookmark in
             var stale = false
             let u = try URL(
                 resolvingBookmarkData: entry.bookmark,
@@ -668,10 +705,18 @@ final class MountedFoldersManager {
                 relativeTo: nil,
                 bookmarkDataIsStale: &stale
             )
-            return (u, stale)
+            let scopeStarted = u.startAccessingSecurityScopedResource()
+            // `false` does not always mean "denied": a URL that is not
+            // security-scoped (already inside our own container) returns false
+            // yet is perfectly readable. Only a failed readability probe is a
+            // real denial. Skip the probe when the scope was granted.
+            let readableWithoutScope = scopeStarted ? false : Self.directoryIsAccessible(u)
+            return ResolvedMountBookmark(url: u, stale: stale,
+                                         scopeStarted: scopeStarted,
+                                         readableWithoutScope: readableWithoutScope)
         }
 
-        let timeoutTask = Task.detached(priority: .utility) { () -> (URL, Bool)? in
+        let timeoutTask = Task.detached(priority: .utility) { () -> ResolvedMountBookmark? in
             try? await Task.sleep(nanoseconds: timeoutNanos)
             return nil
         }
@@ -680,7 +725,7 @@ final class MountedFoldersManager {
         // the resolve task on timeout — `URL(resolvingBookmarkData:)` is a
         // synchronous XPC call and cannot be cancelled; let it finish in the
         // background and drop its result.
-        let outcome: Result<(URL, Bool), Error>? = await withTaskGroup(
+        let outcome: Result<ResolvedMountBookmark, Error>? = await withTaskGroup(
             of: ResolveOutcome.self
         ) { group in
             group.addTask {
@@ -699,50 +744,87 @@ final class MountedFoldersManager {
             case .timedOut: return nil
             }
         }
+        if outcome == nil {
+            // The resolve task cannot be cancelled. If it eventually succeeds it
+            // will have started a security scope that no entry owns — release
+            // it when it lands instead of leaking it for the process lifetime.
+            Task.detached(priority: .utility) {
+                if let resolved = try? await resolveTask.value, resolved.scopeStarted {
+                    resolved.url.stopAccessingSecurityScopedResource()
+                }
+            }
+        }
 
         let elapsedMs = Int(Date().timeIntervalSince(started) * 1000)
         await MainActor.run {
             let manager = MountedFoldersManager.shared
+            // Any resolution that started a scope we are about to discard must
+            // release it.
+            let releaseUnusedScope: () -> Void = {
+                if let outcome, case .success(let resolved) = outcome, resolved.scopeStarted {
+                    resolved.url.stopAccessingSecurityScopedResource()
+                }
+            }
             // Entry may have been removed while we were resolving — bail out.
             guard manager.entries.contains(where: { $0.id == entry.id }) else {
+                releaseUnusedScope()
                 mountLog.info("resolveAndCommit '\(entry.name)' [\(idPrefix)] skipped — entry removed during resolve (elapsed=\(elapsedMs)ms)")
                 return
             }
             guard manager.activeURLs[entry.id] == nil else {
+                releaseUnusedScope()
                 mountLog.info("resolveAndCommit '\(entry.name)' [\(idPrefix)] skipped — already active (elapsed=\(elapsedMs)ms)")
                 return
             }
 
             switch outcome {
             case .none:
-                let msg = "resolve timed out after 5s (FileProvider unresponsive)"
+                let msg = "resolve timed out after \(timeoutSeconds)s (FileProvider unresponsive)"
                 manager.activationStates[entry.id] = .failed(msg)
                 mountLog.warning("activate '\(entry.name)' [\(idPrefix)] \(msg) (elapsed=\(elapsedMs)ms)")
             case .failure(let error):
                 manager.activationStates[entry.id] = .failed(error.localizedDescription)
                 mountLog.warning("activate '\(entry.name)' [\(idPrefix)] resolve failed: \(error.localizedDescription) (elapsed=\(elapsedMs)ms)")
-            case .success(let (url, stale)):
-                mountLog.info("resolveAndCommit '\(entry.name)' [\(idPrefix)] resolved in \(elapsedMs)ms stale=\(stale) -> \(url.path)")
-                manager.commitResolved(entry: entry, url: url, stale: stale)
+            case .success(let resolved):
+                mountLog.info("resolveAndCommit '\(entry.name)' [\(idPrefix)] resolved in \(elapsedMs)ms stale=\(resolved.stale) scopeStarted=\(resolved.scopeStarted) readableWithoutScope=\(resolved.readableWithoutScope) -> \(resolved.url.path)")
+                manager.commitResolved(entry: entry, resolved: resolved)
             }
         }
     }
 
+    /// Result of the detached half of a bookmark resolve
+    /// [T-backup-recognize-existing-packages].
+    private struct ResolvedMountBookmark: Sendable {
+        let url: URL
+        let stale: Bool
+        /// True when `startAccessingSecurityScopedResource()` returned true —
+        /// the caller then owns exactly one matching stop.
+        let scopeStarted: Bool
+        /// True when no scope was granted but the directory is still readable
+        /// (URL is not security-scoped, e.g. inside the app's own container).
+        let readableWithoutScope: Bool
+    }
+
     private enum ResolveOutcome {
-        case resolved((URL, Bool))
+        case resolved(ResolvedMountBookmark)
         case failed(Error)
         case timedOut
     }
 
-    /// Main-actor tail of `resolveAndCommit`: start the security scope, record
-    /// state, and optionally refresh a stale bookmark.
-    private func commitResolved(entry: MountedFolderEntry, url: URL, stale: Bool) {
+    /// Main-actor tail of `resolveAndCommit`: record the already-acquired
+    /// security scope, publish state, and optionally refresh a stale bookmark.
+    /// The blocking resolve, scope start and readability probe all ran off the
+    /// main actor (see `resolveAndCommit`).
+    private func commitResolved(entry: MountedFolderEntry, resolved: ResolvedMountBookmark) {
         let idPrefix = String(entry.id.uuidString.prefix(8))
-        guard url.startAccessingSecurityScopedResource() else {
+        let url = resolved.url
+        let stale = resolved.stale
+        guard resolved.scopeStarted || resolved.readableWithoutScope else {
             activationStates[entry.id] = .permissionDenied
-            mountLog.warning("activate '\(entry.name)' [\(idPrefix)] scope denied for \(url.path) — bookmark resolved but startAccessingSecurityScopedResource() returned false")
+            mountLog.warning("activate '\(entry.name)' [\(idPrefix)] scope denied for \(url.path) — startAccessingSecurityScopedResource() returned false and the directory is not readable without a scope")
             return
         }
+        if resolved.scopeStarted { heldSecurityScopes.insert(entry.id) }
         activeURLs[entry.id] = url
 
         if stale {
@@ -763,7 +845,7 @@ final class MountedFoldersManager {
 
         activationStates[entry.id] = .active(resolvedURL: url)
         cacheCanonicalPath(for: entry.id, url: url)
-        mountLog.info("activated '\(entry.name)' [\(idPrefix)] -> \(url.path) (stale=\(stale))")
+        mountLog.info("activated '\(entry.name)' [\(idPrefix)] -> \(url.path) (stale=\(stale), scopeStarted=\(resolved.scopeStarted), readableWithoutScope=\(resolved.readableWithoutScope))")
 
         // Eagerly check whether the host path's contents are actually
         // materialized. Third-party FileProvider extensions (NutStore,
@@ -815,7 +897,8 @@ final class MountedFoldersManager {
                     // Drop from activeURLs so the next push excludes this
                     // entry — better to surface "unavailable" than to bind
                     // an empty path and let the shell return nothing.
-                    if let dropped = manager.activeURLs.removeValue(forKey: id) {
+                    if let dropped = manager.activeURLs.removeValue(forKey: id),
+                       manager.heldSecurityScopes.remove(id) != nil {
                         dropped.stopAccessingSecurityScopedResource()
                     }
                     manager.canonicalMountPaths.removeValue(forKey: id)
@@ -1029,11 +1112,24 @@ final class MountedFoldersManager {
         }
 
         guard url.startAccessingSecurityScopedResource() else {
-            let state = MountActivationState.permissionDenied
+            // [T-backup-recognize-existing-packages] `false` is also returned
+            // for URLs that are not security-scoped at all (inside the app's
+            // own container). Only deny when the directory is truly unreadable.
+            let readableWithoutScope = Self.directoryIsAccessible(url)
+            guard readableWithoutScope else {
+                let state = MountActivationState.permissionDenied
+                activationStates[entry.id] = state
+                mountLog.warning("activate '\(entry.name)' scope denied and directory not readable without a scope")
+                return state
+            }
+            activeURLs[entry.id] = url
+            let state = MountActivationState.active(resolvedURL: url)
             activationStates[entry.id] = state
-            mountLog.warning("activate '\(entry.name)' scope denied")
+            cacheCanonicalPath(for: entry.id, url: url)
+            mountLog.info("activated '\(entry.name)' -> \(url.path) (no security scope needed)")
             return state
         }
+        heldSecurityScopes.insert(entry.id)
 
         activeURLs[entry.id] = url
 
@@ -1161,6 +1257,17 @@ final class MountedFoldersManager {
         }
         if coordError != nil { return false }
         return succeeded
+    }
+
+    /// [T-backup-recognize-existing-packages] Cheap readability probe for a
+    /// directory URL that did not yield a security scope. `stat` + access check
+    /// only — no enumeration, no download. Callers on the async activation path
+    /// run this on a detached task, never on the main actor.
+    nonisolated static func directoryIsAccessible(_ url: URL) -> Bool {
+        var isDir: ObjCBool = false
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue else { return false }
+        return fm.isReadableFile(atPath: url.path)
     }
 
     /// Remove the fakefs symlink for a mount by name. Safe to call when it doesn't exist.

@@ -399,9 +399,16 @@ extension AIChatViewModel {
     /// The memory gate is part of the key on purpose: turning memory OFF for a
     /// conversation must drop the injected excerpts on the very next request,
     /// not serve them from a block frozen while they were still allowed.
+    /// [T-memory-per-file-injection] The per-file switches are part of the key
+    /// for the same reason: flipping one in "Memories in Session" must rebuild
+    /// the dynamic half on the next request instead of serving a snapshot that
+    /// still contains (or still lacks) the switched file.
     var systemPromptFreezeKey: String? {
         guard let sid = helperConfig?.parentSessionId ?? sessionId else { return nil }
-        return sid + (memoryEnabled ? "|mem-on" : "|mem-off")
+        let gate = sid + (memoryEnabled ? "|mem-on" : "|mem-off")
+        // Default (nothing switched off) keeps the exact pre-existing key.
+        let selection = MemoryInjectionPolicy.signature()
+        return selection == "all" ? gate : gate + "|inj-" + selection
     }
 
     /// [T-sysprompt-split] The dynamic half for THIS session: built on first
@@ -415,11 +422,13 @@ extension AIChatViewModel {
     var frozenDynamicPrompt: String {
         guard let key = systemPromptFreezeKey else { return buildDynamicPrompt() }
         if let cached = FrozenDynamicPromptStore.shared.value(for: key) { return cached }
-        // [T-sysprompt-split] Switching memory OFF drops the ON entry as well, so
-        // switching it back on cannot resurrect a snapshot frozen before the gate
-        // closed — the next build reads the current files instead.
-        if !memoryEnabled, let sid = helperConfig?.parentSessionId ?? sessionId {
-            FrozenDynamicPromptStore.shared.reset(sid + "|mem-on")
+        // [T-sysprompt-split] [T-memory-per-file-injection] Any cache miss here
+        // means the gate or the per-file selection changed. Drop EVERY block
+        // frozen for this session (all gate/policy variants), so switching back
+        // cannot resurrect a snapshot taken under an earlier policy — the build
+        // below reads the current files instead.
+        if let sid = helperConfig?.parentSessionId ?? sessionId {
+            FrozenDynamicPromptStore.shared.resetSession(sid)
         }
         let built = buildDynamicPrompt()
         FrozenDynamicPromptStore.shared.store(built, for: key)
@@ -432,8 +441,8 @@ extension AIChatViewModel {
     /// reset or deleted — deliberately NOT after a tool run, which is the whole
     /// point of the freeze.
     func resetFrozenDynamicPrompt() {
-        guard let key = systemPromptFreezeKey else { return }
-        FrozenDynamicPromptStore.shared.reset(key)
+        guard let sid = helperConfig?.parentSessionId ?? sessionId else { return }
+        FrozenDynamicPromptStore.shared.resetSession(sid)
     }
 
     /// [T-sysprompt-split] The whole prompt as one string, static half first.
@@ -468,7 +477,18 @@ extension AIChatViewModel {
     /// be injected, and what to tell the user if they ask about memory.
     var memoryStatusFragment: String {
         if memoryEnabled {
-            return "\n\nMemory status: ENABLED for this session. GLOBAL.md and recent daily logs have been injected above (if non-empty), and memory_get / memory_write are available in the tool list."
+            let base = "\n\nMemory status: ENABLED for this session. GLOBAL.md and recent daily logs have been injected above (if non-empty), and memory_get / memory_write are available in the tool list."
+            // [T-memory-per-file-injection] Default (nothing switched off):
+            // byte-identical to the pre-existing footer. Only when the user
+            // has excluded files do we append the authoritative note — the
+            // generic sentence above would otherwise claim they were injected.
+            let excluded = MemoryInjectionPolicy.disabledFileNames().sorted()
+            guard !excluded.isEmpty else { return base }
+            return base
+                + "\n- The user has switched off injection for: " + excluded.joined(separator: ", ")
+                + ". Those files were NOT injected into this prompt and memory_get skips them. "
+                + "Do not claim to recall their contents; if the user asks about them, explain "
+                + "that they are switched off in Memories in Session."
         } else {
             return "\n\nMemory status: DISABLED for this session. "
                 + "The user has turned off memory for this conversation. "
@@ -518,6 +538,14 @@ private final class FrozenDynamicPromptStore {
     func reset(_ key: String) {
         values.removeValue(forKey: key)
         order.removeAll { $0 == key }
+    }
+
+    /// Drop every frozen variant for a session (`<sessionId>|…`) regardless of
+    /// which memory gate / injection-policy key it was stored under.
+    func resetSession(_ sessionId: String) {
+        let prefix = sessionId + "|"
+        let stale = values.keys.filter { $0.hasPrefix(prefix) }
+        for key in stale { reset(key) }
     }
 }
 

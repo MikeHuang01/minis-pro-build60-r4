@@ -1953,8 +1953,13 @@ struct ToolLiveSheet: View {
                             VStack(alignment: .leading, spacing: 0) {
                                 LazyRevealChunks(chunks: Self.chunkedLines(text.isEmpty ? " " : text), resetKey: block.id) { t in
                                     Text(t)
-                                        .font(.system(size: ComputerViewStyle.current == .cards ? 14 : 13, design: .monospaced))
-                                        .foregroundColor(ComputerViewStyle.current == .cards ? .primary : accentColor)
+                                        // [T-tool-doc-contrast] 15pt + extra leading and a
+                                        // scheme-adaptive label colour in BOTH styles. The
+                                        // classic card is no longer a near-black slab, so
+                                        // kind accent colours would be low-contrast in light mode.
+                                        .font(.system(size: ComputerViewStyle.current == .cards ? 14 : 15, design: .monospaced))
+                                        .foregroundColor(ChatColors.documentCardText)
+                                        .lineSpacing(3)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                         .padding(.horizontal, 14)
                                 }
@@ -2801,8 +2806,12 @@ struct ToolLiveSheet: View {
                         VStack(alignment: .leading, spacing: 0) {
                             ForEach(chunks, id: \.id) { chunk in
                                 Text(chunk.text)
-                                    .font(.system(size: ComputerViewStyle.current == .cards ? 14 : 13, design: .monospaced))
-                                    .foregroundColor(ComputerViewStyle.current == .cards ? .primary : accentColor)
+                                    // [T-tool-doc-contrast] Same adaptive document style as the
+                                    // snapshot path; classic was 13pt accent-coloured text on
+                                    // hardcoded `Color(white: 0.12)`.
+                                    .font(.system(size: ComputerViewStyle.current == .cards ? 14 : 15, design: .monospaced))
+                                    .foregroundColor(ChatColors.documentCardText)
+                                    .lineSpacing(3)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(.horizontal, 14)
                             }
@@ -4137,9 +4146,11 @@ private struct DetailCodeCard: View {
             : text
         ZStack(alignment: .topTrailing) {
             Text(verbatim: shown)
-                .font(.system(size: 14, design: .monospaced))
-                .foregroundColor(.primary)
-                .lineSpacing(3)
+                // [T-tool-doc-contrast] Slightly larger type / looser leading for
+                // long READMEs and tool output; surface + text are system adaptive.
+                .font(.system(size: 15, design: .monospaced))
+                .foregroundColor(ChatColors.documentCardText)
+                .lineSpacing(4)
                 .compatTextSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 14)
@@ -4242,9 +4253,13 @@ private struct ComputerTextCardStyle: ViewModifier {
                 .modifier(ComputerCardSurface())
                 .padding(.horizontal, 16)
         } else {
+            // [T-tool-doc-contrast] Was `Color(white: 0.12)` in both appearances:
+            // fine for the dark directory/terminal look, unreadable in light mode
+            // (black label text on a near-black card). Follow the system scheme.
             content
-                .background(Color(white: 0.12))
+                .background(RoundedRectangle(cornerRadius: 10).fill(ChatColors.documentCardBg))
                 .clipShape(RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(ChatColors.documentCardBorder, lineWidth: 0.5))
                 .padding(.horizontal, 12)
         }
     }

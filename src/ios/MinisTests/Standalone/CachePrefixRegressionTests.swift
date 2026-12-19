@@ -437,18 +437,31 @@ print("  📊 spliced-instead-of-appended would lose "
       + "(vs \(turnN.cachePrefixLength - memoryPrefix))")
 
 let agentLoopSource = sourceFile("Agent/Chat/AIChatViewModel+AgentLoop.swift")
+let dynamicPromptSource = sourceFile("Agent/Chat/AIChatViewModel+SystemPrompt.swift")
 if let baseIdx = agentLoopSource.range(of: "var userSystemPrompt = baseSystemPrompt"),
-   let memoryIdx = agentLoopSource.range(of: "loadGlobalMemoryFragment()"),
+   let buildIdx = dynamicPromptSource.range(of: "func buildDynamicPrompt() -> String"),
+   let memoryIdx = dynamicPromptSource.range(of: "Self.loadGlobalMemoryFragment()"),
+   let dailyIdx = dynamicPromptSource.range(of: "Self.loadRecentDailyMemoryFragment()"),
    let statusIdx = agentLoopSource.range(of: "userSystemPrompt += memoryStatusFragment") {
-    check("product: memory is appended AFTER the base prompt (dynamic tail, not spliced)",
-          baseIdx.lowerBound < memoryIdx.lowerBound)
-    check("product: the memory-status footer comes after the memory fragments",
-          memoryIdx.lowerBound < statusIdx.lowerBound)
+    // [T-sysprompt-split] [T-memory-per-file-injection] The r4 layout: the
+    // memory snapshot is loaded inside `buildDynamicPrompt()` (the frozen
+    // dynamic half that `baseSystemPrompt` appends), never spliced into the
+    // static block; the loop only adds the status footer after it.
+    check("product: memory is loaded by the dynamic half (not the static prompt)",
+          buildIdx.lowerBound < memoryIdx.lowerBound && memoryIdx.lowerBound < dailyIdx.lowerBound)
+    check("product: base prompt joins the static half and the frozen dynamic half",
+          dynamicPromptSource.contains("stableSystemPrompt + \"\\n\\n\" + frozenDynamicPrompt"))
+    check("product: the memory-status footer comes after baseSystemPrompt in the loop",
+          baseIdx.lowerBound < statusIdx.lowerBound)
+    check("product: a switched-off file is skipped before the global fragment is built",
+          dynamicPromptSource.contains("if memoryEnabled {") && dynamicPromptSource.contains("MemoryInjectionPolicy.signature()"))
 } else {
-    check("product: AgentLoop prompt-assembly anchors found", false)
+    check("product: memory prompt-assembly anchors found", false)
 }
-checkEq("product: both injection sites (run + fallback) append memory the same way",
-        occurrences(of: "loadGlobalMemoryFragment()", in: agentLoopSource), 2)
+checkEq("product: both loop sites (run + fallback) append the memory-status footer",
+        occurrences(of: "userSystemPrompt += memoryStatusFragment", in: agentLoopSource), 2)
+checkEq("product: the dynamic half reads GLOBAL.md exactly once (per-file gate inside the loader)",
+        occurrences(of: "Self.loadGlobalMemoryFragment()", in: dynamicPromptSource), 1)
 
 // MARK: - [3] the clock crossing an hour
 //

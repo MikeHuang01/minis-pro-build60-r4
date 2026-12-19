@@ -568,6 +568,14 @@ private enum AOJITPackageRepair {
         mkdir -p "${world%/*}" "${db%/*}" "$cacheRoot" || exit 20
     fi
     command -v apk >/dev/null && [ -r "$world" ] && [ -s "$db" ] || exit 20
+    # [T-aojit-snapshot-after-update] The baseline for "did anything change under
+    # us" is re-taken AFTER `apk update` below, not here. `apk update` refreshes
+    # the package index and apk also touches its own state under /lib/apk, so a
+    # snapshot taken before it no longer matches what the solver sees — every
+    # attempt then fell through `unchanged || exit 27` and reported "the package
+    # plan or installed database changed" without anything having been installed.
+    # The pre-update value is still needed for the world/db identity checks that
+    # must run BEFORE we ask apk anything, so both are kept.
     snapshot=$(sha256sum "$world" "$db") || exit 20
     installed() {
         awk -v p="$pkg" '/^P:/ { n=substr($0,3) } /^V:/ && n==p { print substr($0,3); exit }' "$db"
@@ -611,7 +619,21 @@ private enum AOJITPackageRepair {
     simulate() { apk add --simulate --cache-dir "$cache" --no-progress "$1" 2>&1; }
     unchanged() {
         current=$(sha256sum "$world" "$db") || return 1
-        [ "$current" = "$snapshot" ]
+        # [T-aojit-plan-diagnostics] Say WHICH file moved, not just that
+        # something did. The UI previously showed only "the package plan or
+        # installed database changed", which is unfalsifiable for the user and
+        # for us: /etc/apk/world growing and /lib/apk/db/installed being
+        # rewritten by an unrelated background install look identical from
+        # outside. `sha256sum` output lists the two files separately, so a
+        # field-wise compare names the one that differs.
+        [ "$current" = "$snapshot" ] && return 0
+        nowW=$(printf '%s\n' "$current" | awk 'NR==1{print $1}')
+        nowD=$(printf '%s\n' "$current" | awk 'NR==2{print $1}')
+        wasW=$(printf '%s\n' "$snapshot" | awk 'NR==1{print $1}')
+        wasD=$(printf '%s\n' "$snapshot" | awk 'NR==2{print $1}')
+        if [ "$nowW" != "$wasW" ]; then echo "AOJIT-CHANGED world"; fi
+        if [ "$nowD" != "$wasD" ]; then echo "AOJIT-CHANGED installed-db"; fi
+        return 1
     }
     requested=$recorded
     if [ -n "$candidate" ]; then requested="$pkg=$candidate"; fi
@@ -623,6 +645,10 @@ private enum AOJITPackageRepair {
     apk update --cache-dir "$cache" --no-progress || exit 23
     indexes=$(sha256sum "$cache"/APKINDEX.*.tar.gz) || exit 20
     indexDigest=$(index_fingerprint) || exit 20
+    # Re-baseline now that apk has refreshed its indexes: this is the state the
+    # solver and the install will actually see. See the note at the first
+    # `snapshot=` assignment.
+    snapshot=$(sha256sum "$world" "$db") || exit 20
     if ! plan=$(simulate "$requested"); then
         printf '%s\n' "$plan"
         unchanged || exit 27
@@ -772,7 +798,13 @@ final class AOJITSettingsModel: ObservableObject {
                 case 26:
                     self.candidate = AOJITCandidate(output: output)
                     self.fixError = AppLocalized("The repository cannot install \(spec). Nothing was changed. A compatible version needs separate confirmation.")
-                case 27: self.fixError = AppLocalized("The package plan or installed database changed. Nothing was installed. Check again.")
+                // [T-aojit-plan-diagnostics] `detail` already carries whatever the script
+                // printed. When the snapshot moved it now names the file
+                // ("AOJIT-CHANGED world" / "AOJIT-CHANGED installed-db"), which
+                // is the difference between "something changed, shrug" and a
+                // cause the user can act on (another install running, or a
+                // config change under /etc/apk).
+                case 27: self.fixError = AppLocalized("The package plan or installed database changed. Nothing was installed. Check again.\n\(detail)")
                 case 30: self.fixError = AppLocalized("Could not prepare the signed packages for offline installation. No packages were installed.\n\(detail)")
                 case 28, 29, -3: self.fixError = AppLocalized("Installation timed out, failed or could not be verified. Check the package state before retrying. No automatic removal was attempted.\n\(backup)\n\(detail)")
                 default: self.fixError = AppLocalized("apk add \(spec) failed: \(detail)")

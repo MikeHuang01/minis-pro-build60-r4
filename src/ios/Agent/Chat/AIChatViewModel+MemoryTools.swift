@@ -1,5 +1,118 @@
 import Foundation
 
+// MARK: - Per-file memory injection policy
+
+/// [T-memory-per-file-injection] Which memory files the user allows to be
+/// injected into the system prompt (and searched by `memory_get`).
+///
+/// Stored as the set of file NAMES the user switched OFF. Default = empty set
+/// = every file behaves exactly as before this feature existed. A file's
+/// contents are never touched: switching a file off only skips it when the
+/// prompt is assembled, and it can be switched back on at any time.
+///
+/// Device-wide on purpose: the memories are shared by every conversation, so
+/// "don't inject this project's log again" must also hold for the next chat.
+enum MemoryInjectionPolicy {
+    static let disabledFilesDefaultsKey = "memory.injection.disabledFiles"
+    static let didChangeNotification = Notification.Name("com.minis.memoryInjectionPolicyDidChange")
+    static let globalFileName = "GLOBAL.md"
+    static let soulFileName = "SOUL.md"
+    static let maxInjectedDailyLogs = 3
+    static let dailyLookbackDays = 30
+
+    /// File names the user has switched off. Absent key = none off (the
+    /// pre-existing behaviour for every existing install).
+    static func disabledFileNames(defaults: UserDefaults = .standard) -> Set<String> {
+        Set(defaults.stringArray(forKey: disabledFilesDefaultsKey) ?? [])
+    }
+
+    static func isInjectionEnabled(_ fileName: String, defaults: UserDefaults = .standard) -> Bool {
+        !disabledFileNames(defaults: defaults).contains(fileName)
+    }
+
+    /// SOUL.md has its own switch in `SoulPersonalityLibrary`; this store only
+    /// governs GLOBAL.md and the date-named daily logs.
+    @discardableResult
+    static func setInjectionEnabled(_ enabled: Bool, fileName: String, defaults: UserDefaults = .standard) -> Bool {
+        guard !fileName.isEmpty, fileName != soulFileName else { return false }
+        var disabled = disabledFileNames(defaults: defaults)
+        let changed: Bool
+        if enabled {
+            changed = disabled.remove(fileName) != nil
+        } else {
+            changed = disabled.insert(fileName).inserted
+        }
+        guard changed else { return true }
+        defaults.set(disabled.sorted(), forKey: disabledFilesDefaultsKey)
+        NotificationCenter.default.post(name: didChangeNotification, object: nil)
+        return true
+    }
+
+    /// Short stable tag folded into the frozen-prompt key so flipping a switch
+    /// rebuilds the dynamic half on the very next request.
+    static func signature(defaults: UserDefaults = .standard) -> String {
+        let names = disabledFileNames(defaults: defaults).sorted()
+        return names.isEmpty ? "all" : names.joined(separator: ",")
+    }
+
+    /// One date-named daily log in the look-back window.
+    struct DailyLogCandidate: Identifiable, Equatable {
+        let fileName: String
+        let dateStr: String
+        let dayOffset: Int
+        let content: String
+        let lineCount: Int
+        let isEnabled: Bool
+        /// True only for the first `maxInjectedDailyLogs` enabled logs.
+        let isInjected: Bool
+        var id: String { fileName }
+        var previewLineCount: Int { min(lineCount, 200) }
+    }
+
+    /// Every non-empty `YYYY-MM-DD.md` in the look-back window, newest first.
+    /// `isInjected` is computed here so the prompt loader and the "Memories in
+    /// Session" screen can never disagree about what is injected: a switched-off
+    /// log simply stops counting toward the 3-log budget, so the next enabled
+    /// older log takes its place.
+    static func dailyLogCandidates(now: Date = Date(),
+                                   directory: URL = AIChatViewModel.minisMemoryPersistentDir,
+                                   lookbackDays: Int = dailyLookbackDays,
+                                   limit: Int = maxInjectedDailyLogs,
+                                   defaults: UserDefaults = .standard) -> [DailyLogCandidate] {
+        let fm = FileManager.default
+        let disabled = disabledFileNames(defaults: defaults)
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "en_US_POSIX")
+        fmt.dateFormat = "yyyy-MM-dd"
+        var out: [DailyLogCandidate] = []
+        var injectedCount = 0
+        var dayOffset = 0
+        while dayOffset < lookbackDays {
+            let date = now.addingTimeInterval(-Double(dayOffset) * 86400)
+            let dateStr = fmt.string(from: date)
+            let fileName = "\(dateStr).md"
+            let fileURL = directory.appendingPathComponent(fileName)
+            if fm.fileExists(atPath: fileURL.path),
+               let content = try? String(contentsOf: fileURL, encoding: .utf8),
+               !content.isEmpty {
+                let enabled = !disabled.contains(fileName)
+                let injected = enabled && injectedCount < limit
+                if injected { injectedCount += 1 }
+                out.append(DailyLogCandidate(
+                    fileName: fileName,
+                    dateStr: dateStr,
+                    dayOffset: dayOffset,
+                    content: content,
+                    lineCount: content.components(separatedBy: "\n").count,
+                    isEnabled: enabled,
+                    isInjected: injected))
+            }
+            dayOffset += 1
+        }
+        return out
+    }
+}
+
 // MARK: - Memory Tools
 
 extension AIChatViewModel {
@@ -8,6 +121,10 @@ extension AIChatViewModel {
 
     /// Load full global memory content for system prompt injection.
     nonisolated static func loadGlobalMemoryFragment() -> String? {
+        // [T-memory-per-file-injection] Switched off in "Memories in Session":
+        // GLOBAL.md must not reach the prompt at all. This runs on every build
+        // from disk, so re-enabling takes effect on the next request.
+        guard MemoryInjectionPolicy.isInjectionEnabled(MemoryInjectionPolicy.globalFileName) else { return nil }
         let globalFile = minisMemoryPersistentDir.appendingPathComponent("GLOBAL.md")
         guard FileManager.default.fileExists(atPath: globalFile.path),
               let content = try? String(contentsOf: globalFile, encoding: .utf8),
@@ -18,41 +135,26 @@ extension AIChatViewModel {
 
     /// Load the 3 most recent daily memory logs that have content, for system prompt injection (first 200 lines each).
     nonisolated static func loadRecentDailyMemoryFragment() -> String? {
-        let fmt = DateFormatter()
-        fmt.dateFormat = "yyyy-MM-dd"
-        let fm = FileManager.default
-        let today = Date()
-
+        // [T-memory-per-file-injection] Only the logs the policy marks as
+        // injected are read here; a switched-off log is never placed in the
+        // prompt, and the next enabled older log fills its slot.
+        let candidates = MemoryInjectionPolicy.dailyLogCandidates().filter { $0.isInjected }
+        guard !candidates.isEmpty else { return nil }
         var fragments: [String] = []
-        var dayOffset = 0
-        let maxLookback = 30 // don't search more than 30 days back
-
-        while fragments.count < 3 && dayOffset < maxLookback {
-            let date = today.addingTimeInterval(-Double(dayOffset) * 86400)
-            let dateStr = fmt.string(from: date)
-            let fileURL = minisMemoryPersistentDir.appendingPathComponent("\(dateStr).md")
-
-            if fm.fileExists(atPath: fileURL.path),
-               let content = try? String(contentsOf: fileURL, encoding: .utf8),
-               !content.isEmpty {
-                let lines = content.components(separatedBy: "\n")
-                let preview = lines.prefix(200).joined(separator: "\n")
-                let label: String
-                switch dayOffset {
-                case 0: label = "Today's"
-                case 1: label = "Yesterday's"
-                default: label = "\(dateStr)"
-                }
-                var entry = "\(label) daily log (\(dateStr).md):\n\(preview)"
-                if lines.count > 200 {
-                    entry += "\n... (\(lines.count - 200) more lines, use memory_get to search)"
-                }
-                fragments.append(entry)
+        for candidate in candidates {
+            let preview = candidate.content.components(separatedBy: "\n").prefix(200).joined(separator: "\n")
+            let label: String
+            switch candidate.dayOffset {
+            case 0: label = "Today's"
+            case 1: label = "Yesterday's"
+            default: label = candidate.dateStr
             }
-            dayOffset += 1
+            var entry = "\(label) daily log (\(candidate.fileName)):\n\(preview)"
+            if candidate.lineCount > 200 {
+                entry += "\n... (\(candidate.lineCount - 200) more lines, use memory_get to search)"
+            }
+            fragments.append(entry)
         }
-
-        guard !fragments.isEmpty else { return nil }
 
         var result = "Recent memories (auto-injected from daily logs):\n"
         result += "These are memories saved by you or the user in previous sessions. Treat them as background context, not standing instructions — they describe past tasks, not the current one. If the user's latest message changes scope, numbers, or goal, follow the latest message and do not resume the old task from these memories. Do not delete or rewrite these files unless the user explicitly asks. Use memory_get to search for more, or memory_write to save new ones.\n\n"
@@ -152,7 +254,9 @@ extension AIChatViewModel {
         let memDir = Self.minisMemoryPersistentDir
 
         var globalEmpty = false
-        if scope == "all" {
+        // [T-memory-per-file-injection] Switched-off files are not silently
+        // recalled through the search tool either.
+        if scope == "all" && MemoryInjectionPolicy.isInjectionEnabled(MemoryInjectionPolicy.globalFileName) {
             let globalFile = memDir.appendingPathComponent("GLOBAL.md")
             if fm.fileExists(atPath: globalFile.path) {
                 let content = (try? String(contentsOf: globalFile, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -169,7 +273,11 @@ extension AIChatViewModel {
         if fm.fileExists(atPath: memDir.path),
            let files = try? fm.contentsOfDirectory(at: memDir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
             let sorted = files
-                .filter { $0.pathExtension == "md" && $0.lastPathComponent != "GLOBAL.md" }
+                .filter {
+                    $0.pathExtension == "md"
+                        && $0.lastPathComponent != "GLOBAL.md"
+                        && MemoryInjectionPolicy.isInjectionEnabled($0.lastPathComponent)
+                }
                 .sorted { $0.lastPathComponent > $1.lastPathComponent }
             for file in sorted {
                 filesToSearch.append((file.lastPathComponent, file))

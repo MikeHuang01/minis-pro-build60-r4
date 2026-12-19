@@ -123,7 +123,6 @@ struct SettingsSheet: View {
                 permissionsSection
                 logsSection
                 aboutSection
-
             }
             .compatInsetGroupedList()
             .navigationTitle("Settings")
@@ -779,6 +778,46 @@ enum SettingsIconStyle: String {
     case colored
     case plain
     static let key = "settings.iconStyle"
+
+    /// [T-settings-iconstyle-lookup] Process-wide cached value.
+    ///
+    /// Why not read `UserDefaults` at each of the ~30 icon call sites: every
+    /// read is cheap on its own but the settings sheet builds all of its rows
+    /// in one frame, and doing 30 store reads plus (with `@AppStorage`) 30
+    /// observer registrations inside that frame is the difference the device
+    /// log shows between the first open (8039/9619 ms) and the second
+    /// (755 ms). One read, cached, refreshed only when the picker changes.
+    nonisolated(unsafe) private static var cachedRaw: String?
+
+    static var current: String {
+        if let cachedRaw { return cachedRaw }
+        let value = UserDefaults.standard.string(forKey: key) ?? SettingsIconStyle.colored.rawValue
+        cachedRaw = value
+        return value
+    }
+
+    /// Test/restore hook: drop the cache so the next read comes from the store.
+    static func invalidateCache() {
+        cachedRaw = nil
+    }
+
+    /// The picker calls this after writing the key. Every icon view reads
+    /// `current`, so publishing one notification re-renders the visible pages
+    /// without each row keeping its own observer alive.
+    ///
+    /// Deliberately does NOT write the key: the picker's `@AppStorage` already
+    /// stored it, and writing again would fire a second store notification for
+    /// the same change.
+    static let didChange = Notification.Name("com.minis.settingsIconStyleDidChange")
+
+    static func setCurrent(_ raw: String) {
+        guard raw != current else { return }
+        cachedRaw = raw
+        // AppearanceStyleRefresh already re-lays out open chat surfaces; reuse
+        // it so a style change is applied everywhere it is visible.
+        AppearanceStyleRefresh.post()
+        NotificationCenter.default.post(name: didChange, object: nil)
+    }
 }
 
 struct SettingsRowIcon: View {
@@ -788,7 +827,18 @@ struct SettingsRowIcon: View {
     /// The row used a plain `Label(systemImage:)` originally: keep that look
     /// in the Colored style.
     var classic: Bool = false
-    @AppStorage(SettingsIconStyle.key) private var style: String = SettingsIconStyle.colored.rawValue
+    /// [T-settings-iconstyle-lookup] NOT `@AppStorage`.
+    ///
+    /// This row is instantiated ~30 times per settings render (24 here plus the
+    /// sub-pages). With `@AppStorage` every one of those instances registers its
+    /// own UserDefaults observer and re-reads the store on subscription — 30
+    /// observers built inside the sheet's first frame, which is exactly the
+    /// frame the device log showed taking 8039 / 9619 ms (first open in a
+    /// process) versus 755 ms on the second. The style still updates live: the
+    /// one view that owns the picker (`AppearanceSettingsView`) writes the value
+    /// and posts `SettingsIconStyle.didChange`, and a single process-wide
+    /// observer keeps this cached value current.
+    private var style: String { SettingsIconStyle.current }
 
     /// "key.circle.fill" → "key": the outline glyph without its disc
     /// (whole name components only, so "circlepath" survives).
@@ -830,7 +880,10 @@ struct SettingsIconChrome: ViewModifier {
     /// nil = circle.
     var cornerRadius: CGFloat? = nil
     var keepsTint: Bool = false
-    @AppStorage(SettingsIconStyle.key) private var style: String = SettingsIconStyle.colored.rawValue
+    /// [T-settings-iconstyle-lookup] Same reasoning as `SettingsRowIcon`: this
+    /// modifier is applied per row across every settings sub-page, so an
+    /// `@AppStorage` here means one UserDefaults observer per row.
+    private var style: String { SettingsIconStyle.current }
 
     @ViewBuilder
     func body(content: Content) -> some View {

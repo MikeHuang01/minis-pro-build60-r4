@@ -37,4 +37,17 @@ enum ChatColors {
     static let accent = Color(UIColor.label)
     static let sendButton = Color(UIColor.label)
     static let sendButtonDisabled = Color(UIColor.quaternaryLabel)
+
+    // MARK: - Document / tool-output cards
+    //
+    // [T-tool-doc-contrast] The classic Minis Computer detail card used a
+    // hardcoded `Color(white: 0.12)` in BOTH color schemes. In light mode the
+    // document text (`.primary` = near black) sat on that near-black card, so
+    // a README / failed tool output was unreadable. These tokens follow the
+    // system appearance instead: light = soft light grey, dark = elevated
+    // dark grey, with label text that flips with the scheme. Use them for
+    // every tool-detail text/document card — never a literal white/black.
+    static let documentCardBg = Color(UIColor.secondarySystemBackground)
+    static let documentCardText = Color(UIColor.label)
+    static let documentCardBorder = Color(UIColor.separator).opacity(0.35)
 }

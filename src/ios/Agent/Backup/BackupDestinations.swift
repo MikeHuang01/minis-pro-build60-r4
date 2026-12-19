@@ -358,12 +358,155 @@ enum BackupDestinations {
     // MARK: - Reading packages back
 
     /// A `.minisbak` found inside a mounted destination.
-    struct FoundPackage: Identifiable {
+    struct FoundPackage: Identifiable, Sendable {
         var id: URL { url }
         let url: URL
         let folderName: String
         let size: Int64
         let modified: Date
+    }
+
+    /// Outcome of scanning one destination asynchronously.
+    /// [T-backup-recognize-existing-packages]
+    struct PackageScanResult: Sendable {
+        let packages: [FoundPackage]
+        /// True when there is no usable root URL at all (mount never activated,
+        /// permission denied, or the folder was removed while scanning). This
+        /// is NOT the same as "the folder is reachable and simply has no
+        /// backups" — the UI must not show the empty-folder message for it.
+        let folderUnavailable: Bool
+        static func unavailable() -> PackageScanResult {
+            PackageScanResult(packages: [], folderUnavailable: true)
+        }
+    }
+
+    /// The subfolder Minis' own visible storage ("On My iPhone → Minis Pro")
+    /// keeps packages in. Sibling of `shared/` / `skills/` / `memory/` (see
+    /// `BackupDelivery.backupsDirectoryName`).
+    private static let packagesSubfolderName = "Backups"
+
+    /// The pure directory read behind every destination listing. `nonisolated`
+    /// so callers can run it on a detached task — enumerating a FileProvider
+    /// folder (iCloud Drive, SMB, …) is blocking I/O and must never touch the
+    /// main thread.
+    ///
+    /// [T-backup-recognize-existing-packages] It looks at the root itself AND
+    /// at the bounded, known places where Minis stores packages below a picked
+    /// folder:
+    ///   1. `<root>/Backups/` — the folder the user picks as "Minis Pro" on
+    ///      this iPhone is the app's visible storage root; its backups live in
+    ///      the `Backups` child, not beside it. The old scan only read the
+    ///      root's direct children, so it reported "No .minisbak files" while
+    ///      Files clearly showed the backups inside.
+    ///   2. `<root>/<name containing "minis">/Backups/` — when the picked
+    ///      folder is the parent shown under "On My iPhone" / iCloud Drive.
+    ///   3. The app's actual `Backups/` directory when it lies under `root`.
+    ///
+    /// Deliberately NOT a recursive walk of the whole tree: a user who picked
+    /// iCloud Drive's root must not pay for enumerating every unrelated
+    /// subfolder. Matching is case-insensitive (Files / iCloud may surface an
+    /// uppercased extension); hidden and `.partial` scratch files are skipped.
+    nonisolated static func scanPackages(in root: URL, folderName: String) -> [FoundPackage] {
+        let fm = FileManager.default
+        let packageSuffix = "." + BackupFormat.fileExtension.lowercased()
+        var found: [FoundPackage] = []
+
+        func collect(in directory: URL, names: [String]) {
+            for name in names {
+                // Hidden files: `.name.partial` (our in-flight scratch file),
+                // `.DS_Store`, iCloud metadata, …
+                guard !name.hasPrefix(".") else { continue }
+                guard name.lowercased().hasSuffix(packageSuffix) else { continue }
+                let url = directory.appendingPathComponent(name)
+                let attrs = try? fm.attributesOfItem(atPath: url.path)
+                // A directory whose name happens to end in .minisbak is not a
+                // file we can hand to the importer.
+                if (attrs?[.type] as? FileAttributeType) == .typeDirectory { continue }
+                found.append(FoundPackage(
+                    url: url,
+                    folderName: folderName,
+                    size: (attrs?[.size] as? Int64) ?? 0,
+                    modified: (attrs?[.modificationDate] as? Date) ?? .distantPast))
+            }
+        }
+
+        func subdirectoryNames(of directory: URL) -> [String]? {
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: directory.path, isDirectory: &isDir), isDir.boolValue else { return nil }
+            return try? fm.contentsOfDirectory(atPath: directory.path)
+        }
+
+        guard let top = try? fm.contentsOfDirectory(atPath: root.path) else { return [] }
+        collect(in: root, names: top)
+
+        var scannedSubfolders = Set<String>()
+        let backupsLower = packagesSubfolderName.lowercased()
+        for name in top where !name.hasPrefix(".") {
+            let lower = name.lowercased()
+            let isBackups = lower == backupsLower
+            let isMinisContainer = lower.contains("minis")
+            guard isBackups || isMinisContainer else { continue }
+            let sub = root.appendingPathComponent(name, isDirectory: true)
+            guard let childNames = subdirectoryNames(of: sub) else { continue }
+            scannedSubfolders.insert(sub.standardizedFileURL.path)
+            collect(in: sub, names: childNames)
+            guard isMinisContainer else { continue }
+            // `Minis Pro/Backups/` when the parent of the app folder was picked.
+            for childName in childNames where !childName.hasPrefix(".")
+                && childName.lowercased() == backupsLower {
+                let backupsDir = sub.appendingPathComponent(childName, isDirectory: true)
+                guard !scannedSubfolders.contains(backupsDir.standardizedFileURL.path) else { continue }
+                guard let names = subdirectoryNames(of: backupsDir) else { continue }
+                scannedSubfolders.insert(backupsDir.standardizedFileURL.path)
+                collect(in: backupsDir, names: names)
+            }
+        }
+
+        // The app's real Backups directory, when the picked folder is an
+        // ancestor of it on disk (the visible app folder or "On My iPhone").
+        let ownBackups = BackupDelivery.backupsDirectory
+        let ownPath = ownBackups.standardizedFileURL.path
+        let rootPrefix = root.standardizedFileURL.path + "/"
+        if ownPath.hasPrefix(rootPrefix), !scannedSubfolders.contains(ownPath),
+           let names = subdirectoryNames(of: ownBackups) {
+            collect(in: ownBackups, names: names)
+        }
+
+        return found.sorted {
+            if $0.modified == $1.modified { return $0.url.lastPathComponent < $1.url.lastPathComponent }
+            return $0.modified > $1.modified
+        }
+    }
+
+    /// Async, off-main-thread scan of one destination.
+    ///
+    /// [T-backup-recognize-existing-packages] Two reasons the old listing came
+    /// back empty for a Files/iCloud/On-My-iPhone folder that visibly held
+    /// backups:
+    ///   - The bookmark is resolved on a background task at launch for up to
+    ///     several seconds (cold iCloud Drive was measured at ~5s). The restore
+    ///     list read `resolvedURL` immediately, got nil, and showed "No
+    ///     .minisbak files" without ever waiting or retrying.
+    ///   - The directory read itself only looked at direct children (see
+    ///     `scanPackages(in:folderName:)`).
+    /// This waits for the in-flight activation, retries once if the first pass
+    /// timed out, then enumerates on a detached task. The UI shows a distinct
+    /// "unavailable" state instead of claiming the folder is empty.
+    static func scanPackages(folderId: UUID) async -> PackageScanResult {
+        let manager = MountedFoldersManager.shared
+        await manager.ensureActiveForScan(id: folderId)
+        guard let folder = manager.entries.first(where: { $0.id == folderId }),
+              let root = manager.resolvedURL(for: folderId) else {
+            let state = manager.activationStates[folderId].map { "\($0)" } ?? "not activated"
+            logger.warning("[Backup] destination scan unavailable for id=\(folderId.uuidString.prefix(8)) state=\(state)")
+            return .unavailable()
+        }
+        let folderName = folder.name
+        let packages = await Task.detached(priority: .userInitiated) {
+            Self.scanPackages(in: root, folderName: folderName)
+        }.value
+        logger.info("[Backup] scanned destination '\(folderName)': \(packages.count) package(s)")
+        return PackageScanResult(packages: packages, folderUnavailable: false)
     }
 
     /// List the packages sitting in the selected destinations, newest first.
@@ -383,7 +526,6 @@ enum BackupDestinations {
     ///   perfectly reachable.
     static func listPackages(folderId: UUID? = nil) -> [FoundPackage] {
         var found: [FoundPackage] = []
-        let fm = FileManager.default
 
         let folders = folderId.map { id in selectedFolders.filter { $0.id == id } }
             ?? selectedFolders
@@ -392,16 +534,9 @@ enum BackupDestinations {
                 logger.info("[Backup] destination '\(folder.name)' is not currently available")
                 continue
             }
-            let names = (try? fm.contentsOfDirectory(atPath: root.path)) ?? []
-            for name in names where name.hasSuffix("." + BackupFormat.fileExtension) {
-                let url = root.appendingPathComponent(name)
-                let attrs = try? fm.attributesOfItem(atPath: url.path)
-                found.append(.init(
-                    url: url,
-                    folderName: folder.name,
-                    size: (attrs?[.size] as? Int64) ?? 0,
-                    modified: (attrs?[.modificationDate] as? Date) ?? .distantPast))
-            }
+            // Same scanner as the async restore list, so the debug RPC, the
+            // destination detail screen and the restore screen agree.
+            found.append(contentsOf: scanPackages(in: root, folderName: folder.name))
         }
         return found.sorted { $0.modified > $1.modified }
     }

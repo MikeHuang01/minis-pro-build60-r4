@@ -58,6 +58,16 @@ struct BridgedToolGroupV3: View {
         return ToolFoldPlanner.failedCallName(in: blocks[group.range])
     }
 
+    /// [T-tool-failure-surface] Which call of the run was CANCELLED, so the
+    /// summary line says it ("1 cancelled · shell_execute · npm run dev") the
+    /// same way it names a failed one — a stopped call is otherwise unfindable
+    /// without opening the run.
+    private var cancelledCall: String? {
+        let blocks = message.blocks
+        guard group.range.lowerBound >= 0, group.range.upperBound < blocks.count else { return nil }
+        return ToolFoldPlanner.cancelledCallName(in: blocks[group.range])
+    }
+
     var body: some View {
         let style = ToolCallStyle.current
         ToolGroupRowView(
@@ -71,7 +81,8 @@ struct BridgedToolGroupV3: View {
             style: style,
             currentStep: style == .claude ? currentStep : nil,
             summary: style == .claude ? summary : nil,
-            failedToolName: failedCall
+            failedToolName: failedCall,
+            cancelledToolName: cancelledCall
         )
         .frame(maxWidth: maxWidth > 0 ? maxWidth : nil, alignment: .leading)
         .frame(maxWidth: .infinity)

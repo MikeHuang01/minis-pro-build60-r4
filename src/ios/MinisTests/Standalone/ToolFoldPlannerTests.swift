@@ -427,6 +427,32 @@ check("failed count and tool identity also render in classic folded rows",
       row.contains("private var classicBody: some View")
       && row.contains("Text(failedText).foregroundColor(.red)")
       && row.contains("Text(verbatim: failedToolName)"))
+
+// [T-tool-failure-surface] A cancelled call names itself too, in both rows, so
+// "1 cancelled" answers WHICH call was stopped. Same shared helper as the
+// failed lookup, so the two rows format a call identically.
+check("cancelled tool identity is passed from the folded blocks into the summary row",
+      v3.contains("ToolFoldPlanner.cancelledCallName(in: blocks[group.range])")
+      && v3.contains("cancelledToolName: cancelledCall"))
+check("cancelled count and tool identity render in both fold styles",
+      row.contains("if cancelledCount > 0") && row.contains("if let cancelledToolName")
+      && claudeRow.contains("if cancelledCount > 0") && claudeRow.contains("if let cancelledToolName"))
+check("the cancelled lookup shares the failed lookup's formatter",
+      plannerSrc.contains("static func cancelledCallName(in blocks: ArraySlice<AssistantBlock>) -> String?")
+      && plannerSrc.contains("private static func callName(in blocks: ArraySlice<AssistantBlock>,"))
+
+// [T-tool-failure-surface-inline] The reason and the refresh now live INSIDE the
+// capsule's own HStack — one object, not a pill with two chips floating beside
+// it. The old outside-the-pill `isFailedTool { … }` block is gone.
+check("the failure reason and retry are inside the capsule, not floating beside it",
+      !blockView.contains("if isFailedTool {\n                if let reason = Self.failureReason(block)")
+      && blockView.contains("if isFailedTool || isCancelledTool, let note = Self.inlineStatusNote(block)")
+      && blockView.contains("if isFailedTool {\n                    retryToolButton\n                }"))
+check("a cancelled call is recognised and says why it was cancelled",
+      blockView.contains("private var isCancelledTool: Bool")
+      && blockView.contains("static func cancelledReason(_ block: AssistantBlock) -> String?")
+      && blockView.contains("static func endingNote(block: AssistantBlock) -> String?")
+      && blockView.contains("AppLocalized(\"Cancelled\")"))
 check("classic failed summary still expands into real tool rows",
       row.contains("NotificationCenter.default.post(name: .toolGroupToggled, object: firstBlockId)"))
 check("expanded Claude rows identify failed tool and one-line cause",

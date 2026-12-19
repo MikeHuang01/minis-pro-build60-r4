@@ -65,7 +65,8 @@ check("resume path has per-child reentrancy claim", registry.contains("claimHelp
 check("retryability and attempt count persist into payload", runner.contains("payload[\"retryable\"] =")
       && runner.contains("payload[\"automatic_retry_attempt\"] =")
       && runner.contains("payload[\"retry_state\"] = \"automatic\""))
-check("helper card exposes manual retry for terminal failures", view.contains("canManuallyRetry(info)")
+check("helper card exposes the shared safe resume action for terminal failures",
+      view.contains("HelperBlockInfo.canRetryHelper(info, block: block, childId: helperChildId)")
       && view.contains("Retry sub agent"))
 
 // [T-helper-retry-affordance] Every way a run can end badly now offers the
@@ -86,21 +87,59 @@ check("neither retryable nor a persisted automatic-retry marker gates the manual
       !view.contains("guard info.retryable") && !view.contains("info.retryState != \"automatic\"")
       && view.contains("guard hasChildSession else { return false }"))
 check("a run that only LOOKS running still offers the refresh",
-      view.contains("if isStalledRun(info, childId: childId) { retryControl(info) }")
+      view.contains("if isStalledRun(info, childId: helperChildId), helperChildId != nil {")
       && view.contains("private func isStalledRun(")
-      && view.contains("AgentJobRegistry.shared.list().contains {"))
+      && view.contains("HelperBlockInfo.isStalledRun(info, block: block, childId: childId)")
+      && view.contains("static func liveHelperJob(for block: AssistantBlock, childId: String? = nil) -> AgentJob?")
+      && view.contains("parentToolUseId == block.toolUseId"))
 check("a genuinely live running helper gets the gray 80% budget hint, never a fake refresh",
       view.contains("static func runningTimeHint(for block: AssistantBlock, info: HelperBlockInfo) -> String?")
       && view.contains("elapsed * 5 >= budgetMin * 60 * 4")
       && view.contains("AppLocalized(\"Over 80 percent of its time budget used — still running\")")
-      && view.contains("!isStalledRun(info, childId: childId) else { return nil }"))
+      && view.contains("!isStalledRun(info, childId: helperChildId) else { return nil }")
+      && view.contains("static func canStopHelper(block: AssistantBlock, childId: String?) -> Bool")
+      && view.contains("static func canRetryHelper(_ info: HelperBlockInfo, block: AssistantBlock,"))
+      && view.contains("if HelperBlockInfo.canStopHelper(block: block, childId: childId) {")
+check("a stale .starting block gets a documented 45-second grace and tool-start anchor",
+      view.contains("static let startingStallAfter: TimeInterval = 45")
+      && view.contains("guard let startedAt = block.toolStartTime else {")
+      && view.contains("now.timeIntervalSince(startedAt) >= startingStallAfter"))
+check("a stuck run reconciles to a terminal failed payload from the visible card",
+      view.contains("static func reconcileStalledRun(_ info: HelperBlockInfo, block: AssistantBlock,")
+      && view.contains("let terminalStatus = missingRunningJob ? \"interrupted\" : \"failed\"")
+      && view.contains("\"status\": terminalStatus")
+      && view.contains("block.toolStatus = .failed(message: reason)")
+      && view.contains(".compatTask(id: block.id)")
+      && view.contains("HelperBlockInfo.reconcileStalledRun("))
+check("the UI budget uses HelperRunner's recorded/requested/default minutes plus its wrap-up grace",
+      view.contains("static func helperTimeout(for block: AssistantBlock) -> TimeInterval?")
+      && view.contains("return TimeInterval(minutes * 60) + AIChatViewModel.helperWrapUpGraceSeconds")
+      && view.contains("let liveJob = liveHelperJob(for: block, childId: childId)")
+      && view.contains("liveJob?.startedAt ?? block.toolStartTime"))
+check("Stop is real and routed through the sibling-aware registry, with a child-process fallback",
+      view.contains("static func stopHelper(block: AssistantBlock, childId: String?) -> Bool")
+      && view.contains("stopSubAgentByUser(")
+      && view.contains("AgentJobRegistry.shared.cancel(jobId: job.id")
+      && view.contains("ViewModelCache.shared.get(for: childId)?.isProcessing == true")
+      && view.contains("_ = HelperBlockInfo.stopHelper(block: block, childId: childId)"))
+check("no fake Stop for pending jobs: only a running registry job with child id or processing child is stoppable",
+      view.contains("if job?.state == .pending { return false }")
+      && view.contains("job.state == .running && job.runSessionId != nil")
+      && view.contains("return hasLiveHelperProcess(childId: childId)")
+      && view.contains("guard !hasLiveHelperJob(for: block, childId: childId)")
+      && view.contains("A `.pending` setup job is not stoppable yet (no child VM)"))
+check("timeout payload keeps only observed child/tool identity and does not invent elapsed or turns",
+      view.contains("payload[\"child_session_id\"] = childId")
+      && view.contains("payload[\"parent_tool_use_id\"] = toolUseId")
+      && !view.contains("payload[\"elapsed_s\"] =")
+      && !view.contains("payload[\"turns\"] ="))
 check("the refresh circle is shared by the classic card and the Claude-style agent row",
       view.contains("struct HelperRetryButton: View")
       && view.contains("CompatSymbol.resolve(\"arrow.clockwise\")")
       && view.contains("struct ClaudeAgentRow: View")
       && view.contains("HelperRetryButton(block: block, isResume: info.isInterrupted, diameter: 22)"))
 check("the card's button continues the child transcript, with no second retry channel",
-      view.contains("HelperBlockInfo.canRetryManually(info, hasChildSession: hasChildSession)")
+      view.contains("HelperBlockInfo.canRetryHelper(info, block: block, childId: helperChildId)")
       && view.contains("let why = await parent.resumeInterruptedHelper(childSessionId: childId)")
       && !view.contains("createSession("))
 check("the detail sheet offers the same states, from the same rule",

@@ -53,6 +53,12 @@ struct BackupDestinationDetailView: View {
     /// on a NAS or a cloud provider is real I/O, and doing that inside a view
     /// body blocks the main thread on every redraw.
     @State private var folderPackages: [BackupDestinations.FoundPackage] = []
+    /// [T-backup-recognize-existing-packages] Scan state for a folder target:
+    /// loading while the bookmark activates / directory enumerates, and a
+    /// non-nil note when the folder has no usable URL so "unavailable" is not
+    /// mistaken for "empty".
+    @State private var isLoadingFolderPackages = false
+    @State private var folderUnavailableText: String?
 
     var body: some View {
         Form {
@@ -180,10 +186,16 @@ struct BackupDestinationDetailView: View {
     /// used to run synchronously inside `body`, blocking the main thread on
     /// every redraw of the screen.
     private func loadFolderPackages(_ f: MountedFolderEntry) async {
-        let id = f.id
-        folderPackages = await Task.detached(priority: .userInitiated) {
-            BackupDestinations.listPackages(folderId: id)
-        }.value
+        // [T-backup-recognize-existing-packages] Same async scan as the restore
+        // screen: waits for bookmark activation, retries once, enumerates on a
+        // detached task (never in `body`, never on the main actor).
+        isLoadingFolderPackages = true
+        defer { isLoadingFolderPackages = false }
+        let result = await BackupDestinations.scanPackages(folderId: f.id)
+        folderPackages = result.packages
+        folderUnavailableText = result.folderUnavailable
+            ? AppLocalized("This folder isn't available right now.")
+            : nil
     }
 
     /// [T-backup-folder-delete] Delete one package from a folder destination.
@@ -454,7 +466,14 @@ struct BackupDestinationDetailView: View {
         }
 
         Section {
-            if folderPackages.isEmpty {
+            if isLoadingFolderPackages && folderPackages.isEmpty {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text(AppLocalized("Looking for backups…")).foregroundColor(.secondary)
+                }
+            } else if folderPackages.isEmpty, let folderUnavailableText {
+                Text(folderUnavailableText).foregroundColor(.secondary)
+            } else if folderPackages.isEmpty {
                 Text(AppLocalized("No backups found here yet.")).foregroundColor(.secondary)
             } else {
                 ForEach(folderPackages) { p in
