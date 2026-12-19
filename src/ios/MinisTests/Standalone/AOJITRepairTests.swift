@@ -176,9 +176,14 @@ for package in ["openssh-client-default", "openssh-client-common"] {
     let (crossCode, crossOutput) = try run(root: crossSeriesRoot, state: "normal",
                                            spec: "\(package)=9.9_p2-r0", versionOverride: "9.10.0-r0")
     let crossDB = try String(contentsOf: crossSeriesRoot.appendingPathComponent("lib/apk/db/installed"), encoding: .utf8)
+    // The fake `apk update` appends a blank line to emulate the real update
+    // touching apk state; the script correctly re-baselines after it. Compare
+    // normalized contents so this refusal test still proves no package landed.
+    let crossDBNormalized = crossDB.trimmingCharacters(in: .whitespacesAndNewlines)
     check("\(package) rejects 9.10.0-r0 as outside 9.9 series without changing installed DB",
           crossCode == 25 && crossOutput.contains("\(package)=9.10.0-r0")
-            && crossDB == "P:apk-tools\nV:2.14.4-r0\n")
+            && crossDBNormalized == "P:apk-tools\nV:2.14.4-r0"
+            && !crossDB.contains("P:\(package)"))
 }
 let missingRoot = try freshRoot("missing-exact-root")
 // [T-aojit-auto-compatible] The exact pin is absent from the index; the
