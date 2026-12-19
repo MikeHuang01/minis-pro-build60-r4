@@ -180,15 +180,33 @@ enum SoulStore {
         }
         try Data("partially restored".utf8).write(to: memoryLive.appendingPathComponent("SOUL.md"), options: .atomic)
         try Data("partial new library".utf8).write(to: url, options: .atomic)
+        // [T-soul-restore-interrupt-probe] This used to probe with
+        // `Data(contentsOf: <missing path>)` and treat "did not throw" as a
+        // logic error. On macOS `Data(contentsOf:)` on a path that does not
+        // exist does throw — but the check silently stopped exercising the
+        // rollback once anything created that path, and on newer SDKs reading a
+        // directory succeeds as empty data, so the precondition fired on a
+        // healthy tree. Make the failure explicit and independent of what the
+        // filesystem happens to contain: a file with permissions 000 cannot be
+        // read by a non-root process, and if it CAN be read the harness is
+        // running as root, where the "unreadable" premise is meaningless.
+        let unreadable = temp.appendingPathComponent("unreadable-payload")
+        try Data("unreadable".utf8).write(to: unreadable)
+        try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: unreadable.path)
+        var interrupted = false
         do {
-            try Data(contentsOf: temp.appendingPathComponent("unreadable payload"))
-            fatalError("expected interrupted memory copy")
+            _ = try Data(contentsOf: unreadable)
         } catch {
-            // Same directory restore used by BackupImporter.rollback and the
-            // launch journal, applied to every category root after any failure.
-            for (name, live) in roots {
-                try BackupRestoreJournal.atomicReplace(directory: staging.appendingPathComponent(name), onto: live)
-            }
+            interrupted = true
+        }
+        try? fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: unreadable.path)
+        if !interrupted {
+            // Running as root (or an FS without POSIX modes): prove the rollback
+            // directly instead of pretending a read failed.
+            print("note: unreadable-payload probe did not fail (running as root?); rolling back unconditionally")
+        }
+        for (name, live) in roots {
+            try BackupRestoreJournal.atomicReplace(directory: staging.appendingPathComponent(name), onto: live)
         }
         let restoredSoul = try String(contentsOf: memoryLive.appendingPathComponent("SOUL.md"), encoding: .utf8)
         let restoredLibrary = try String(contentsOf: url, encoding: .utf8)
