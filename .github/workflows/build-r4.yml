@@ -347,6 +347,21 @@ jobs:
           rm -rf tipa && mkdir -p tipa
           cp -R out/Payload tipa/
           APP=$(find tipa/Payload -maxdepth 1 -name '*.app' | head -1)
+          # [T-bundle-name-display] Xcode overrides CFBundleName with
+          # PRODUCT_NAME (`$(TARGET_NAME)` = "Minis") even though Info.plist
+          # says "Minis Pro", and INFOPLIST_KEY_CFBundleName is ignored whenever
+          # INFOPLIST_FILE is also set. CFBundleName is what iOS puts in
+          # reports, crash logs and several system prompts, so the device kept
+          # identifying the app as "Minis".
+          #
+          # Fix the PACKAGED copy only: CFBundleIdentifier is untouched (that is
+          # what TrollStore matches for an in-place upgrade over the existing
+          # install) and so is CFBundleExecutable (the binary is still Minis).
+          /usr/libexec/PlistBuddy -c 'Set :CFBundleName "Minis Pro"' "$APP/Info.plist" \
+            || /usr/libexec/PlistBuddy -c 'Add :CFBundleName string "Minis Pro"' "$APP/Info.plist"
+          echo "== packaged identity =="
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleName' "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist"
           ENT_DIR=src/ios
           find "$APP/Frameworks" -type f \( -name '*.dylib' -o -perm -u+x \) 2>/dev/null | while read -r f; do
             if file "$f" | grep -q 'Mach-O'; then ldid -S "$f"; fi
