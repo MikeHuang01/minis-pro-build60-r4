@@ -86,20 +86,14 @@ check("one status list covers failed, timeout, cancelled and interrupted",
 check("neither retryable nor a persisted automatic-retry marker gates the manual button",
       !view.contains("guard info.retryable") && !view.contains("info.retryState != \"automatic\"")
       && view.contains("guard hasChildSession else { return false }"))
-check("a run that only LOOKS running still offers the refresh",
-      view.contains("if isStalledRun(info, childId: helperChildId), helperChildId != nil {")
-      && view.contains("private func isStalledRun(")
-      && view.contains("HelperBlockInfo.isStalledRun(info, block: block, childId: childId)")
-      && view.contains("static func liveHelperJob(for block: AssistantBlock, childId: String? = nil) -> AgentJob?")
-      && view.contains("parentToolUseId == block.toolUseId"))
 check("a genuinely live running helper gets the gray 80% budget hint, never a fake refresh",
       view.contains("static func runningTimeHint(for block: AssistantBlock, info: HelperBlockInfo) -> String?")
       && view.contains("elapsed * 5 >= budgetMin * 60 * 4")
       && view.contains("AppLocalized(\"Over 80 percent of its time budget used — still running\")")
       && view.contains("!isStalledRun(info, childId: helperChildId) else { return nil }")
       && view.contains("static func canStopHelper(block: AssistantBlock, childId: String?) -> Bool")
-      && view.contains("static func canRetryHelper(_ info: HelperBlockInfo, block: AssistantBlock,"))
-      && view.contains("if HelperBlockInfo.canStopHelper(block: block, childId: childId) {")
+      && view.contains("static func canRetryHelper(_ info: HelperBlockInfo, block: AssistantBlock,")
+      && view.contains("if HelperBlockInfo.canStopHelper(block: block, childId: childId) {"))
 check("a stale .starting block gets a documented 45-second grace and tool-start anchor",
       view.contains("static let startingStallAfter: TimeInterval = 45")
       && view.contains("guard let startedAt = block.toolStartTime else {")

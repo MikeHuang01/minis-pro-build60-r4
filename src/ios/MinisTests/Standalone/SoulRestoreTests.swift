@@ -92,7 +92,14 @@ enum SoulStore {
         let count = tokenCount(body)
         return count > 2000 ? .overLimit(count: count, cap: 2000) : .ok
     }
-"""# + "\n}\n" + library + "\n" + prompt
+"""# + "\n}\n"
+    // [T-memory-per-file-injection] `SoulPersonalityLibrary` posts this when the
+    // primary SOUL.md switch is flipped from "Memories in Session". The shipping
+    // file declares it in an `extension Notification.Name` that sits OUTSIDE the
+    // extracted library section, so the harness has to supply it. Same spelling
+    // and same raw value as the shipping one.
+    + "\nextension Notification.Name {\n    static let soulMdChanged = Notification.Name(\"MinisSoulMdChanged\")\n}\n"
+    + library + "\n" + prompt
     + "\nenum BackupRestoreJournal {\n" + atomicReplace + "\n}\n" + #"""
 @main struct Exercise {
     @MainActor static func main() throws {
