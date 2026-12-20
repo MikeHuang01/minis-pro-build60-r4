@@ -363,7 +363,10 @@ final class QuotaStore: ObservableObject {
         #endif
         let outcome: QuotaFetchOutcome
         do {
-            outcome = try await adapter.fetch(ctx)
+            // [FEAT-261021-14] Same route as the instance's chat requests.
+            outcome = try await NetworkSessionFactory.withProvider(d.instanceId) {
+                try await adapter.fetch(ctx)
+            }
         } catch {
             let fe = (error as? QuotaFetchError)
                 ?? QuotaFetchError(kind: .network, detail: "\((error as NSError).domain) \((error as NSError).code)")

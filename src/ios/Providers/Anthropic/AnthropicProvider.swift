@@ -196,7 +196,8 @@ final class AnthropicProvider: LLMProvider {
         return host == "api.anthropic.com" || host.hasSuffix(".anthropic.com")
     }
 
-    init(apiKey: String, model: LLMModel = .claudeHaiku45, basePath: String? = nil, appendV1Suffix: Bool = true, customUserAgent: String? = nil) {
+    /// `networkTag`: [T-net-ios-phase3] Settings > Network policy tag ("prov:<instanceId>").
+    init(apiKey: String, model: LLMModel = .claudeHaiku45, basePath: String? = nil, appendV1Suffix: Bool = true, customUserAgent: String? = nil, networkTag: String = "default") {
         self.model = model
         self.isClaudeCode = false
         self.betaHeaders = nil
@@ -208,13 +209,13 @@ final class AnthropicProvider: LLMProvider {
             apiKey: apiKey,
             basePath: resolvedBase,
             betaHeaders: nil,
-            httpClient: EagerStreamingHTTPClient(customUserAgent: customUserAgent)
+            httpClient: EagerStreamingHTTPClient(customUserAgent: customUserAgent, networkTag: networkTag)
         )
     }
 
     /// Manual token constructor: sends both `x-api-key` and `Authorization: Bearer` headers
     /// for maximum compatibility with third-party proxies and Coding Plan endpoints.
-    init(manualToken: String, model: LLMModel = .claudeHaiku45, basePath: String? = nil, appendV1Suffix: Bool = true, customUserAgent: String? = nil) {
+    init(manualToken: String, model: LLMModel = .claudeHaiku45, basePath: String? = nil, appendV1Suffix: Bool = true, customUserAgent: String? = nil, networkTag: String = "default") {
         self.model = model
         self.isClaudeCode = false
         self.betaHeaders = nil
@@ -226,7 +227,7 @@ final class AnthropicProvider: LLMProvider {
             apiKey: manualToken,
             basePath: resolvedBase,
             betaHeaders: nil,
-            httpClient: DualAuthHTTPClient(customUserAgent: customUserAgent)
+            httpClient: DualAuthHTTPClient(customUserAgent: customUserAgent, networkTag: networkTag)
         )
     }
 
@@ -235,7 +236,8 @@ final class AnthropicProvider: LLMProvider {
         model: LLMModel = .claudeHaiku45,
         basePath: String? = nil,
         appendV1Suffix: Bool = true,
-        quotaInstanceId: String? = nil
+        quotaInstanceId: String? = nil,
+        networkTag: String = "default"
     ) {
         let headers = ["oauth-2025-04-20"]
         self.model = model
@@ -251,7 +253,7 @@ final class AnthropicProvider: LLMProvider {
             betaHeaders: headers,
             // [T-quota-claude-subscription] Tags replies with the instance so their
             // usage headers update its quota.
-            httpClient: OAuthHTTPClient(tokenProvider: oauthTokenProvider, quotaInstanceId: quotaInstanceId)
+            httpClient: OAuthHTTPClient(tokenProvider: oauthTokenProvider, quotaInstanceId: quotaInstanceId, networkTag: networkTag)
         )
     }
 

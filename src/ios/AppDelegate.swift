@@ -62,6 +62,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         // the wrong (new) session. The .onAppear registration in MinisApp
         // remains as an idempotent backstop.
         ShortcutNotificationDelegate.shared.register()
+        // [T-net-ios-phase2] Settings > Network: start the embedded Tailscale
+        // node and the local proxy entry if the user turned them on. It waits
+        // for the device to be unlocked (the node key is FileProtectionComplete).
+        Task { @MainActor in NetworkHub.shared.bootstrap() }
         // [T-user-ask] Register the answer categories and lifecycle observers
         // before any notification response can arrive, then resume any ask
         // left behind by a killed process (§12.4).

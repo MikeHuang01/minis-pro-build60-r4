@@ -126,7 +126,16 @@ final class CodexOAuthManager: NSObject, ObservableObject {
         ProviderKeychainHelper.deleteOAuthToken(instanceId: instanceId)
     }
 
+    /// [FEAT-261021-14] A refresh here serves this instance's requests, so it
+    /// follows the instance's route in Settings > Network. Sign-in does not
+    /// (it runs before the user picks a route): it stays on the default route.
     func validAccessToken(instanceId: String) async throws -> String {
+        try await NetworkSessionFactory.withProvider(instanceId) {
+            try await validAccessTokenUnrouted(instanceId: instanceId)
+        }
+    }
+
+    private func validAccessTokenUnrouted(instanceId: String) async throws -> String {
         guard var storage = ProviderKeychainHelper.loadOAuthToken(instanceId: instanceId, as: CodexTokenStorage.self) else {
             throw LLMError.invalidAPIKey(detail: "Codex: no OAuth token found for instance \(instanceId)")
         }
@@ -283,7 +292,7 @@ final class CodexOAuthManager: NSObject, ObservableObject {
 
         logger.info("\(context) POST \(self.tokenURL)")
 
-        let (data, response) = try await URLSession.shared.compat14Data(for: request)
+        let (data, response) = try await NetworkSessionFactory.plain().compat14Data(for: request)
         let http = response as? HTTPURLResponse
         let statusCode = http?.statusCode ?? -1
         let responseBody = String(data: data, encoding: .utf8) ?? "<binary>"

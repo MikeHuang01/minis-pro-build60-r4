@@ -139,6 +139,21 @@ extension AIChatViewModel {
             ),
         ]
 
+        // Web Search is a local tool: secrets stay in local preferences and are
+        // never placed in a provider request. It is absent when the feature is off.
+        if AgentToolSwitch.webSearch.isEnabled && WebSearchSettings.isAvailable(currentEntryId: resolveCurrentEntry()?.id) {
+            tools.append(AgentToolDefinition(
+                name: "web_search",
+                description: "Search the public web for current information. Return concise findings with source URLs. Use this for recent or externally verifiable facts.",
+                parameters: [
+                    "query": AgentToolParam(type: .string, description: "A focused non-empty web search query"),
+                    "max_results": AgentToolParam(type: .integer, description: "Maximum results to return (1-10; default 5)")
+                ],
+                required: ["query"],
+                propertyOrdering: ["query", "max_results"]
+            ))
+        }
+
         if includeMemoryTools {
             tools.append(AgentToolDefinition(
                 name: "memory_write",

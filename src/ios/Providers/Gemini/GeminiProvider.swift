@@ -11,15 +11,19 @@ private let thinkingLogger = AppLogger(category: "Thinking")
 /// URLSession.shared uses a 60-second timeoutIntervalForRequest which can kill
 /// long-running streams (e.g. large file_write generation). This session gives
 /// the server 10 minutes of idle time before timing out.
-private let geminiStreamingSession: URLSession = {
-    let config = URLSessionConfiguration.default
-    config.timeoutIntervalForRequest = 600  // 10 minutes
-    let session = URLSession(configuration: config)
-    // Evict this session's pooled (possibly stale) connections on network
-    // transitions — see LLMSessionRegistry / Android #740.
-    LLMSessionRegistry.shared.register(session)
-    return session
-}()
+/// [T-net-ios-phase3] One per network tag (provider instance), routed by
+/// Settings > Network; configured exactly as before when the route is direct.
+private func geminiStreamingSession(tag: String) -> URLSession {
+    NetworkSessionFactory.session("gemini-stream", tag: tag, make: {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 600  // 10 minutes
+        return config
+    }, onCreate: { session in
+        // Evict this session's pooled (possibly stale) connections on network
+        // transitions — see LLMSessionRegistry / Android #740.
+        LLMSessionRegistry.shared.register(session)
+    })
+}
 
 /// LLMProvider implementation for Google Gemini models.
 /// Calls the Gemini REST API directly via URLSession (no SDK dependency).
@@ -27,6 +31,9 @@ private let geminiStreamingSession: URLSession = {
 final class GeminiProvider: LLMProvider {
     let name = "Google"
     var model: LLMModel
+    /// [T-net-ios-phase3] Policy tag for Settings > Network ("prov:<instanceId>",
+    /// set by LLMProviderFactory). "default" follows the default route.
+    var networkTag = "default"
 
     private static let defaultBasePath = "https://generativelanguage.googleapis.com/v1beta"
     private let basePath: String
@@ -86,7 +93,7 @@ final class GeminiProvider: LLMProvider {
         // Use the 600s session — image-generation models (e.g.
         // gemini-3.1-flash-image-preview) routinely take 1–5 min, well past
         // URLSession.shared's 60s timeoutIntervalForRequest.
-        let (data, response) = try await geminiStreamingSession.compat14Data(for: request)
+        let (data, response) = try await geminiStreamingSession(tag: networkTag).compat14Data(for: request)
         try checkHTTPResponse(response, data: data)
 
         let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
@@ -116,7 +123,7 @@ final class GeminiProvider: LLMProvider {
         logFullRequest(request)
         #endif
 
-        let (bytes, response) = try await geminiStreamingSession.compat14Bytes(for: request)
+        let (bytes, response) = try await geminiStreamingSession(tag: networkTag).compat14Bytes(for: request)
         try await checkStreamHTTPResponse(response, bytes: bytes)
 
         return AsyncThrowingStream { continuation in
@@ -207,7 +214,7 @@ final class GeminiProvider: LLMProvider {
         // the turn with no watchdog at all. Bound the open by the same idle
         // budget the watchdog applies to the body afterwards. Gemini has no
         // per-provider override, so this is the shipped default (120 s).
-        let (bytes, response) = try await geminiStreamingSession.compat14Bytes(
+        let (bytes, response) = try await geminiStreamingSession(tag: networkTag).compat14Bytes(
             for: request,
             requestTimeout: TimeInterval(ResponseIdleTimeoutSetting.defaultSeconds))
         try await checkStreamHTTPResponse(response, bytes: bytes)
@@ -279,7 +286,7 @@ final class GeminiProvider: LLMProvider {
         #endif
 
         // Use the 600s session — same image-generation timeout rationale as sendMessage.
-        let (data, response) = try await geminiStreamingSession.compat14Data(for: request)
+        let (data, response) = try await geminiStreamingSession(tag: networkTag).compat14Data(for: request)
         try checkHTTPResponse(response, data: data)
 
         let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]

@@ -72,7 +72,7 @@ final class OAuthHTTPClient: HTTPClient {
     private let underlying: URLSessionHTTPClientAdapter
     private let registryId: String
 
-    init(tokenProvider: @escaping @Sendable () async throws -> String, quotaInstanceId: String? = nil) {
+    init(tokenProvider: @escaping @Sendable () async throws -> String, quotaInstanceId: String? = nil, networkTag: String = "default") {
         let box = TokenBox()
         box.set(tokenProvider)
         box.quotaInstanceId = quotaInstanceId
@@ -84,7 +84,8 @@ final class OAuthHTTPClient: HTTPClient {
         config.timeoutIntervalForRequest = anthropicRequestIdleTimeout
         config.protocolClasses = [OAuthURLProtocol.self]
         config.httpAdditionalHeaders = (config.httpAdditionalHeaders ?? [:]).merging(
-            ["X-Minis-OAuth-UUID": rid]) { _, new in new }
+            ["X-Minis-OAuth-UUID": rid,
+             NetworkSessionFactory.tagHeader: networkTag]) { _, new in new }
         let session = URLSession(configuration: config)
         self.underlying = URLSessionHTTPClientAdapter(urlSession: session)
     }
@@ -610,10 +611,14 @@ let anthropicRequestIdleTimeout: TimeInterval = 600
 /// server later answered 200 (the Ark reasoning-model report). Reproduced
 /// off-device with the same outer-600 / inner-.default pair: failed at 61 s
 /// against a server delaying 75 s; with this configuration it returned 200.
-func makeInnerProtocolSession(delegate: URLSessionDataDelegate) -> URLSession {
+func makeInnerProtocolSession(delegate: URLSessionDataDelegate, tag: String = "default") -> URLSession {
     let config = URLSessionConfiguration.default
     config.timeoutIntervalForRequest = anthropicRequestIdleTimeout
-    return URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+    // [T-net-ios-phase3] The inner session does the real network I/O, so it is
+    // the one that follows Settings > Network. The tag rides on the outer
+    // request (X-Minis-Net-Tag, set by the HTTP client) and is stripped in
+    // startLoading before the request leaves; no tag = default route.
+    return NetworkSessionFactory.makeSession(tag: tag, config: config, delegate: delegate, delegateQueue: nil)
 }
 
 /// Intercepts outgoing requests that contain `x-api-key`, removes it,
@@ -622,7 +627,9 @@ func makeInnerProtocolSession(delegate: URLSessionDataDelegate) -> URLSession {
 /// `bytes(for:)` on URLSession work correctly.
 private final class OAuthURLProtocol: URLProtocol, URLSessionDataDelegate {
 
-    private lazy var innerSession: URLSession = makeInnerProtocolSession(delegate: self)
+    private lazy var innerSession: URLSession = makeInnerProtocolSession(
+        delegate: self,
+        tag: request.value(forHTTPHeaderField: NetworkSessionFactory.tagHeader) ?? "default")
     private var innerTask: URLSessionDataTask?
     /// [T-quota-claude-subscription] Instance this request belongs to (from its TokenBox).
     private var quotaInstanceId: String?
@@ -653,6 +660,7 @@ private final class OAuthURLProtocol: URLProtocol, URLSessionDataDelegate {
 
     override func startLoading() {
         let mutable = (request as NSURLRequest).mutableCopy() as! NSMutableURLRequest
+        mutable.setValue(nil, forHTTPHeaderField: NetworkSessionFactory.tagHeader)  // [T-net-ios-phase3] never sent
         URLProtocol.setProperty(true, forKey: "OAuthHandled", in: mutable)
 
         logger.info("[URLProtocol] Intercepted: \(mutable.httpMethod ?? "?") \(mutable.url?.absoluteString ?? "?")")
@@ -1828,7 +1836,9 @@ enum RequestBodyPatcher {
 /// `eager_input_streaming` — no auth changes. Used for API key mode.
 private final class EagerStreamingURLProtocol: URLProtocol, URLSessionDataDelegate {
 
-    private lazy var innerSession: URLSession = makeInnerProtocolSession(delegate: self)
+    private lazy var innerSession: URLSession = makeInnerProtocolSession(
+        delegate: self,
+        tag: request.value(forHTTPHeaderField: NetworkSessionFactory.tagHeader) ?? "default")
     private var innerTask: URLSessionDataTask?
     #if DEBUG
     /// [T-ios-llmcapture-entry-crosstalk] This request instance's capture
@@ -1847,6 +1857,7 @@ private final class EagerStreamingURLProtocol: URLProtocol, URLSessionDataDelega
 
     override func startLoading() {
         let mutable = (request as NSURLRequest).mutableCopy() as! NSMutableURLRequest
+        mutable.setValue(nil, forHTTPHeaderField: NetworkSessionFactory.tagHeader)  // [T-net-ios-phase3] never sent
         URLProtocol.setProperty(true, forKey: "EagerHandled", in: mutable)
         RequestBodyPatcher.materializeBodyStream(mutable)
         RequestBodyPatcher.applyKeyAuthBodyPatches(to: mutable)
@@ -1950,14 +1961,15 @@ final class EagerStreamingHTTPClient: HTTPClient {
     /// - Parameter customUserAgent: when non-nil, overrides the default URLSession
     ///   `User-Agent` on every request through `httpAdditionalHeaders` (proxies that
     ///   gate on client UA). The SDK never sets User-Agent itself, so this takes effect.
-    init(customUserAgent: String? = nil) {
+    init(customUserAgent: String? = nil, networkTag: String = "default") {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = anthropicRequestIdleTimeout
         config.protocolClasses = [EagerStreamingURLProtocol.self]
+        var extra: [AnyHashable: Any] = [NetworkSessionFactory.tagHeader: networkTag]
         if let ua = customUserAgent {
-            config.httpAdditionalHeaders = (config.httpAdditionalHeaders ?? [:]).merging(
-                ["User-Agent": ua]) { _, new in new }
+            extra["User-Agent"] = ua
         }
+        config.httpAdditionalHeaders = (config.httpAdditionalHeaders ?? [:]).merging(extra) { _, new in new }
         let session = URLSession(configuration: config)
         self.underlying = URLSessionHTTPClientAdapter(urlSession: session)
     }
@@ -1977,14 +1989,15 @@ final class DualAuthHTTPClient: HTTPClient {
     private let underlying: URLSessionHTTPClientAdapter
 
     /// - Parameter customUserAgent: see `EagerStreamingHTTPClient.init`.
-    init(customUserAgent: String? = nil) {
+    init(customUserAgent: String? = nil, networkTag: String = "default") {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = anthropicRequestIdleTimeout
         config.protocolClasses = [DualAuthURLProtocol.self]
+        var extra: [AnyHashable: Any] = [NetworkSessionFactory.tagHeader: networkTag]
         if let ua = customUserAgent {
-            config.httpAdditionalHeaders = (config.httpAdditionalHeaders ?? [:]).merging(
-                ["User-Agent": ua]) { _, new in new }
+            extra["User-Agent"] = ua
         }
+        config.httpAdditionalHeaders = (config.httpAdditionalHeaders ?? [:]).merging(extra) { _, new in new }
         let session = URLSession(configuration: config)
         self.underlying = URLSessionHTTPClientAdapter(urlSession: session)
     }
@@ -2004,7 +2017,9 @@ final class DualAuthHTTPClient: HTTPClient {
 /// Applies all the same request body patching as EagerStreamingURLProtocol.
 private final class DualAuthURLProtocol: URLProtocol, URLSessionDataDelegate {
 
-    private lazy var innerSession: URLSession = makeInnerProtocolSession(delegate: self)
+    private lazy var innerSession: URLSession = makeInnerProtocolSession(
+        delegate: self,
+        tag: request.value(forHTTPHeaderField: NetworkSessionFactory.tagHeader) ?? "default")
     private var innerTask: URLSessionDataTask?
     #if DEBUG
     /// [T-ios-llmcapture-entry-crosstalk] This request instance's capture
@@ -2020,6 +2035,7 @@ private final class DualAuthURLProtocol: URLProtocol, URLSessionDataDelegate {
 
     override func startLoading() {
         let mutable = (request as NSURLRequest).mutableCopy() as! NSMutableURLRequest
+        mutable.setValue(nil, forHTTPHeaderField: NetworkSessionFactory.tagHeader)  // [T-net-ios-phase3] never sent
         URLProtocol.setProperty(true, forKey: "DualAuthHandled", in: mutable)
 
         // Send both x-api-key AND Authorization: Bearer for maximum proxy compatibility.

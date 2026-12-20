@@ -30,6 +30,14 @@ private enum SettingsDestination: Hashable {
     case storage
     case mountedFolders
     case sharedFolders
+    // [T-net-ios-phase2] Built-in Tailscale + proxies + routing.
+    case network
+    // [T-ios-network-section] Separate rows for routing, proxies, Tailscale
+    // and the Shell Container's DNS.
+    case tailscale
+    case proxies
+    case proxyDetail(proxyId: String)
+    case containerDns
     case logs
     case appearance
     case background
@@ -123,6 +131,7 @@ struct SettingsSheet: View {
                 appearanceSection
                 agentSection
                 storageSection
+                networkSection
                 permissionsSection
                 logsSection
                 aboutSection
@@ -244,6 +253,18 @@ struct SettingsSheet: View {
                 // here is consumed once and reset to nil.
                 LogManagementView(initialTab: deepLink.pendingLogsTab ?? "logs")
                     .onAppear { deepLink.pendingLogsTab = nil }
+            // [T-ios-network-section] Settings › Network. Runtime is NetworkHub;
+            // the three rows are pages of the one upstream NetworkSettingsView.
+            case .network:
+                NetworkSettingsView(page: .routing)
+            case .tailscale:
+                NetworkSettingsView(page: .tailscale)
+            case .proxies:
+                NetworkSettingsView(page: .proxies)
+            case .proxyDetail(let proxyId):
+                NetworkSettingsView(page: .proxies, initialEditProxyId: proxyId)
+            case .containerDns:
+                ContainerDnsSettingsView()
             case .appearance:
                 AppearanceSettingsView()
             case .background:
@@ -524,6 +545,49 @@ struct SettingsSheet: View {
                     SettingsRowIcon(symbol: "arrow.triangle.2.circlepath", size: 10.5, color: Color(UIColor.systemIndigo))
                 }
             }
+        }
+    }
+
+    /// [T-net-ios-phase2] Built-in Tailscale + proxies.
+    /// [T-ios-network-section] Its own section below Storage: routing, proxies,
+    /// Tailscale and the Shell Container's DNS (the same `ContainerDnsSettings`
+    /// values Rootfs Management edits). Local Discovery is one switch, not a
+    /// page. Rows use the same typed path as every other Settings row so the
+    /// iOS 14/15 fallback stack and the native NavigationStack behave alike.
+    @ViewBuilder
+    private var networkSection: some View {
+        Section(header: Text("Network")) {
+            settingsNavigationRow(.network, id: "settings.network.routing") {
+                Label {
+                    Text("Network Routing")
+                } icon: {
+                    SettingsRowIcon(symbol: "network", size: 10.5, color: Color(UIColor.systemIndigo))
+                }
+            }
+            settingsNavigationRow(.proxies, id: "settings.network.proxies") {
+                Label {
+                    Text("Proxies")
+                } icon: {
+                    SettingsRowIcon(symbol: "arrow.triangle.branch", size: 10.5, color: .orange)
+                }
+            }
+            settingsNavigationRow(.tailscale, id: "settings.network.tailscale") {
+                Label {
+                    Text("Tailscale")
+                } icon: {
+                    SettingsRowIcon(symbol: "point.3.connected.trianglepath.dotted", size: 10.5, color: .blue)
+                }
+            }
+            settingsNavigationRow(.containerDns, id: "settings.network.containerDns") {
+                Label {
+                    Text("Shell Container DNS")
+                } icon: {
+                    SettingsRowIcon(symbol: "server.rack", size: 10.5, color: .teal)
+                }
+            }
+            // [FEAT-261019-10] minis-bonjour on/off (default on); independent
+            // of Network Routing.
+            LocalDiscoveryToggle()
         }
     }
 

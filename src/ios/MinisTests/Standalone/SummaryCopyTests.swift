@@ -78,9 +78,12 @@ check(about.contains("AppLocalized(\"Version %@\")")
       "About shows localized version, build, channel and environment metadata")
 check(about.contains("AppLocalized(\"Minis is your fully local, fully private on-device Agent.\")")
       && !about.contains("Minis Pro is Your Fully Local")
-      && !about.contains("Modified by MikeHuang01")
       && !about.contains("contributorTitle"),
-      "About uses the official description and removes contributor branding")
+      "About uses the official description and keeps no legacy contributor layout")
+check(about.contains("Text(AppLocalized(\"Modified by MikeHuang01\"))")
+      && about.contains(".font(.caption)")
+      && about.contains("Color(UIColor.tertiaryLabel)"),
+      "About restores the secondary-author credit line beneath the channel info")
 check(about.contains("App Store") && about.contains("deviceEnvironment.info.isTrollStore")
       && about.contains("SideLoad") && about.contains("appStoreReceiptURL"),
       "About reports App Store only for a receipt, otherwise TrollStore or SideLoad")

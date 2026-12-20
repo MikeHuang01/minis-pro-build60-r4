@@ -39,15 +39,21 @@ private func resolvedAPIBase(_ base: String, appendV1: Bool) -> String {
 /// they benefit from connection reuse and never sit idle holding a stream
 /// open. The SSE streaming path deliberately does NOT use this session — see
 /// `makeStreamingSession()`.
-private let streamingSession: URLSession = {
-    let config = URLSessionConfiguration.default
-    config.timeoutIntervalForRequest = 600  // 10 minutes
-    let session = URLSession(configuration: config)
-    // Evict this session's pooled (possibly stale) connections on network
-    // transitions — see LLMSessionRegistry / Android #740.
-    LLMSessionRegistry.shared.register(session)
-    return session
-}()
+/// [T-net-ios-phase3] One shared session per network tag (provider instance):
+/// the tag picks the route in Settings > Network, so each instance may go
+/// direct, through Tailscale, or through a proxy. For a direct route the
+/// session is configured exactly as before.
+private func sharedSession(tag: String) -> URLSession {
+    NetworkSessionFactory.session("openai-shared", tag: tag, make: {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 600  // 10 minutes
+        return config
+    }, onCreate: { session in
+        // Evict this session's pooled (possibly stale) connections on network
+        // transitions — see LLMSessionRegistry / Android #740.
+        LLMSessionRegistry.shared.register(session)
+    })
+}
 
 /// [T-ios-stream-connection-reuse] A FRESH session for one SSE stream, torn
 /// down when that stream ends.
@@ -78,12 +84,13 @@ private let streamingSession: URLSession = {
 /// Deliberately NOT registered with `LLMSessionRegistry`: that registry exists
 /// to evict long-lived pooled connections on network-interface changes, and a
 /// session that lives for exactly one stream has nothing to evict.
-private func makeStreamingSession() -> URLSession {
+private func makeStreamingSession(tag: String) -> URLSession {
     let config = URLSessionConfiguration.default
     config.timeoutIntervalForRequest = 600  // 10 minutes — matches the shared session
     // One stream per session, so there is no second connection to pool.
     config.httpMaximumConnectionsPerHost = 1
-    return URLSession(configuration: config)
+    // [T-net-ios-phase3] Route per Settings > Network (unchanged when direct).
+    return NetworkSessionFactory.makeSession(tag: tag, config: config)
 }
 
 /// LLMProvider implementation for OpenAI models.
@@ -132,6 +139,9 @@ final class OpenAIProvider: LLMProvider {
 
     let name = "OpenAI"
     var model: LLMModel
+    /// [T-net-ios-phase3] Policy tag for Settings > Network ("prov:<instanceId>",
+    /// set by LLMProviderFactory). "default" follows the default route.
+    var networkTag = "default"
 
     enum AuthMode {
         case apiKey(String)
@@ -652,7 +662,7 @@ final class OpenAIProvider: LLMProvider {
             stream: false
         )
 
-        let (data, response) = try await URLSession.shared.compat14Data(for: request)
+        let (data, response) = try await NetworkSessionFactory.plain(tag: networkTag).compat14Data(for: request)
         let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
 
         guard (200..<300).contains(statusCode) else {
@@ -719,7 +729,7 @@ final class OpenAIProvider: LLMProvider {
         // [T-ios-stream-connection-reuse] Own session for this stream; see
         // `makeStreamingSession()`. Invalidated on every exit path below so the
         // connection is torn down rather than returned to a long-lived pool.
-        let session = makeStreamingSession()
+        let session = makeStreamingSession(tag: networkTag)
         let byteStream: Compat14AsyncBytes
         let response: URLResponse
         do {
@@ -1084,7 +1094,7 @@ final class OpenAIProvider: LLMProvider {
         // [T-ios-stream-connection-reuse] Own session for this stream; see
         // `makeStreamingSession()`. This is the agent loop's request path — the
         // one the 22:11 stall happened on.
-        let session = makeStreamingSession()
+        let session = makeStreamingSession(tag: networkTag)
         let byteStream: Compat14AsyncBytes
         let response: URLResponse
         do {
@@ -1760,7 +1770,7 @@ final class OpenAIProvider: LLMProvider {
         }
         #endif
 
-        let (data, response) = try await streamingSession.compat14Data(for: request)
+        let (data, response) = try await sharedSession(tag: networkTag).compat14Data(for: request)
         let http = response as? HTTPURLResponse
         return RawPassthroughResult(
             data: data,
@@ -1879,7 +1889,7 @@ final class OpenAIProvider: LLMProvider {
             // even when the coordinator/CLI budget was 300s. The longer
             // request timeout on streamingSession lets the generation
             // finish.
-            let (data, response) = try await streamingSession.compat14Data(for: request)
+            let (data, response) = try await sharedSession(tag: networkTag).compat14Data(for: request)
             let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
 
             #if DEBUG
@@ -1947,7 +1957,7 @@ final class OpenAIProvider: LLMProvider {
                 // generated image URL can be a large asset and the 60s
                 // default on URLSession.shared can truncate the download.
                 do {
-                    let (imageData, urlResponse) = try await streamingSession.data(from: url)
+                    let (imageData, urlResponse) = try await sharedSession(tag: networkTag).compat14Data(from: url)
                     let contentType = (urlResponse as? HTTPURLResponse)?
                         .value(forHTTPHeaderField: "Content-Type")
                     let mime = hintMime ?? contentType ?? Self.detectImageMime(imageData)
@@ -2079,7 +2089,7 @@ final class OpenAIProvider: LLMProvider {
         // [T-image-gen-timeout] streamingSession (10-min request timeout)
         // — /images/edits is as slow as /images/generations; the 60s
         // default on URLSession.shared aborts long edits with -1001.
-        let (data, response) = try await streamingSession.compat14Data(for: request)
+        let (data, response) = try await sharedSession(tag: networkTag).compat14Data(for: request)
         let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
 
         #if DEBUG

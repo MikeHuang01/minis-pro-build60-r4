@@ -499,6 +499,15 @@ extension AIChatViewModel {
                 + "- SOUL.md (your persona / identity) is unaffected and remains active above."
         }
     }
+
+    /// The tool schema is conditional; keep the prompt's feature availability
+    /// notice consistent with the same global gate and local API configuration.
+    var webSearchStatusFragment: String {
+        if AgentToolSwitch.webSearch.isEnabled && WebSearchSettings.isConfigured {
+            return "\n\nWeb Search status: ENABLED. The web_search tool uses the locally configured \(WebSearchSettings.provider.title) API and returns source URLs."
+        }
+        return "\n\nWeb Search status: DISABLED or not configured. The web_search tool is not registered. Do not claim you searched the web; the user can enable it and configure a Search API in Settings › Agent Tools."
+    }
 }
 
 // MARK: - Frozen dynamic half store [T-sysprompt-split]

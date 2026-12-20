@@ -63,9 +63,9 @@ check("context segment uses compact dynamic ring and percent label",
       && bar.contains(".trim(from: 0, to: min(1, max(0, fraction)))")
       && bar.contains(".rotationEffect(.degrees(-90))")
       && bar.contains(".animation(.easeOut(duration: 0.25))"))
-check("ring center displays compact count in a 20pt circle",
+check("ring center displays compact count in a box matched to the shared icon size",
       bar.contains("Text(\"\\(max(0, compactionCount))\")")
-      && bar.contains(".frame(width: 20, height: 20)"))
+      && bar.contains(".frame(width: TelemetryMetrics.iconSize, height: TelemetryMetrics.iconSize)"))
 
 // Compact visual treatment must scale on constrained widths and never wrap.
 check("the strip and dashboard both limit to one line",

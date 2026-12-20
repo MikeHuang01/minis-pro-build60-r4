@@ -55,6 +55,9 @@ if [ "$1" = update ]; then
   exit 0
 fi
 if [ "$1" = fetch ]; then
+  last_arg=""; for item do last_arg=$item; done
+  case "$last_arg" in *=*) echo "$last_arg: unable to select package (or its dependencies)" >&2; exit 1 ;; esac
+  [ "$state" != fetch-fail ] || { echo "simulated fetch failure" >&2; exit 1; }
   out=$(opt_value --output "$@" || true); [ -n "$out" ] || out=$(opt_value -o "$@" || true)
   [ -n "$out" ] || out="."
   mkdir -p "$out"
@@ -77,7 +80,7 @@ if [ "$1" = add ]; then
       printf 'ERROR: unable to select packages:\n  %s-%s:\n    not found in repository index\n' "$package" "$pinned"
       exit 1
     fi
-    if [ "$last_arg" = "$package=$pinned" ]; then
+    if [ "$last_arg" = "$package=$pinned" ] && [ "$pinned" != "$version" ]; then
       printf 'ERROR: unable to select packages:\n  %s-%s:\n    breaks: world[%s=%s]\n' "$package" "$version" "$package" "$pinned"
       exit 1
     fi
@@ -104,16 +107,23 @@ if [ "$1" = add ]; then
     fi
     printf '(1/1) Installing %s (%s)\nOK: 1 packages\n' "$package" "$version"; exit 0
   fi
+  # Fallback: official online apk add resolves and commits package/dependency.
+  if ! printf '%s' "$args" | grep -q -- '--no-network'; then
+    [ "$state" != online-fail ] || { echo "simulated online failure" >&2; exit 1; }
+    if [ "$state" = dependency ] || [ "$state" = nodeps ]; then printf '\nP:%s\nV:%s\n' "$dependency" "$depVersion" >> "$db"; fi
+    printf '\nP:%s\nV:%s\n' "$package" "$version" >> "$db"
+    printf '%s=%s\n' "$package" "$version" >> "$world"
+    if [ "$state" = dependency ] || [ "$state" = nodeps ]; then printf '(1/2) Installing %s (%s)\r\n(2/2) Installing %s (%s)\r\nOK: 2 packages\r\n' "$dependency" "$depVersion" "$package" "$version"; else printf '(1/1) Installing %s (%s)\nOK: 1 packages\n' "$package" "$version"; fi
+    exit 0
+  fi
   # The final transaction stays strictly offline. apk fetch only populates
   # the private cache when given --output/-o; --cache-dir alone is not an
   # output directory in apk-tools (app_fetch.c defaults to AT_FDCWD).
   if printf '%s' "$args" | grep -q -- '--no-network'; then
+    [ "$state" != online-fail ] || { echo "simulated offline commit failure" >&2; exit 1; }
     test -f "$cache/$package-$version.deadbeef.apk" || { echo "ERROR: $package: masked in: --no-network" >&2; exit 3; }
     if [ "$state" = dependency ]; then
       test -f "$cache/$dependency-$depVersion.deadbeef.apk" || { echo "ERROR: $dependency: masked in: --no-network" >&2; exit 3; }
-    fi
-    if [ "$last_arg" = "$package=$pinned" ]; then
-      printf 'ERROR: unable to select packages:\n  %s-%s:\n    breaks: world[%s=%s]\n' "$package" "$version" "$package" "$pinned"; exit 1
     fi
     if [ "$state" = dependency ]; then printf '\nP:%s\nV:%s\n' "$dependency" "$depVersion" >> "$db"; fi
     printf '\nP:%s\nV:%s\n' "$package" "$version" >> "$db"
@@ -186,6 +196,7 @@ func autoInstallSameSeries(_ package: String, _ pinned: String, _ available: Str
     check("\(package) \(pinned) auto-installs same-series \(available) in one pass",
           code == 0
             && output.contains("AOJIT-COMPATIBLE \(package)=\(available)")
+            && !output.contains("AOJIT-FALLBACK-USED")
             && output.contains("AOJIT-INSTALLED \(package)=\(available)")
             && db.contains("P:\(package)\nV:\(available)"))
     return output
@@ -217,10 +228,21 @@ let missingRoot = try freshRoot("missing-exact-root")
 let (missingCode, missingOutput) = try run(root: missingRoot, state: "unpinned", spec: "python3=3.12.15-r0")
 let missingDB = try String(contentsOf: missingRoot.appendingPathComponent("lib/apk/db/installed"), encoding: .utf8)
 check("missing exact repo version installs the same-series build directly",
-      missingCode == 0
-        && missingOutput.contains("AOJIT-COMPATIBLE python3=3.12.16-r0")
-        && missingOutput.contains("AOJIT-INSTALLED python3=3.12.16-r0")
-        && missingDB.contains("P:python3\nV:3.12.16-r0"))
+       missingCode == 0
+         && missingOutput.contains("AOJIT-COMPATIBLE python3=3.12.16-r0")
+         && missingOutput.contains("AOJIT-FALLBACK-USED")
+         && missingOutput.contains("AOJIT-INSTALLED python3=3.12.16-r0")
+         && missingDB.contains("P:python3\nV:3.12.16-r0"))
+
+let exactRoot = try freshRoot("exact-root")
+let (exactCode, exactOutput) = try run(root: exactRoot, state: "normal", spec: "python3=3.12.16-r0")
+let exactCalls = try String(contentsOf: callLog, encoding: .utf8)
+check("exact available version uses safe offline path with pure-name fetch and no fallback",
+      exactCode == 0 && !exactOutput.contains("AOJIT-FALLBACK-USED")
+        && exactOutput.contains("AOJIT-INSTALLED python3=3.12.16-r0")
+        && exactCalls.contains("fetch --recursive --cache-dir")
+        && exactCalls.contains("--no-progress python3")
+        && !exactCalls.contains("--no-progress python3=3.12.16-r0"))
 
 print("▶️ Constraint, dependency and concurrent-change protection")
 let installedRoot = try freshRoot("installed-root")
@@ -250,17 +272,24 @@ check("dependency plan installs the same-series package and its new dependency i
         && dependencyOutput.contains("AOJIT-INSTALLED python3=3.12.16-r0")
         && dependencyDB.contains("P:ca-certificates")
         && dependencyDB.contains("P:python3"))
-// [T-r10-aojit-offline] The cache/download step must bring the DEPENDENCY too.
-// state=nodeps models the old `apk cache download` (package present, dependency
-// missing): the offline pass fails "masked in: --no-network" and the script
-// exits 30 without installing anything. This is the direct 图4 regression.
+// A broken/incomplete private cache safely falls back to official online add.
 let nodepsRoot = try freshRoot("nodeps-root")
 let (nodepsCode, nodepsOutput) = try run(root: nodepsRoot, state: "nodeps", spec: "python3=3.12.15-r0")
 let nodepsDB = try String(contentsOf: nodepsRoot.appendingPathComponent("lib/apk/db/installed"), encoding: .utf8)
-check("missing dependency in the offline cache refuses (masked in: --no-network) without installing",
-      nodepsCode == 30
-        && nodepsOutput.contains("masked in: --no-network")
-        && !nodepsDB.contains("P:python3"))
+check("offline missing dependency triggers online fallback and succeeds",
+      nodepsCode == 0 && nodepsOutput.contains("masked in: --no-network")
+        && nodepsOutput.contains("AOJIT-FALLBACK online add python3")
+        && nodepsOutput.contains("AOJIT-FALLBACK-USED")
+        && nodepsDB.contains("P:python3\nV:3.12.16-r0"))
+let fetchFailRoot = try freshRoot("fetch-fail-root")
+let (fetchFailCode, fetchFailOutput) = try run(root: fetchFailRoot, state: "fetch-fail", spec: "python3=3.12.15-r0")
+check("fetch failure falls back online when world/db remain untouched",
+      fetchFailCode == 0 && fetchFailOutput.contains("AOJIT-FALLBACK-USED"))
+let fallbackFailRoot = try freshRoot("fallback-fail-root")
+let (fallbackFailCode, fallbackFailOutput) = try run(root: fallbackFailRoot, state: "online-fail", spec: "python3=3.12.15-r0")
+check("online fallback failure remains a final error without claiming fallback success",
+      fallbackFailCode == 28 && fallbackFailOutput.contains("AOJIT-FALLBACK online add python3")
+        && !fallbackFailOutput.contains("AOJIT-FALLBACK-USED"))
 // 索引字节重写不改变计划时应成功；计划或 world/db 漂移必须先于安装被拒绝。
 let indexChangeRoot = try freshRoot("index-change-root")
 let (indexChangeCode, indexChangeOutput) = try run(root: indexChangeRoot, state: "index-change", spec: "python3=3.12.15-r0")
@@ -270,9 +299,11 @@ check("index byte rewrite with same plan is allowed",
         && indexChangeDB.contains("P:python3\nV:3.12.16-r0"))
 
 let planDriftRoot = try freshRoot("plan-drift-root")
-let (planDriftCode, _) = try run(root: planDriftRoot, state: "plan-drift", spec: "python3=3.12.15-r0")
+let (planDriftCode, planDriftOutput) = try run(root: planDriftRoot, state: "plan-drift", spec: "python3=3.12.15-r0")
 let planDriftDB = try String(contentsOf: planDriftRoot.appendingPathComponent("lib/apk/db/installed"), encoding: .utf8)
-check("offline plan version drift refuses without installation", planDriftCode == 27 && !planDriftDB.contains("P:python3"))
+check("offline plan drift falls back online when package state remains unchanged",
+      planDriftCode == 0 && planDriftOutput.contains("AOJIT-FALLBACK-USED")
+        && planDriftDB.contains("P:python3\nV:3.12.16-r0"))
 let updateBaselineRoot = try freshRoot("update-baseline-root")
 let (updateBaselineCode, _) = try run(root: updateBaselineRoot, state: "normal", spec: "python3=3.12.15-r0")
 let updateBaselineDB = try String(contentsOf: updateBaselineRoot.appendingPathComponent("lib/apk/db/installed"), encoding: .utf8)
@@ -281,10 +312,11 @@ check("apk update database touch is included in the refreshed baseline",
 
 for drift in ["world-drift", "db-drift"] {
     let concurrentRoot = try freshRoot("\(drift)-root")
-    let (concurrentCode, _) = try run(root: concurrentRoot, state: drift, spec: "python3=3.12.15-r0")
+    let (concurrentCode, concurrentOutput) = try run(root: concurrentRoot, state: drift, spec: "python3=3.12.15-r0")
     let concurrentDB = try String(contentsOf: concurrentRoot.appendingPathComponent("lib/apk/db/installed"), encoding: .utf8)
     check("\(drift) after download refuses before installing requested package",
-          concurrentCode == 27 && !concurrentDB.contains("P:python3"))
+          concurrentCode == 27 && !concurrentDB.contains("P:python3")
+            && !concurrentOutput.contains("AOJIT-FALLBACK-USED"))
 }
 
 print("▶️ Wiring and guarantee boundaries")
@@ -348,8 +380,11 @@ check("plan discovery after apk update is online (no --no-network in simulate())
 // [T-r11-aojit-fetch-out] `apk fetch` writes to the CWD unless --output/-o is
 // given; --cache-dir is not an output directory (app_fetch.c). Stage the whole
 // dependency graph into the same private cache the offline steps read.
-check("offline install stages the whole plan with apk fetch --recursive --output to the private cache",
-       script.contains("apk fetch --recursive --cache-dir \"$cache\" --output \"$cache\" --no-progress \"$requested\"")
+check("offline install fetches by pure name and fallback verifies the installed version",
+       script.contains("apk fetch --recursive --cache-dir \"$cache\" --output \"$cache\" --no-progress \"$pkg\"")
+         && !script.contains("apk fetch --recursive --cache-dir \"$cache\" --output \"$cache\" --no-progress \"$requested\"")
+         && script.contains("AOJIT-FALLBACK-USED")
+         && script.contains("apk add --no-progress \"$pkg\"")
          && !script.contains("apk cache --cache-dir")
          && !script.contains("--add-dependencies"))
 check("runtime report parses image count and tracks a missing report",
@@ -367,18 +402,26 @@ let builtInSetSource = between(source,
                                "static let builtInImageFiles: Set<String> = [",
                                "]")
 let builtInFiles = builtInSetSource.components(separatedBy: "\"").filter { $0.hasPrefix("aot_") }
-check("built-in set lists exactly the six linked core images",
-       builtInFiles.count == 6
-         && builtInFiles.contains { $0.hasPrefix("aot_musl_") }
-         && builtInFiles.contains { $0.hasPrefix("aot_busybox_") }
-         && builtInFiles.contains { $0.hasPrefix("aot_zlib_") }
-         && builtInFiles.contains { $0.hasPrefix("aot_python3_") }
-         && builtInFiles.contains { $0.hasPrefix("aot_nodejs_") }
-         && builtInFiles.contains { $0.hasPrefix("aot_sqlite_") })
-check("modules without a built-in image are not in the ready list or marked built in",
-       !builtInFiles.contains { $0.hasPrefix("aot_libcrypto_") }
-         && !builtInFiles.contains { $0.hasPrefix("aot_py_json_") }
-         && source.contains("var isBuiltIn: Bool { AOJITImage.builtInImageFiles.contains(build.file) }")
+let catalogStart = source.range(of: "static let catalog: [AOJITImage] = [")!.upperBound
+let catalogEnd = source.range(of: "\n    ]\n", range: catalogStart..<source.endIndex)!.lowerBound
+let catalogSource = String(source[catalogStart..<catalogEnd])
+let catalogImageFiles = Set(
+    catalogSource.components(separatedBy: "build: AOJITBuild(file: \"")
+        .dropFirst()
+        .compactMap { $0.components(separatedBy: "\"").first }
+        .filter { $0.hasPrefix("aot_") && $0.hasSuffix(".S") })
+// R12 records the full official 1.17 set (25 images). The built-in set must
+// equal the catalog exactly: no linked image hidden, no unlinked image claimed.
+check("built-in set matches every catalog image and includes the full R12 set",
+       catalogImageFiles.count == 25
+         && Set(builtInFiles) == catalogImageFiles
+         && builtInFiles.contains { $0.hasPrefix("aot_libcrypto_") }
+         && builtInFiles.contains { $0.hasPrefix("aot_py_json_") }
+         && builtInFiles.contains { $0.hasPrefix("aot_pcre2_") }
+         && builtInFiles.contains { $0.hasPrefix("aot_ssh_") }
+         && builtInFiles.contains { $0.hasPrefix("aot_scp_") })
+check("built-in flags drive the list and the not-built-in secondary section",
+       source.contains("var isBuiltIn: Bool { AOJITImage.builtInImageFiles.contains(build.file) }")
          && view.contains("AOJITImage.catalog.filter(\\.isBuiltIn)")
          && view.contains("AOJITImage.catalog.filter { !$0.isBuiltIn }"))
 check("installed package version reports additions-only replacement refusal",

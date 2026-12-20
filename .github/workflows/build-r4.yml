@@ -641,44 +641,17 @@ jobs:
 
           Source: ${{ github.sha }}
 
-          Eleventh-round fixes for the 2026-12-20 device feedback and the returned JIT stress report.
+          Twelfth-round release: R11 device feedback fixes, full AOJIT image set, official-style Network settings and Web Search.
 
-          - AOJIT screen: entering RootFS Management now shows the module list
-            directly. The R10 no-image explanation card and the plain install
-            checklist are removed. Only the six images actually compiled into
-            this build are listed as built in: musl, BusyBox, zlib, Python
-            3.12.16, Node.js 22.23.5 and SQLite 3.48.0. Modules without a
-            built-in image are separated below and never show Ready, Partial,
-            coverage, Fix or Restore; they keep using runtime JIT.
-          - AOJIT package install: fixed the masked in: --no-network failure.
-            Plan discovery after apk update is online again, and apk fetch
-            --recursive --output now stages the whole dependency graph in the
-            private cache. The offline simulate and the final apk add still run
-            with --no-network, additions-only world/database checks and the
-            existing backup and rollback verification. Python and Node install
-            still need real-device confirmation.
-          - Thinking intensity: picker rows use the same bulb-with-sparkle
-            ThinkingIcon asset as the composer control; the native inset
-            grouped list and the R10 weight and color rules stay.
-          - Composer telemetry: total tokens use the database cylinder icon and
-            a tok unit. Context occupancy is a dynamic progress ring with the
-            percent beside it, and the ring shows how many compactions this
-            session has persisted.
+          - AOJIT install: apk fetch --recursive is now called with the plain package name (apk-tools only matches names, never name=version). After download the offline plan must match the online plan exactly; a safe additions-only install is tried first. If preparation fails while the world and installed database are unchanged, the app falls back to the official online apk add and tells the user that existing dependencies may have been upgraded.
+          - AOJIT images: all 25 recorded images are linked (musl, BusyBox, zlib, Python 3.12.16, Node.js 22.23.5, SQLite 3.48.0, OpenSSL libcrypto/libssl, PCRE2, Pillow, libwebp, libjpeg-turbo, NumPy, OpenSSH ssh/scp, and ten CPython extension modules), recorded from the same R10+ JIT runtime ABI c7e70f43 / JIT_CODE_VERSION 11.
+          - Dashboard telemetry: five icons share one 18pt box, the context ring is 18pt instead of 20pt, its compaction number is 9pt instead of 7pt, and all values share one 11pt monospaced font.
+          - Environment Variables: the search field is an opaque fixed row inside the page instead of a translucent navigation-bar drawer that flashed over the Privacy Mode row during the push transition.
+          - About: restores the credit Modified by MikeHuang01 (二改作者：MikeHuang01).
+          - Network: Settings > Network with Network Routing master switch, Default Route and per-feature routes, HTTP/HTTPS/SOCKS5 proxies, built-in Tailscale (browser login link, status, peers, subnet routes, exit node, Exit Node DNS, fail-closed), Local Discovery for minis-bonjour and Shell Container DNS Auto/Custom. AI providers, backup/rclone, MCP, browser and media sessions route through the embedded Go entry. Known limit in this build: the fork iSH kernel has no transparent forwarding hooks, so shells honour proxy environment variables but programs that ignore them are not transparently forwarded; proxy/Tailscale DNS interception is not available in the shell.
+          - Web Search: Agent Tools switch for web_search, Search Source (Follow Current Model or a model group tried in member order), per-provider adapter override (Automatic, Anthropic web_search_20250305, OpenAI Responses web_search, OpenAI Chat web_search_options, Gemini googleSearch, off) and standalone Tavily / Brave Search / Exa API keys in the Keychain. Requests use the provider custom base URL and API key; OAuth-only providers and arbitrary relay dialects may need separate authentication or are not supported yet.
 
-          JIT stress report: overall unavailable. The returned report confirms
-          the runtime capacity is 256 MB, abi c7e70f43 and images: 6 in use,
-          but the guest had no Python, Node, dpkg-deb, zip or MinisDev, so no
-          S1-S5 workload ran and the report is not a pass. Install Python and
-          Node from the fixed AOJIT page, then rerun the stress plan.
-
-          Not included in this build: network routing/proxy/Tailscale/local
-          discovery, web search, and the skill description/trigger hint.
-          R10 scheduled tasks, model optimization, appended retry, JIT settings
-          and the earlier rounds remain included.
-
-          CI and static checks are not a substitute for on-device acceptance.
-          Device behavior, AOJIT coverage and package availability depend on
-          the local environment.
+          Not included in this build: skill description/trigger hints, local Shortcuts wake automation. Device behavior, AOJIT runtime hits and package installation still need on-device confirmation. CI and static checks are not a substitute for on-device acceptance.
 
           Packages:
           - MinisPro-unsigned.ipa — unsigned, for sideload signers / TrollStore.

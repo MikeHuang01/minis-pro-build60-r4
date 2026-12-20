@@ -12,6 +12,30 @@
 
 import SwiftUI
 
+/// Unified metrics for the five-segment dashboard. The four decorative SF
+/// Symbols and the context ring share one square box (`iconSize`) so their
+/// optical heights match on device; every value/unit/percentage label shares
+/// one text size so figures read as a single instrument panel rather than a
+/// mixture of scales. [T-ios-composer-telemetry] ring was 20 pt with a 7 pt
+/// centre digit; R12 shrinks the ring and enlarges the four symbols and the
+/// centre count so all five finally sit at the same visual size.
+private enum TelemetryMetrics {
+    /// Square box every primary glyph is laid out in — the four SF Symbols and
+    /// the context ring. This is the one dimension that keeps them equal.
+    static let iconSize: CGFloat = 18
+    /// Point size of the four SF Symbols. Slightly under `iconSize` so the
+    /// glyph's natural ascender/descender sits centred inside the box without
+    /// clipping; the ring's stroke reaches the box edge, so the two read equal.
+    static let symbolPointSize: CGFloat = 15
+    /// One size and weight for every value/unit/percentage label (was 10 pt).
+    static let textSize: CGFloat = 11
+    /// Context ring stroke width.
+    static let ringLineWidth: CGFloat = 2
+    /// Compaction count inside the ring centre (was 7 pt). Clearly larger now
+    /// while still fitting the ~14 pt inner diameter of an 18 pt / 2 pt ring.
+    static let compactionTextSize: CGFloat = 9
+}
+
 /// [T-ios-composer-telemetry] A compact, single-row dashboard strip in the DSH
 /// idiom: monospaced values with small, decorative symbols, separated by faint
 /// dots and centred under the composer where a status line belongs. The strip
@@ -78,7 +102,7 @@ struct SessionTelemetryBar: View {
             dashboard
             Spacer(minLength: 0)
         }
-        .font(.system(size: 10, weight: .medium, design: .monospaced))
+        .font(.system(size: TelemetryMetrics.textSize, weight: .medium, design: .monospaced))
         .lineLimit(1)
         // [T-ios-composer-telemetry-ttft] The fifth compact segment remains on
         // the same row. Give its values room to scale rather than introducing a
@@ -111,7 +135,9 @@ struct SessionTelemetryBar: View {
                                          tint: tint(for: context))
                     } else {
                         Image(systemName: CompatSymbol.resolve(segment.symbol))
-                            .font(.system(size: 9, weight: .medium))
+                            .font(.system(size: TelemetryMetrics.symbolPointSize, weight: .medium))
+                            .frame(width: TelemetryMetrics.iconSize,
+                                   height: TelemetryMetrics.iconSize)
                             .foregroundColor(ChatColors.tertiaryText)
                             .accessibilityHidden(true)
                         Text(verbatim: segment.value)
@@ -216,8 +242,10 @@ struct SessionTelemetryBar: View {
     }
 }
 
-/// A 20pt ring leaves room for up to three tiny monospaced digits while keeping
-/// the strip's existing compact height. The implicit animation is iOS 14-safe.
+/// An 18pt ring matches the four SF Symbols' `TelemetryMetrics.iconSize` box,
+/// leaving a ~14pt inner diameter for up to three monospaced digits at 9pt (with
+/// `minimumScaleFactor` for the overflow case). The implicit animation is
+/// iOS 14-safe.
 private struct ContextUsageRing: View {
     let fraction: Double
     let percent: Int
@@ -227,18 +255,21 @@ private struct ContextUsageRing: View {
     var body: some View {
         HStack(spacing: 3) {
             ZStack {
-                Circle().stroke(ChatColors.tertiaryText.opacity(0.22), lineWidth: 2)
+                Circle().stroke(ChatColors.tertiaryText.opacity(0.22),
+                                lineWidth: TelemetryMetrics.ringLineWidth)
                 Circle()
                     .trim(from: 0, to: min(1, max(0, fraction)))
-                    .stroke(tint, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                    .stroke(tint, style: StrokeStyle(lineWidth: TelemetryMetrics.ringLineWidth,
+                                                     lineCap: .round))
                     .rotationEffect(.degrees(-90))
                 Text("\(max(0, compactionCount))")
-                    .font(.system(size: 7, weight: .semibold, design: .monospaced))
+                    .font(.system(size: TelemetryMetrics.compactionTextSize,
+                                  weight: .semibold, design: .monospaced))
                     .foregroundColor(tint)
                     .lineLimit(1)
                     .minimumScaleFactor(0.45)
             }
-            .frame(width: 20, height: 20)
+            .frame(width: TelemetryMetrics.iconSize, height: TelemetryMetrics.iconSize)
             .accessibilityHidden(true)
             Text("\(percent)%")
                 .foregroundColor(tint)

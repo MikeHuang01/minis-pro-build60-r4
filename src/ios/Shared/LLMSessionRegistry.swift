@@ -41,6 +41,14 @@ final class LLMSessionRegistry: @unchecked Sendable {
         }
     }
 
+    /// [FIX-261103-11] A replaced NetworkSessionFactory session is invalidated
+    /// once its tasks finish; drop it so a later eviction never touches it.
+    func unregister(_ session: URLSession) {
+        lock.lock()
+        defer { lock.unlock() }
+        sessions.removeAll { $0 === session }
+    }
+
     /// Drop pooled connections + transient caches on every registered session.
     /// Each session remains usable; the next request opens a fresh connection.
     func evictAllConnections(reason: String) {
@@ -53,7 +61,11 @@ final class LLMSessionRegistry: @unchecked Sendable {
             // reset() clears connections/cache/cookies but keeps the session
             // alive (unlike invalidateAndCancel). The completion handler runs
             // on an internal queue once the teardown is done; we don't need it.
-            session.reset { }
+            // [FIX-261103-11] It drops live connections (a Gemini stream on
+            // the shared session included), so it queues in LLMCancelGate.
+            NetTrail.noteSessionCancel(session, reason: .superseded, site: "LLMSessionRegistry.evict",   // [FIX-261107-01] Diagnostics only.
+                                       detail: "src=registry.reset.\(reason) op=reset")
+            LLMCancelGate.shared.enqueue("registry.reset.\(reason)") { session.reset { } }
         }
     }
 }

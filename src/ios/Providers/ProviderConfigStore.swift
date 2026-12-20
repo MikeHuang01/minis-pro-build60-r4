@@ -3201,7 +3201,15 @@ final class ProviderConfigStore: ObservableObject {
     }
 
     /// Fetch the model list from a provider's API for the given instance.
+    /// [FEAT-261021-14] Through the instance's route (Settings > Network), as
+    /// its chat requests: where only a proxy reaches the API, so must this.
     static func fetchModelsForInstance(_ instance: ProviderInstance, forceRefresh: Bool = false) async throws -> [LLMModel] {
+        try await NetworkSessionFactory.withProvider(instance.id) {
+            try await fetchModelsForInstanceUnrouted(instance, forceRefresh: forceRefresh)
+        }
+    }
+
+    private static func fetchModelsForInstanceUnrouted(_ instance: ProviderInstance, forceRefresh: Bool) async throws -> [LLMModel] {
         let customBase = instance.effectiveCustomBaseURL
         let appendV1 = instance.appendV1Suffix
         // Custom UA only for custom-base OpenAI/Anthropic-compat instances (proxy/relay);

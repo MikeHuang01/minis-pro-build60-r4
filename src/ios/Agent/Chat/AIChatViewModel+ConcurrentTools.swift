@@ -495,6 +495,19 @@ extension AIChatViewModel {
 
         do {
         switch tu.name {
+        case "web_search":
+            guard AgentToolSwitch.webSearch.isEnabled else {
+                toolOutput = Self.toolsDisabledMessage
+                toolSuccess = false
+                break
+            }
+            let result = await WebSearchService.search(argsJson: argsJson, currentEntryId: resolveCurrentEntry()?.id)
+            toolOutput = result.output
+            toolSuccess = result.success
+            if msgIdx < messages.count, blockIdx < messages[msgIdx].blocks.count {
+                messages[msgIdx].blocks[blockIdx].content = result.output
+            }
+
         case "shell_execute":
             let (command, timeout, delay) = parseToolInput(from: argsJson)
 

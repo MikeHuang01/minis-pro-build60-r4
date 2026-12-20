@@ -239,6 +239,10 @@ struct ProviderInstanceDetailView: View {
             // MARK: Custom Base URL
             customBaseURLSection(instance)
 
+            // MARK: Network route — [T-net-ios-phase3] Settings > Network
+            // (ProviderNetworkRouteSection lives in Agent/Network/NetworkSettingsView.swift.)
+            ProviderNetworkRouteSection(instanceId: instance.id)
+
             // [T-mimo-shadow-voice] These LLM-config fields are gated by their own
             // providerType/capability checks (supportsCustomUserAgent, API-format
             // = OpenAI, supportsAzureMode, supportsImageEndpointSetting), so they

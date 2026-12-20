@@ -224,10 +224,18 @@ check("context usage uses animated trimmed circle with top-origin rotation",
       bar.contains("Circle()") && bar.contains(".trim(from: 0, to: min(1, max(0, fraction)))")
       && bar.contains(".rotationEffect(.degrees(-90))")
       && bar.contains(".animation(.easeOut(duration: 0.25))"))
-check("context ring displays its session compaction count in a tiny scalable label",
+check("context ring displays its session compaction count in a scalable label matched to the 18pt ring",
       bar.contains("Text(\"\\(max(0, compactionCount))\")")
-      && bar.contains(".font(.system(size: 7, weight: .semibold, design: .monospaced))")
-      && bar.contains(".frame(width: 20, height: 20)"))
+      && bar.contains("size: TelemetryMetrics.compactionTextSize")
+      && bar.contains("weight: .semibold, design: .monospaced")
+      && bar.contains(".frame(width: TelemetryMetrics.iconSize, height: TelemetryMetrics.iconSize)"))
+check("all five dashboard glyphs share one 18pt icon box (ring no longer 20pt)",
+      bar.contains("static let iconSize: CGFloat = 18")
+      && bar.contains("static let symbolPointSize: CGFloat = 15")
+      && bar.contains("static let textSize: CGFloat = 11")
+      && bar.contains("static let compactionTextSize: CGFloat = 9")
+      && bar.contains(".frame(width: TelemetryMetrics.iconSize,")
+      && bar.contains("height: TelemetryMetrics.iconSize)"))
 check("VoiceOver includes successful session compaction count",
       bar.contains("AppLocalized(\"compacted %d times\"")
       && bar.contains("telemetry.compactionCount"))

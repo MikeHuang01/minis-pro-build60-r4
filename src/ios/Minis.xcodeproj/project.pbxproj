@@ -489,6 +489,7 @@
 		E5TH0R002 /* hmm_model.utf8 in Resources */ = {isa = PBXBuildFile; fileRef = E5JB00015 /* hmm_model.utf8 */; };
 		E5TLC0001 /* ThinkingLevelCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5TLC0002 /* ThinkingLevelCatalog.swift */; };
 		E5TLS0001 /* ToolsSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5TLS0011 /* ToolsSettingsView.swift */; };
+		WBS000001 /* WebSearchService.swift in Sources */ = {isa = PBXBuildFile; fileRef = WBS000002 /* WebSearchService.swift */; };
 		E5TRC001 /* ThinkingRuleCoding.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5TRC002 /* ThinkingRuleCoding.swift */; };
 		E5TRC0010 /* ThinkingRulesCollection.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5TRC0020 /* ThinkingRulesCollection.swift */; };
 		E5TRE001 /* ThinkingRuleEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5TRE002 /* ThinkingRuleEditorView.swift */; };
@@ -639,6 +640,39 @@
 		RCL000119 /* BackupHistoryDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = RCL000219 /* BackupHistoryDetailView.swift */; };
 		RCL000120 /* BackupCategoryIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = RCL000220 /* BackupCategoryIcon.swift */; };
 		RCL000121 /* BackupHUD.swift in Sources */ = {isa = PBXBuildFile; fileRef = RCL000221 /* BackupHUD.swift */; };
+		E12B27230C6A1FD2EB9640A0 /* AnthropicSessionPool.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12F27230C6A1FD2EB9640A0 /* AnthropicSessionPool.swift */; };
+		E12BE8829A42276DC90552B1 /* CrashDiagState.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12FE8829A42276DC90552B1 /* CrashDiagState.swift */; };
+		E12B1837A62888C9B0729720 /* DebugRPCTailscale.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12F1837A62888C9B0729720 /* DebugRPCTailscale.swift */; };
+		E12BE1D332FA204042C4BBAC /* LLMCancelGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12FE1D332FA204042C4BBAC /* LLMCancelGate.swift */; };
+		E12BB59B10DED27E5304F2D0 /* LLMStreamingSessionPool.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12FB59B10DED27E5304F2D0 /* LLMStreamingSessionPool.swift */; };
+		E12B260440905C0F39098E0B /* LocalDiscoveryToggle.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12F260440905C0F39098E0B /* LocalDiscoveryToggle.swift */; };
+		E12B1EE0436E41C71DDFE6ED /* NetCancelLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12F1EE0436E41C71DDFE6ED /* NetCancelLog.swift */; };
+		E12B1EFBB0F80C0AD2BBC530 /* NetTrail.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12F1EFBB0F80C0AD2BBC530 /* NetTrail.swift */; };
+		E12B8ABA26F742EBD8F9336C /* NetworkAlertCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12F8ABA26F742EBD8F9336C /* NetworkAlertCenter.swift */; };
+		E12B8558162071038E2D06FF /* NetworkConfigFields.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12F8558162071038E2D06FF /* NetworkConfigFields.swift */; };
+		E12B84C019B3095422E19DB6 /* NetworkDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12F84C019B3095422E19DB6 /* NetworkDiagnostics.swift */; };
+		E12B244F52328A27889693CF /* NetworkHub.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12F244F52328A27889693CF /* NetworkHub.swift */; };
+		E12B1A74FC759E1CA6FE8EE3 /* NetworkSessionFactory.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12F1A74FC759E1CA6FE8EE3 /* NetworkSessionFactory.swift */; };
+		E12B53A1A05A1CA130C49A02 /* NetworkSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12F53A1A05A1CA130C49A02 /* NetworkSettings.swift */; };
+		E12B7FC6956A3BF527883F27 /* NetworkSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12F7FC6956A3BF527883F27 /* NetworkSettingsView.swift */; };
+		E12B23E67528A56832647446 /* NetworkShellEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12F23E67528A56832647446 /* NetworkShellEnvironment.swift */; };
+		E12BBE077BE7968AD618D308 /* NetworkStatusBadges.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12FBE077BE7968AD618D308 /* NetworkStatusBadges.swift */; };
+		E12BABF1AE8832C205D3E332 /* ShellTransparentNet.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12FABF1AE8832C205D3E332 /* ShellTransparentNet.swift */; };
+		E12B7FFD83FD8DDB5549CE0A /* StreamTrace.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12F7FFD83FD8DDB5549CE0A /* StreamTrace.swift */; };
+		E12B00D5BABC1689F3006B55 /* TailscaleNode.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12F00D5BABC1689F3006B55 /* TailscaleNode.swift */; };
+		E12BBB30DEB2D76E273F5FE8 /* AppDirectories.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12FBB30DEB2D76E273F5FE8 /* AppDirectories.swift */; };
+		E12B1C3D46A48D27EA6948CB /* AppLifecycle.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12F1C3D46A48D27EA6948CB /* AppLifecycle.swift */; };
+		E12BAD9121E40EBA87BEAFB3 /* DeviceInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12FAD9121E40EBA87BEAFB3 /* DeviceInfo.swift */; };
+		E12BB7415C6F1F1BC3E2D9C0 /* Pasteboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12FB7415C6F1F1BC3E2D9C0 /* Pasteboard.swift */; };
+		E12B90FB584CD514E334EF2A /* PlatformImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12F90FB584CD514E334EF2A /* PlatformImage.swift */; };
+		E12B49843A353A2F146C583E /* ProtectedDataGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12F49843A353A2F146C583E /* ProtectedDataGate.swift */; };
+		E12B7EAE0BC16B9D933828ED /* SettingsList.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12F7EAE0BC16B9D933828ED /* SettingsList.swift */; };
+		E12BA5724C0C9F93A892D83A /* ContainerDnsSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12FA5724C0C9F93A892D83A /* ContainerDnsSettingsView.swift */; };
+		E12B6AC36647AC81638B3F3D /* PeerBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12F6AC36647AC81638B3F3D /* PeerBridge.swift */; };
+		E12B18158791158679D9D399 /* ISHDiagLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12F18158791158679D9D399 /* ISHDiagLog.swift */; };
+		E12B4DD3BC702CC5352D8F4F /* MinisDiagShim.m in Sources */ = {isa = PBXBuildFile; fileRef = E12F4DD3BC702CC5352D8F4F /* MinisDiagShim.m */; };
+		E12BFDC9B8F0792CF76DFB0F /* ISHKernel+TransparentNetShim.m in Sources */ = {isa = PBXBuildFile; fileRef = E12FFDC9B8F0792CF76DFB0F /* ISHKernel+TransparentNetShim.m */; };
+		E12BBDA80C1EEFC7BE5E151B /* BonjourOffload.m in Sources */ = {isa = PBXBuildFile; fileRef = E12FBDA80C1EEFC7BE5E151B /* BonjourOffload.m */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -1331,6 +1365,7 @@
 		E5TH0E007 /* libswscale.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = libswscale.framework; path = Minis.app/Frameworks/libswscale.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		E5TLC0002 /* ThinkingLevelCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThinkingLevelCatalog.swift; sourceTree = "<group>"; };
 		E5TLS0011 /* ToolsSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolsSettingsView.swift; sourceTree = "<group>"; };
+		WBS000002 /* WebSearchService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebSearchService.swift; sourceTree = "<group>"; };
 		E5TRC002 /* ThinkingRuleCoding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ThinkingRuleCoding.swift; path = Thinking/ThinkingRuleCoding.swift; sourceTree = "<group>"; };
 		E5TRC0020 /* ThinkingRulesCollection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ThinkingRulesCollection.swift; path = Config/Collections/ThinkingRulesCollection.swift; sourceTree = "<group>"; };
 		E5TRE002 /* ThinkingRuleEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThinkingRuleEditorView.swift; sourceTree = "<group>"; };
@@ -1481,6 +1516,42 @@
 		RCL000219 /* BackupHistoryDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackupHistoryDetailView.swift; sourceTree = "<group>"; };
 		RCL000220 /* BackupCategoryIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackupCategoryIcon.swift; sourceTree = "<group>"; };
 		RCL000221 /* BackupHUD.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackupHUD.swift; sourceTree = "<group>"; };
+		E12F27230C6A1FD2EB9640A0 /* AnthropicSessionPool.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AnthropicSessionPool.swift"; path = "Agent/Network/AnthropicSessionPool.swift"; sourceTree = "<group>"; };
+		E12FE8829A42276DC90552B1 /* CrashDiagState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CrashDiagState.swift"; path = "Agent/Network/CrashDiagState.swift"; sourceTree = "<group>"; };
+		E12F1837A62888C9B0729720 /* DebugRPCTailscale.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DebugRPCTailscale.swift"; path = "Agent/Network/DebugRPCTailscale.swift"; sourceTree = "<group>"; };
+		E12FE1D332FA204042C4BBAC /* LLMCancelGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LLMCancelGate.swift"; path = "Agent/Network/LLMCancelGate.swift"; sourceTree = "<group>"; };
+		E12FB59B10DED27E5304F2D0 /* LLMStreamingSessionPool.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LLMStreamingSessionPool.swift"; path = "Agent/Network/LLMStreamingSessionPool.swift"; sourceTree = "<group>"; };
+		E12F260440905C0F39098E0B /* LocalDiscoveryToggle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LocalDiscoveryToggle.swift"; path = "Agent/Network/LocalDiscoveryToggle.swift"; sourceTree = "<group>"; };
+		E12F1EE0436E41C71DDFE6ED /* NetCancelLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NetCancelLog.swift"; path = "Agent/Network/NetCancelLog.swift"; sourceTree = "<group>"; };
+		E12F1EFBB0F80C0AD2BBC530 /* NetTrail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NetTrail.swift"; path = "Agent/Network/NetTrail.swift"; sourceTree = "<group>"; };
+		E12F8ABA26F742EBD8F9336C /* NetworkAlertCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NetworkAlertCenter.swift"; path = "Agent/Network/NetworkAlertCenter.swift"; sourceTree = "<group>"; };
+		E12F8558162071038E2D06FF /* NetworkConfigFields.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NetworkConfigFields.swift"; path = "Agent/Network/NetworkConfigFields.swift"; sourceTree = "<group>"; };
+		E12F84C019B3095422E19DB6 /* NetworkDiagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NetworkDiagnostics.swift"; path = "Agent/Network/NetworkDiagnostics.swift"; sourceTree = "<group>"; };
+		E12F244F52328A27889693CF /* NetworkHub.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NetworkHub.swift"; path = "Agent/Network/NetworkHub.swift"; sourceTree = "<group>"; };
+		E12F1A74FC759E1CA6FE8EE3 /* NetworkSessionFactory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NetworkSessionFactory.swift"; path = "Agent/Network/NetworkSessionFactory.swift"; sourceTree = "<group>"; };
+		E12F53A1A05A1CA130C49A02 /* NetworkSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NetworkSettings.swift"; path = "Agent/Network/NetworkSettings.swift"; sourceTree = "<group>"; };
+		E12F7FC6956A3BF527883F27 /* NetworkSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NetworkSettingsView.swift"; path = "Agent/Network/NetworkSettingsView.swift"; sourceTree = "<group>"; };
+		E12F23E67528A56832647446 /* NetworkShellEnvironment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NetworkShellEnvironment.swift"; path = "Agent/Network/NetworkShellEnvironment.swift"; sourceTree = "<group>"; };
+		E12FBE077BE7968AD618D308 /* NetworkStatusBadges.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NetworkStatusBadges.swift"; path = "Agent/Network/NetworkStatusBadges.swift"; sourceTree = "<group>"; };
+		E12FABF1AE8832C205D3E332 /* ShellTransparentNet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ShellTransparentNet.swift"; path = "Agent/Network/ShellTransparentNet.swift"; sourceTree = "<group>"; };
+		E12F7FFD83FD8DDB5549CE0A /* StreamTrace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "StreamTrace.swift"; path = "Agent/Network/StreamTrace.swift"; sourceTree = "<group>"; };
+		E12F00D5BABC1689F3006B55 /* TailscaleNode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TailscaleNode.swift"; path = "Agent/Network/TailscaleNode.swift"; sourceTree = "<group>"; };
+		E12FBB30DEB2D76E273F5FE8 /* AppDirectories.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AppDirectories.swift"; path = "Shared/Platform/AppDirectories.swift"; sourceTree = "<group>"; };
+		E12F1C3D46A48D27EA6948CB /* AppLifecycle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AppLifecycle.swift"; path = "Shared/Platform/AppLifecycle.swift"; sourceTree = "<group>"; };
+		E12FAD9121E40EBA87BEAFB3 /* DeviceInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DeviceInfo.swift"; path = "Shared/Platform/DeviceInfo.swift"; sourceTree = "<group>"; };
+		E12FB7415C6F1F1BC3E2D9C0 /* Pasteboard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "Pasteboard.swift"; path = "Shared/Platform/Pasteboard.swift"; sourceTree = "<group>"; };
+		E12F90FB584CD514E334EF2A /* PlatformImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PlatformImage.swift"; path = "Shared/Platform/PlatformImage.swift"; sourceTree = "<group>"; };
+		E12F49843A353A2F146C583E /* ProtectedDataGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ProtectedDataGate.swift"; path = "Shared/Platform/ProtectedDataGate.swift"; sourceTree = "<group>"; };
+		E12F7EAE0BC16B9D933828ED /* SettingsList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SettingsList.swift"; path = "Shared/Platform/SettingsList.swift"; sourceTree = "<group>"; };
+		E12FA5724C0C9F93A892D83A /* ContainerDnsSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ContainerDnsSettingsView.swift"; path = "Views/Rootfs/ContainerDnsSettingsView.swift"; sourceTree = "<group>"; };
+		E12F6AC36647AC81638B3F3D /* PeerBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PeerBridge.swift"; path = "NativeOffloads/PeerBridge.swift"; sourceTree = "<group>"; };
+		E12F18158791158679D9D399 /* ISHDiagLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ISHDiagLog.swift"; path = "Agent/Network/ISHDiagLog.swift"; sourceTree = "<group>"; };
+		E12F9DF6662E358CA1BFD45F /* MinisDiagShim.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "MinisDiagShim.h"; path = "NativeOffloads/MinisDiagShim.h"; sourceTree = "<group>"; };
+		E12F4DD3BC702CC5352D8F4F /* MinisDiagShim.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = "MinisDiagShim.m"; path = "NativeOffloads/MinisDiagShim.m"; sourceTree = "<group>"; };
+		E12F831607089C1D7C47F0DF /* ISHKernel+TransparentNetShim.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "ISHKernel+TransparentNetShim.h"; path = "NativeOffloads/ISHKernel+TransparentNetShim.h"; sourceTree = "<group>"; };
+		E12FFDC9B8F0792CF76DFB0F /* ISHKernel+TransparentNetShim.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = "ISHKernel+TransparentNetShim.m"; path = "NativeOffloads/ISHKernel+TransparentNetShim.m"; sourceTree = "<group>"; };
+		E12FCFD690EB65794943FFCE /* BonjourOffload.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "BonjourOffload.h"; path = "NativeOffloads/BonjourOffload.h"; sourceTree = "<group>"; };
+		E12FBDA80C1EEFC7BE5E151B /* BonjourOffload.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = "BonjourOffload.m"; path = "NativeOffloads/BonjourOffload.m"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -1790,6 +1861,42 @@
 				E51000033 /* Preview Content */,
 				AA71B0212F44BEB200A28A5E /* Launch Screen.storyboard */,
 				AA26BD002F2E5F0A00AECF2D /* MinisApp-Bridging-Header.h */,
+				E12F27230C6A1FD2EB9640A0 /* AnthropicSessionPool.swift */,
+				E12FE8829A42276DC90552B1 /* CrashDiagState.swift */,
+				E12F1837A62888C9B0729720 /* DebugRPCTailscale.swift */,
+				E12FE1D332FA204042C4BBAC /* LLMCancelGate.swift */,
+				E12FB59B10DED27E5304F2D0 /* LLMStreamingSessionPool.swift */,
+				E12F260440905C0F39098E0B /* LocalDiscoveryToggle.swift */,
+				E12F1EE0436E41C71DDFE6ED /* NetCancelLog.swift */,
+				E12F1EFBB0F80C0AD2BBC530 /* NetTrail.swift */,
+				E12F8ABA26F742EBD8F9336C /* NetworkAlertCenter.swift */,
+				E12F8558162071038E2D06FF /* NetworkConfigFields.swift */,
+				E12F84C019B3095422E19DB6 /* NetworkDiagnostics.swift */,
+				E12F244F52328A27889693CF /* NetworkHub.swift */,
+				E12F1A74FC759E1CA6FE8EE3 /* NetworkSessionFactory.swift */,
+				E12F53A1A05A1CA130C49A02 /* NetworkSettings.swift */,
+				E12F7FC6956A3BF527883F27 /* NetworkSettingsView.swift */,
+				E12F23E67528A56832647446 /* NetworkShellEnvironment.swift */,
+				E12FBE077BE7968AD618D308 /* NetworkStatusBadges.swift */,
+				E12FABF1AE8832C205D3E332 /* ShellTransparentNet.swift */,
+				E12F7FFD83FD8DDB5549CE0A /* StreamTrace.swift */,
+				E12F00D5BABC1689F3006B55 /* TailscaleNode.swift */,
+				E12FBB30DEB2D76E273F5FE8 /* AppDirectories.swift */,
+				E12F1C3D46A48D27EA6948CB /* AppLifecycle.swift */,
+				E12FAD9121E40EBA87BEAFB3 /* DeviceInfo.swift */,
+				E12FB7415C6F1F1BC3E2D9C0 /* Pasteboard.swift */,
+				E12F90FB584CD514E334EF2A /* PlatformImage.swift */,
+				E12F49843A353A2F146C583E /* ProtectedDataGate.swift */,
+				E12F7EAE0BC16B9D933828ED /* SettingsList.swift */,
+				E12FA5724C0C9F93A892D83A /* ContainerDnsSettingsView.swift */,
+				E12F6AC36647AC81638B3F3D /* PeerBridge.swift */,
+				E12F18158791158679D9D399 /* ISHDiagLog.swift */,
+				E12F9DF6662E358CA1BFD45F /* MinisDiagShim.h */,
+				E12F4DD3BC702CC5352D8F4F /* MinisDiagShim.m */,
+				E12F831607089C1D7C47F0DF /* ISHKernel+TransparentNetShim.h */,
+				E12FFDC9B8F0792CF76DFB0F /* ISHKernel+TransparentNetShim.m */,
+				E12FCFD690EB65794943FFCE /* BonjourOffload.h */,
+				E12FBDA80C1EEFC7BE5E151B /* BonjourOffload.m */,
 			);
 			name = Minis;
 			sourceTree = "<group>";
@@ -1888,6 +1995,7 @@
 				F1A00014 /* Background */,
 				BKP000010 /* Backup */,
 				E57000030 /* BrowserUse */,
+				WBS000010 /* WebSearch */,
 				F1A00010 /* Chat */,
 				E5T000030 /* Intents */,
 				F1A00016 /* ISH */,
@@ -1964,6 +2072,14 @@
 				E5CAL0002 /* CookieAuditLogger.swift */,
 			);
 			path = BrowserUse;
+			sourceTree = "<group>";
+		};
+		WBS000010 /* WebSearch */ = {
+			isa = PBXGroup;
+			children = (
+				WBS000002 /* WebSearchService.swift */,
+			);
+			path = WebSearch;
 			sourceTree = "<group>";
 		};
 		E58000030 /* Gemini */ = {
@@ -3296,6 +3412,7 @@
 				E5SCH0003 /* ScheduledOffloadBridge.swift in Sources */,
 				E5SCH0004 /* HelperSettingsView.swift in Sources */,
 				E5TLS0001 /* ToolsSettingsView.swift in Sources */,
+				WBS000001 /* WebSearchService.swift in Sources */,
 				E5STD0003 /* ScheduledTasksSettingsView.swift in Sources */,
 				E5VMB0002 /* AIChatViewModel+Fallback.swift in Sources */,
 				E5VMB0003 /* AIChatViewModel+Misc.swift in Sources */,
@@ -3716,6 +3833,39 @@
 				8B886DA8A270E8FB58A9A1FA /* SpeechPlayerControl.swift in Sources */,
 				7A49962E84F115865D41B933 /* AudioSessionCoordinator.swift in Sources */,
 				C0B1AF9A75C90C3C178A8804 /* VoiceTextSanitizer.swift in Sources */,
+				E12B27230C6A1FD2EB9640A0 /* AnthropicSessionPool.swift in Sources */,
+				E12BE8829A42276DC90552B1 /* CrashDiagState.swift in Sources */,
+				E12B1837A62888C9B0729720 /* DebugRPCTailscale.swift in Sources */,
+				E12BE1D332FA204042C4BBAC /* LLMCancelGate.swift in Sources */,
+				E12BB59B10DED27E5304F2D0 /* LLMStreamingSessionPool.swift in Sources */,
+				E12B260440905C0F39098E0B /* LocalDiscoveryToggle.swift in Sources */,
+				E12B1EE0436E41C71DDFE6ED /* NetCancelLog.swift in Sources */,
+				E12B1EFBB0F80C0AD2BBC530 /* NetTrail.swift in Sources */,
+				E12B8ABA26F742EBD8F9336C /* NetworkAlertCenter.swift in Sources */,
+				E12B8558162071038E2D06FF /* NetworkConfigFields.swift in Sources */,
+				E12B84C019B3095422E19DB6 /* NetworkDiagnostics.swift in Sources */,
+				E12B244F52328A27889693CF /* NetworkHub.swift in Sources */,
+				E12B1A74FC759E1CA6FE8EE3 /* NetworkSessionFactory.swift in Sources */,
+				E12B53A1A05A1CA130C49A02 /* NetworkSettings.swift in Sources */,
+				E12B7FC6956A3BF527883F27 /* NetworkSettingsView.swift in Sources */,
+				E12B23E67528A56832647446 /* NetworkShellEnvironment.swift in Sources */,
+				E12BBE077BE7968AD618D308 /* NetworkStatusBadges.swift in Sources */,
+				E12BABF1AE8832C205D3E332 /* ShellTransparentNet.swift in Sources */,
+				E12B7FFD83FD8DDB5549CE0A /* StreamTrace.swift in Sources */,
+				E12B00D5BABC1689F3006B55 /* TailscaleNode.swift in Sources */,
+				E12BBB30DEB2D76E273F5FE8 /* AppDirectories.swift in Sources */,
+				E12B1C3D46A48D27EA6948CB /* AppLifecycle.swift in Sources */,
+				E12BAD9121E40EBA87BEAFB3 /* DeviceInfo.swift in Sources */,
+				E12BB7415C6F1F1BC3E2D9C0 /* Pasteboard.swift in Sources */,
+				E12B90FB584CD514E334EF2A /* PlatformImage.swift in Sources */,
+				E12B49843A353A2F146C583E /* ProtectedDataGate.swift in Sources */,
+				E12B7EAE0BC16B9D933828ED /* SettingsList.swift in Sources */,
+				E12BA5724C0C9F93A892D83A /* ContainerDnsSettingsView.swift in Sources */,
+				E12B6AC36647AC81638B3F3D /* PeerBridge.swift in Sources */,
+				E12B18158791158679D9D399 /* ISHDiagLog.swift in Sources */,
+				E12B4DD3BC702CC5352D8F4F /* MinisDiagShim.m in Sources */,
+				E12BFDC9B8F0792CF76DFB0F /* ISHKernel+TransparentNetShim.m in Sources */,
+				E12BBDA80C1EEFC7BE5E151B /* BonjourOffload.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

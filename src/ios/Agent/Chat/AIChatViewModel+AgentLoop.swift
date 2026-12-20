@@ -279,6 +279,7 @@ extension AIChatViewModel {
         // baseSystemPrompt mentions when memory is disabled). Deliberately
         // outside the freeze: one line, derived only from the per-session gate.
         userSystemPrompt += memoryStatusFragment
+        userSystemPrompt += webSearchStatusFragment
 
         let promptBuildMs = (CFAbsoluteTimeGetCurrent() - loopSetupStart) * 1000
         logger.info("⏱️ [runAgentLoop] prompt build elapsed=\(String(format: "%.1f", promptBuildMs))ms history=\(self.agentHistory.count)")
@@ -1142,6 +1143,7 @@ extension AIChatViewModel {
                 // buildDynamicPrompt's `helperConfig?.parentSessionId ?? sessionId`,
                 // so a helper that falls back still sees its PARENT's skills.
                 userSystemPrompt += memoryStatusFragment
+                userSystemPrompt += webSearchStatusFragment
                 fallbackTrigger += 1
                 if !fallbackReasons.isEmpty {
                     // Resync the assistant message index by its stable id before

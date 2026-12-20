@@ -365,7 +365,9 @@ enum SoulIconSource {
         cfg.timeoutIntervalForResource = downloadTimeout
         cfg.httpCookieStorage = nil          // no ambient credentials
         cfg.urlCredentialStorage = nil
-        let session = URLSession(configuration: cfg)
+        // [FEAT-261021-14] Follows the ambient route tag (default route when
+        // called outside NetworkSessionFactory.withProvider).
+        let session = NetworkSessionFactory.makeSession(tag: NetworkSessionFactory.ambientTag, config: cfg)
         defer { session.invalidateAndCancel() }
 
         let data: Data, response: URLResponse

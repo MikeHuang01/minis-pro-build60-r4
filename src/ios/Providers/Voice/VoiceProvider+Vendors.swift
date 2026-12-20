@@ -322,7 +322,9 @@ final class XunfeiVoiceProvider: VoiceProvider {
         guard let url = URL(string: signedURL) else {
             throw VoiceProviderError.parseError("Failed to build Xunfei TTS URL")
         }
-        let session = URLSession(configuration: .default)
+        // [FEAT-261021-14] Routed like this instance's other requests;
+        // a plain default session when the route is direct.
+        let session = NetworkSessionFactory.makeSession(tag: networkTag, config: .default)
         let ws = session.webSocketTask(with: url)
         ws.resume()
         defer { ws.cancel(with: .normalClosure, reason: nil) }
@@ -1098,7 +1100,7 @@ final class OpenRouterVoiceProvider: VoiceProvider {
         ]
         urlRequest.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (bytes, response) = try await URLSession.shared.compat14Bytes(for: urlRequest)
+        let (bytes, response) = try await NetworkSessionFactory.plain(tag: networkTag).compat14Bytes(for: urlRequest)
         guard let http = response as? HTTPURLResponse else {
             throw VoiceProviderError.parseError("Non-HTTP response")
         }

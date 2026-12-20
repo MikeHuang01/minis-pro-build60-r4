@@ -23,6 +23,10 @@ extension ConfigRegistry {
         registerSync(into: r)
         registerRootfsMirror(into: r)
         registerNetwork(into: r)
+        // [FEAT-261019-01] Settings > Network (routing / Tailscale / proxies) —
+        // Agent/Network/NetworkConfigFields.swift. network.dnsMode and
+        // network.dnsCustomServers are registered by registerNetwork above.
+        registerNetworkRouting(into: r)
         registerSession(into: r)
         registerSoul(into: r)
         registerMemory(into: r)

@@ -168,8 +168,8 @@ check("About shows localized Version/Built/Channel/environment and official desc
 check("About reports a truthful channel",
       "appStoreReceiptURL" in about and "deviceEnvironment.info.isTrollStore" in about
       and "App Store" in about and "TrollStore" in about and "SideLoad" in about)
-check("About removes contributor credit and the old Minis Pro tagline",
-      "Modified by MikeHuang01" not in about
+check("About restores the requested MikeHuang01 credit and keeps the official tagline",
+      'Text(AppLocalized("Modified by MikeHuang01"))' in about
       and "Minis Pro is Your Fully Local" not in about
       and "SettingsRowIcon(symbol: \"link\", color: .blue)" in about
       and "SettingsRowIcon(symbol: \"exclamationmark\", color: .blue)" in about)

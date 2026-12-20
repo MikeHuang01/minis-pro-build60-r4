@@ -43,6 +43,8 @@ struct ProvidersCollection: ConfigCollection {
             customUserAgent(for: id),
             appendV1Suffix(for: id),
             imageEndpointMode(for: id),
+            // [FEAT-261019-01] Device-local Settings › Network route picker.
+            networkRoute(for: id),
             // [T-minis-config-provider-add] API key is now WRITABLE (literal or
             // `$$ENV`) but reading it still returns permission_denied — the
             // secret only ever moves INTO Keychain, never back out.
@@ -56,6 +58,27 @@ struct ProvidersCollection: ConfigCollection {
                 reason: "OAuth tokens are never exposed to minis-config"
             ),
         ]
+    }
+
+    /// [FEAT-261019-01] The provider detail page's Network picker. Device-local
+    /// (NetworkSettings.providerRoutes), not part of the synced provider record.
+    private func networkRoute(for id: String) -> ConfigField {
+        ClosureField(
+            path: "providers.\(id).networkRoute",
+            displayName: "Network",
+            description: "How this provider's requests connect: default (follow network.defaultRoute), direct, tailscale, or proxy:<id or name> (see `minis-config get proxies`). Kept on this device only. Needs iOS 17; earlier versions always connect directly.",
+            valueSchema: .string(maxLength: 128),
+            risk: .sensitive, revertable: true,
+            readable: ConfigReadable(.custom(NetworkConfigRoute.phrase)),
+            reader: { .string(NetworkHub.shared.providerRoute(id).raw) },
+            writer: { [self] v in
+                guard case .string(let raw) = v else { throw ConfigError.typeMismatch(expected: "string") }
+                guard instance(id) != nil else { throw ConfigError.unknownPath("providers.\(id)") }
+                NetworkHub.shared.setProviderRoute(NetworkRoute(raw: raw), for: id)
+            },
+            normalizer: { try NetworkConfigRoute.normalize($0) },
+            validator: { try NetworkConfigRoute.validate($0, allowFollow: true) }
+        )
     }
 
     // MARK: - Add

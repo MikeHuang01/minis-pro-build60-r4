@@ -34,6 +34,7 @@ enum AgentToolSwitch: String, CaseIterable {
     case browser = "agent.tools.browser.enabled"
     case agents = "agent.tools.agents.enabled"
     case scheduled = "agent.tools.scheduledTasks.enabled"
+    case webSearch = "agent.tools.webSearch.enabled"
     /// [T-user-ask] Default ON. Exposure also needs an interactive run
     /// (AIChatViewModel.computeUserAskExposure).
     case userAsk = "agent.tools.userAsk.enabled"
@@ -63,6 +64,7 @@ enum AgentToolSwitch: String, CaseIterable {
         case .agents: return true
         case .userAsk: return UserAskSettings.defaultEnabled
         case .scheduled: return true
+        case .webSearch: return true
         }
     }
 
@@ -84,6 +86,7 @@ enum AgentToolSwitch: String, CaseIterable {
         case SubAgentDefinition.toolName: return .agents
         case UserAskTool.name: return .userAsk
         case "minis-scheduled": return .scheduled
+        case "web_search": return .webSearch
         default: return nil
         }
     }
@@ -206,6 +209,7 @@ struct ToolsSettingsView: View {
     @ObservedObject private var deviceEnvironment = DeviceEnvironmentObserver.shared
     @AppStorage(AgentToolSwitch.browser.key) private var browserEnabled: Bool = AgentToolSwitch.browser.defaultValue
     @AppStorage(AgentToolSwitch.scheduled.key) private var scheduledEnabled: Bool = AgentToolSwitch.scheduled.defaultValue
+    @AppStorage(AgentToolSwitch.webSearch.key) private var webSearchEnabled: Bool = AgentToolSwitch.webSearch.defaultValue
     @AppStorage(LinuxAcceleration.modeKey) private var accelMode: String = LinuxAcceleration.optimized
     @AppStorage("agent.jit.regionMB") private var jitRegionMB: Int = 192
     /// [T-device-shell] `agent.run.environment` — app / device / hybrid.
@@ -360,6 +364,17 @@ struct ToolsSettingsView: View {
                 toolRow(AppLocalized("Browser Use"), tool: "browser_use", icon: "globe", isOn: $browserEnabled)
             } footer: {
                 Text(AppLocalized("Browse the web in the in-app browser: open pages, read them, click and type. Stable and on by default. When off, the tool is removed from every conversation — the model does not see it at all."))
+            }
+
+            Section {
+                toolRow(AppLocalized("Web Search"), tool: "web_search", icon: "magnifyingglass", isOn: $webSearchEnabled)
+                NavigationLink {
+                    WebSearchSettingsView()
+                } label: {
+                    Label(AppLocalized("Search API Settings"), systemImage: CompatSymbol.resolve("key.fill"))
+                }
+            } footer: {
+                Text(AppLocalized("Searches the public web with Tavily, Brave Search, or Exa. The API key is kept in the Keychain and is not sent to the chat model. When off, web_search is removed from the tool schema."))
             }
 
             Section {
@@ -671,6 +686,77 @@ struct ToolsSettingsView: View {
                 }
             }
         }
+    }
+}
+
+/// Configuration for the independent public-web search APIs. Keeping this
+/// separate from provider credentials allows a DeepSeek chat model to search.
+struct WebSearchSettingsView: View {
+    @AppStorage(WebSearchSettings.providerKey) private var providerRaw: String = WebSearchSettings.Provider.tavily.rawValue
+    @AppStorage(WebSearchSettings.sourceKey) private var sourceRaw: String = "follow"
+    @State private var apiKey: String = ""
+
+    private var provider: WebSearchSettings.Provider {
+        WebSearchSettings.Provider(rawValue: providerRaw) ?? .tavily
+    }
+
+    var body: some View {
+        Form {
+            Section(header: Text(AppLocalized("Search Source"))) {
+                Picker(AppLocalized("Source"), selection: $sourceRaw) {
+                    Text(AppLocalized("Follow Current Model")).tag("follow")
+                    ForEach(ProviderConfigStore.shared.config.modelGroups) { group in
+                        Text(group.name).tag(group.id)
+                    }
+                }
+                Text(AppLocalized("A model group is tried in its configured member order until a search succeeds. Follow Current Model uses that provider's adapter."))
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            Section(header: Text(AppLocalized("Search API"))) {
+                Picker(AppLocalized("Provider"), selection: $providerRaw) {
+                    ForEach(WebSearchSettings.Provider.allCases) { item in
+                        Text(item.title).tag(item.rawValue)
+                    }
+                }
+                if provider != .none {
+                    SecureField(AppLocalized(provider.keyPlaceholder), text: $apiKey)
+                        .textContentType(.password)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                    Button(AppLocalized("Save API Key")) {
+                        WebSearchSettings.saveAPIKey(apiKey.trimmingCharacters(in: .whitespacesAndNewlines))
+                    }
+                }
+            } footer: {
+                Text(AppLocalized("Choose Tavily, Brave Search, or Exa. The key is stored in the Keychain and is not included in prompts or logs. Search requests go directly to the selected API."))
+            }
+            Section(header: Text(AppLocalized("Provider Adapter Overrides"))) {
+                ForEach(ProviderConfigStore.shared.config.instances) { instance in
+                    Picker(instance.label, selection: Binding(
+                        get: { WebSearchSettings.adapterOverride(providerId: instance.id) },
+                        set: { UserDefaults.standard.set($0, forKey: WebSearchSettings.overridePrefix + instance.id) }
+                    )) {
+                        Text(AppLocalized("Automatic")).tag("automatic")
+                        Text("Anthropic (web_search_20250305)").tag("anthropic")
+                        Text("OpenAI Responses (web_search)").tag("openaiResponses")
+                        Text("OpenAI Chat (web_search_options)").tag("openaiChat")
+                        Text("Gemini (googleSearch)").tag("gemini")
+                        Text("Tavily").tag("tavily")
+                        Text("Brave Search").tag("brave")
+                        Text("Exa").tag("exa")
+                        Text(AppLocalized("Off")).tag("off")
+                    }
+                }
+            }
+            Section {
+                Text(provider == .none ? AppLocalized("Web Search is not configured.") : (apiKey.isEmpty ? AppLocalized("Enter an API key to enable web_search.") : AppLocalized("Web Search is ready.")))
+                    .foregroundColor(provider != .none && !apiKey.isEmpty ? .green : .secondary)
+            }
+        }
+        .navigationTitle(AppLocalized("Search API Settings"))
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { apiKey = WebSearchSettings.apiKey }
     }
 }
 

@@ -105,8 +105,14 @@ check("no APKINDEX byte-hash equality gate remains",
 check("planning simulate is online after apk update (apk-tools masks uncached packages under --no-network)",
       'simulate() { apk add --simulate --cache-dir "$cache" --no-progress "$1" 2>&1; }' in script_code
       and 'simulate() { apk add --simulate --cache-dir "$cache" --no-network' not in script_code)
-check("apk fetch stages the full graph into the private cache with --output",
-      'apk fetch --recursive --cache-dir "$cache" --output "$cache" --no-progress "$requested"' in script_code)
+check("apk fetch stages the full graph by pure package name into private cache",
+      'apk fetch --recursive --cache-dir "$cache" --output "$cache" --no-progress "$pkg"' in script_code
+      and 'apk fetch --recursive --cache-dir "$cache" --output "$cache" --no-progress "$requested"' not in script_code)
+check("safe offline failures fall back only after unchanged database checks",
+      'echo "AOJIT-FALLBACK online add $pkg"' in script_code
+      and 'cmp -s "$world" "$backup/world"' in script_code
+      and 'cmp -s "$db" "$backup/installed"' in script_code
+      and 'AOJIT-FALLBACK-USED' in script_code)
 check("download is re-simulated offline and compared by version + package set",
       'live_plan=$(apk add --simulate --cache-dir "$cache" --no-network' in script_code
       and '[ "$(info_version "$live_parsed")" = "$(info_version "$parsed")" ]' in script_code

@@ -29,42 +29,55 @@ struct EnvironmentVariablesView: View {
     }
 
     var body: some View {
-        List {
-            Section {
-                Toggle(AppLocalized("Privacy Mode"), isOn: $privacy.enabled)
-            } footer: {
-                Text(AppLocalized("When enabled, any environment variable value that appears in shell-execute output is replaced with a masked form (e.g. `sk-1********ajhks`) before reaching the model. Values shorter than 8 characters become all `*`. The user-visible output in chat is unchanged."))
-            }
+        // [T-envvar-search-inline] The search field is a plain row pinned above
+        // the list — deliberately NOT the compat searchable modifier, whose
+        // iOS 15+ native `navigationBarDrawer` slides a translucent material
+        // bar down over the first row ("Privacy Mode") for a frame while the
+        // page is pushed. An in-page `UISearchBar` is already at its final
+        // position on the first frame, so the transition never shows a
+        // shadow/veil over the toggle.
+        VStack(spacing: 0) {
+            Compat14SearchBar(text: $searchText, prompt: "Filter by name")
+                .frame(height: 44)
+                .padding(.horizontal, 8)
+                .background(Color(UIColor.systemGroupedBackground))
 
-            if store.entries.isEmpty {
+            List {
                 Section {
-                    VStack(spacing: 8) {
-                        Image(systemName: CompatSymbol.resolve("terminal"))
-                            .font(.largeTitle)
-                            .foregroundColor(.secondary)
-                        Text(AppLocalized("No Environment Variables"))
-                            .font(.headline)
-                        Text(AppLocalized("Add variables like API keys or tokens that will be available in the shell environment."))
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                            .multilineTextAlignment(.center)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 20)
-                }
-            } else {
-                Section {
-                    ForEach(filteredEntries) { entry in
-                        envVarRow(entry)
-                    }
-                    .onDelete(perform: deleteEntries)
+                    Toggle(AppLocalized("Privacy Mode"), isOn: $privacy.enabled)
                 } footer: {
-                    Text(AppLocalized("Turn a variable off to keep its value but stop injecting it into the shell. Nothing is deleted."))
+                    Text(AppLocalized("When enabled, any environment variable value that appears in shell-execute output is replaced with a masked form (e.g. `sk-1********ajhks`) before reaching the model. Values shorter than 8 characters become all `*`. The user-visible output in chat is unchanged."))
+                }
+
+                if store.entries.isEmpty {
+                    Section {
+                        VStack(spacing: 8) {
+                            Image(systemName: CompatSymbol.resolve("terminal"))
+                                .font(.largeTitle)
+                                .foregroundColor(.secondary)
+                            Text(AppLocalized("No Environment Variables"))
+                                .font(.headline)
+                            Text(AppLocalized("Add variables like API keys or tokens that will be available in the shell environment."))
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                .multilineTextAlignment(.center)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 20)
+                    }
+                } else {
+                    Section {
+                        ForEach(filteredEntries) { entry in
+                            envVarRow(entry)
+                        }
+                        .onDelete(perform: deleteEntries)
+                    } footer: {
+                        Text(AppLocalized("Turn a variable off to keep its value but stop injecting it into the shell. Nothing is deleted."))
+                    }
                 }
             }
+            .listStyle(.insetGrouped)
         }
-        .listStyle(.insetGrouped)
-        .compatSearchable(text: $searchText, prompt: "Filter by name")
         .navigationTitle(LKey("Environment Variables"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

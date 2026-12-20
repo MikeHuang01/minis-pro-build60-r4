@@ -1738,6 +1738,9 @@ static void handle_process_exit(struct task *task, int code) {
     scheduled_offload_register();
     browser_use_offload_register();
     config_offload_register();
+    // R12 Settings > Network > Local Discovery: the `minis-bonjour` handler
+    // (PeerBridge / Network.framework) is registered with the other offloads.
+    bonjour_offload_register();
     // Registered in every build: the `minis-debug logs` subcommand reads the
     // app's own runtime log in-process (OSLogStore + LoggingManager) and must
     // work on Release devices (T-ios-minis-debug-logs-oslogstore). The

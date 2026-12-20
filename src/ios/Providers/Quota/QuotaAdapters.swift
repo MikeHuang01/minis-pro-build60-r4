@@ -119,11 +119,17 @@ extension QuotaHTTPTransport {
 
 /// Dedicated ephemeral session: 10 s timeout, no URL cache, no cookies — a
 /// balance response must never land in the shared URLCache.
+/// [FEAT-261021-14] One per network tag: the quota store runs each fetch
+/// under the instance's tag (NetworkSessionFactory.ambientTag), and the
+/// session follows that route; configured exactly as before when direct.
 final class QuotaURLSessionTransport: QuotaHTTPTransport, @unchecked Sendable {
     static let shared = QuotaURLSessionTransport()
-    private let session: URLSession
 
-    init() {
+    private var session: URLSession {
+        NetworkSessionFactory.session("quota", tag: NetworkSessionFactory.ambientTag, make: Self.makeConfiguration)
+    }
+
+    static func makeConfiguration() -> URLSessionConfiguration {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 10
         cfg.timeoutIntervalForResource = 20
@@ -131,7 +137,7 @@ final class QuotaURLSessionTransport: QuotaHTTPTransport, @unchecked Sendable {
         cfg.urlCache = nil
         cfg.httpCookieStorage = nil
         cfg.httpShouldSetCookies = false
-        session = URLSession(configuration: cfg)
+        return cfg
     }
 
     func get(_ url: URL, bearer: String, headers: [String: String]) async throws -> QuotaHTTPResponse {

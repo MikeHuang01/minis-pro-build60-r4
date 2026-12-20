@@ -35,6 +35,9 @@
 #import "OpenOffload.h"
 #import "ClipboardOffload.h"
 #import "AlarmOffload.h"
+// [FEAT-261018-12] `minis-bonjour`: the Bonjour / AWDL bridge's handler
+// registration. The work itself is in NativeOffloads/PeerBridge.swift.
+#import "BonjourOffload.h"
 
 // Auto Touch (debug-only simulated touch/scroll/input)
 #import "AutoTouch.h"
@@ -61,6 +64,12 @@
 
 // CppJieba Chinese word segmentation (ObjC++ wrapper)
 #import "JiebaWrapper.h"
+
+// Settings > Network (src/ios/Agent/Network): diagnostic C entry points and the
+// transparent-forwarding selectors this fork's iSH does not carry. Both are
+// record-only / no-op shims; see their headers for what is lost.
+#import "MinisDiagShim.h"
+#import "ISHKernel+TransparentNetShim.h"
 
 #endif /* MinisApp_Bridging_Header_h */
 
