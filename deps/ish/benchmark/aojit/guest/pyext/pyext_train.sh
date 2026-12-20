@@ -5,7 +5,7 @@ if [ -s /tmp/aojit/net/rsa.crt ]; then
     cd /tmp/aojit/net && rm -f server_8470.ready
     python3 tls_server.py 8470 rsa & spid=$!
     n=0; while [ ! -f server_8470.ready ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n + 1)); done
-    if [ -f server_8470.ready ]; then port=8470; else echo "⚠️  TLS server did not start, recording without it"; fi
+    if [ -f server_8470.ready ]; then port=8470; else echo "FAIL pyext: TLS server did not start"; kill $spid 2>/dev/null; wait $spid 2>/dev/null; exit 1; fi
 else
     echo "⚠️  no certificates (setup.sh), recording without the TLS server"
 fi
