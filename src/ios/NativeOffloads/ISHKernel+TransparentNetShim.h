@@ -31,10 +31,10 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-/// `ISHKernel` itself is declared in the iSH group (`src/ios/iSH/ISHKernel.h`),
-/// which the bridging header imports before this file. A forward declaration
-/// keeps this header independent of that order and of the header search path.
-@class ISHKernel;
+/// `ISHKernel` is declared in the iSH group. Import the real interface (not a
+/// forward declaration) so a category can be defined when this header is
+/// included first by the shim's own .m file.
+#import "ISHKernel.h"
 
 @interface ISHKernel (MinisTransparentNetShim)
 
