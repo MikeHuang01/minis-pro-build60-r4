@@ -53,8 +53,19 @@ check("First Token is omitted when no latency was measured",
 
 // Token-only plus latency-only data still retains the Tokens segment.
 check("Tokens plus First Token remain available without usage counters",
-      bar.contains("Segment(id: \"tokens\"")
-      && bar.contains("Segment(id: \"firstToken\", symbol: \"timer\""))
+       bar.contains("Segment(id: \"tokens\"")
+       && bar.contains("Segment(id: \"firstToken\", symbol: \"timer\""))
+check("token total uses cylinder database symbol and tok unit",
+      bar.contains("symbol: \"cylinder.split.1x2\"")
+      && bar.contains("SessionTelemetry.compact(telemetry.totalTokens) + \" tok\""))
+check("context segment uses compact dynamic ring and percent label",
+      bar.contains("ContextUsageRing(fraction: context.fraction")
+      && bar.contains(".trim(from: 0, to: min(1, max(0, fraction)))")
+      && bar.contains(".rotationEffect(.degrees(-90))")
+      && bar.contains(".animation(.easeOut(duration: 0.25))"))
+check("ring center displays compact count in a 20pt circle",
+      bar.contains("Text(\"\\(max(0, compactionCount))\")")
+      && bar.contains(".frame(width: 20, height: 20)"))
 
 // Compact visual treatment must scale on constrained widths and never wrap.
 check("the strip and dashboard both limit to one line",
@@ -67,7 +78,7 @@ check("decorative symbols are accessibility-hidden",
       bar.contains("Image(systemName: CompatSymbol.resolve(segment.symbol))")
       && bar.contains(".accessibilityHidden(true)"))
 
-for label in ["%@ tokens", "cache hit %@", "context %@ used", "Output %@ tok/s", "First token %@"] {
+for label in ["%@ tokens", "cache hit %@", "context %@ used", "compacted %d times", "Output %@ tok/s", "First token %@"] {
     check("VoiceOver keeps full phrase: \(label)", bar.contains("AppLocalized(\"\(label)\""))
 }
 check("the VoiceOver sentence joins all present readings",

@@ -306114,6 +306114,75 @@
           }
         }
       }
+    },
+    "compacted %d times" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "compacted %d times"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已压缩 %d 次"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已壓縮 %d 次"
+          }
+        }
+      }
+    },
+    "Not built into this build" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not built into this build"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此构建未内置"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此建置未內建"
+          }
+        }
+      }
+    },
+    "These modules have no image in this build. They keep using runtime JIT; installing them does not enable AOJIT for them." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "These modules have no image in this build. They keep using runtime JIT; installing them does not enable AOJIT for them."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这些模块在此构建中没有镜像，仍使用运行时 JIT；安装它们不会为这些模块启用 AOJIT。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這些模組在此建置中沒有鏡像，仍使用執行階段 JIT；安裝它們不會為這些模組啟用 AOJIT。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

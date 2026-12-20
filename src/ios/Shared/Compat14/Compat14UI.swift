@@ -2222,6 +2222,8 @@ enum CompatSymbol {
         "lock.shield.fill": ["lock.fill"],
         "touchid": ["lock.fill"],
         "externaldrive": ["internaldrive", "folder"],
+        // Keep the database-style telemetry glyph legible on the iOS 14 floor.
+        "cylinder.split.1x2": ["cylinder", "externaldrive", "internaldrive"],
         "externaldrive.badge.plus": ["externaldrive", "folder.badge.plus"],
         "folder.fill.badge.person.crop": ["folder.fill"],
         "arrow.triangle.2.circlepath": ["arrow.2.circlepath"],

@@ -70,6 +70,12 @@ struct AOJITImage: Identifiable, Equatable {
     var id: String { module }
     /// Where the runtime reports the recorded build.
     var recordedPath: String { build.path ?? module }
+    /// Whether this build actually links the recorded image. Kept in sync
+    /// from the recording fragment by scripts/r10_sync_aojit_catalog.py.
+    /// A row without a built-in image must never claim AOJIT acceleration.
+    var isBuiltIn: Bool { AOJITImage.builtInImageFiles.contains(build.file) }
+    /// Image files linked into this build (the recorder's catalog fragment).
+    static let builtInImageFiles: Set<String> = ["aot_busybox_1.37.0-r8.S", "aot_musl_1.2.5-r8.S", "aot_nodejs_22.23.5-r0.S", "aot_python3_3.12.16-r0.S", "aot_sqlite_3.48.0-r4.S", "aot_zlib_1.3.1-r2.S"]
 
     /// Whether a module file name belongs to this image's family.
     func servesFamily(_ fileName: String) -> Bool {
@@ -103,9 +109,9 @@ struct AOJITImage: Identifiable, Equatable {
             name: "Python",
             module: "/usr/lib/libpython3.12.so.1.0",
             binaries: "/usr/bin/python3, /usr/bin/pip",
-            build: AOJITBuild(file: "aot_python3_3.12.15-r0.S", buildId: "d644d658076939b92edde6d007ef8bf491fec5a3", package: "python3 3.12.15-r0"),
+            build: AOJITBuild(file: "aot_python3_3.12.16-r0.S", buildId: "2845aa4dc27db8f860cb82bb1e733fff26a1e111", package: "python3 3.12.16-r0"),
             family: "libpython3.12.so.1*",
-            apkSpec: "python3=3.12.15-r0",
+            apkSpec: "python3=3.12.16-r0",
             restorePackages: [],
             coreRole: nil,
             affects: "python3 and pip: Python scripts, python3 -c one-liners and pip commands."
@@ -114,9 +120,9 @@ struct AOJITImage: Identifiable, Equatable {
             name: "Node.js",
             module: "/usr/bin/node",
             binaries: "/usr/bin/node, /usr/bin/npm, /usr/bin/npx",
-            build: AOJITBuild(file: "aot_nodejs_22.23.2-r0.S", buildId: "c324f04a6d01b07f6858cc8ef1da4d6d3656daa3", package: "nodejs 22.23.2-r0"),
+            build: AOJITBuild(file: "aot_nodejs_22.23.5-r0.S", buildId: "75fddd4ad61eb31ca5eb9917be4217eeebc889c6", package: "nodejs 22.23.5-r0"),
             family: "node",
-            apkSpec: "nodejs=22.23.2-r0",
+            apkSpec: "nodejs=22.23.5-r0",
             restorePackages: [],
             coreRole: nil,
             affects: "node, npm and npx: JavaScript scripts and Node-based CLI tools."
@@ -581,8 +587,13 @@ private enum AOJITPackageRepair {
     }
     info_version() { printf '%s\n' "$1" | awk '$1=="AOJIT-PLAN-OK" {print $2; exit}'; }
     info_names() { printf '%s\n' "$1" | awk '$1!="AOJIT-PLAN-OK" && NF==2 {print $1"="$2}' | sort; }
-    # apk update 刷新索引后，模拟只使用本地缓存，避免重复触网改写索引。
-    simulate() { apk add --simulate --cache-dir "$cache" --no-network --no-progress "$1" 2>&1; }
+    # [T-r11-aojit-plan-online] 规划阶段必须允许联网。apk-tools 2.14 的
+    # --no-network 会把未缓存包标为不可用（commit.c 打印 masked in:
+    # --no-network），而 $cache 是新建的空目录；所以下载前的 simulate
+    # 带 --no-network 必然把 python3 及全部依赖判成 masked in（R10 图）。
+    # apk update 后在线 --simulate 只求解并打印计划，不安装任何包；
+    # 下载后的 live_plan 复核与最终 apk add 仍严格使用 --no-network。
+    simulate() { apk add --simulate --cache-dir "$cache" --no-progress "$1" 2>&1; }
     unchanged() {
         current=$(sha256sum "$world" "$db") || return 1
         # [T-aojit-plan-diagnostics] Say WHICH file moved, not just that
@@ -644,15 +655,14 @@ private enum AOJITPackageRepair {
     cp "$world" "$backup/world" && cp "$db" "$backup/installed" && printf '%s\n' "$parsed" > "$backup/plan" || exit 20
     echo "Backup: $backup"
     umask 022
-    # [T-r10-aojit-offline] `apk cache download` only fills the package cache
-    # and, in the bundled apk-tools 2.x, does NOT resolve the dependency graph
-    # the plan needs — the following `--no-network` simulate then fails with
-    # "masked in: --no-network" because the dependencies were never downloaded
-    # (图4). `apk fetch --recursive` downloads exactly the plan's packages
-    # including every dependency into --cache-dir (a flat /packages layout,
-    # not the per-repo tree that `apk cache` builds), so the offline
-    # simulate/verify/install below read them straight from the same cache.
-    apk fetch --recursive --cache-dir "$cache" --no-progress "$requested" || exit 30
+    # [T-r11-aojit-fetch-out] apk fetch 的输出目录默认是当前工作目录，不是
+    # --cache-dir；只有 --output/-o 才会把 .apk 写进指定目录（apk-tools
+    # 2.14 app_fetch.c: outdir_fd defaults to AT_FDCWD）。R10 只加了
+    # --cache-dir，包会落在 CWD，随后的离线校验仍会 masked in。这里同时给
+    # --cache-dir（读私有索引）和 --output "$cache"（写包到同一 cache）。
+    # --recursive 会按 world 求解并带上完整依赖图，因此下面的
+    # --no-network simulate / add 都能直接从同一私有缓存读取。
+    apk fetch --recursive --cache-dir "$cache" --output "$cache" --no-progress "$requested" || exit 30
     # apk cache download 可能重写索引压缩字节，不能以字节指纹代表解算计划。
     # 先检查 world/db 未变，再用离线模拟比对准确包名和版本；计划漂移则 exit 27。
     unchanged || exit 27
@@ -718,10 +728,6 @@ final class AOJITSettingsModel: ObservableObject {
     @Published private(set) var didRefresh = false
     @Published var installedPackageVersions: [String: String] = [:]
     @Published var fixing: String?
-    /// [T-r10-aojit-tools] Package being installed from the plain tools
-    /// checklist (only shown when this build carries no AOJIT images, so there
-    /// is no recorded build to fix/match — the install just adds the tool).
-    @Published var installingTool: String?
     @Published var fixError: String?
     @Published var fixNotice: String?
     @Published var resultModule: String?
@@ -730,13 +736,6 @@ final class AOJITSettingsModel: ObservableObject {
         ISHKernel.setAOJITEnabled(on)
         enabled = on
         if on { refresh() }
-    }
-
-    /// [T-r10-aojit-tools] This build carries no built-in AOT image at all, so
-    /// the AOJIT screen must not present per-module "no image"/"Fix" rows: it
-    /// shows one explanation and a plain tools checklist instead.
-    var hasNoBuiltInImages: Bool {
-        didRefresh && runtime.imageCount == 0
     }
 
     func refresh() {
@@ -751,32 +750,6 @@ final class AOJITSettingsModel: ObservableObject {
                 self.installedPackageVersions = installedPackages
                 self.runtime = AOJITRuntimeStatus(report: report)
                 self.didRefresh = true
-            }
-        }
-    }
-
-    /// [T-r10-aojit-tools] Plain `apk add` of a tool when this build has no
-    /// AOJIT images. This is NOT a Fix: there is no recorded build to match, so
-    /// it only installs the package (the existing offline-plan script still
-    /// guards it). On success it refreshes the checklist; it never claims AOJIT
-    /// was enabled or a build-id matched.
-    func installTool(_ image: AOJITImage, spec: String) {
-        guard installingTool == nil else { return }
-        resultModule = image.id
-        fixError = nil
-        fixNotice = nil
-        installingTool = image.id
-        Task.detached(priority: .userInitiated) {
-            let (code, output) = AOJITPackageRepair.run(spec: spec)
-            let detail = String(output.suffix(1000))
-            await MainActor.run {
-                self.installingTool = nil
-                if code == 0 {
-                    self.fixNotice = AppLocalized("Installed \(image.build.package). AOJIT stays off: this build does not include its image.")
-                } else {
-                    self.fixError = AppLocalized("Installing \(image.build.package) failed. Nothing else was changed.\n\(detail)")
-                }
-                self.refresh()
             }
         }
     }
@@ -993,6 +966,16 @@ struct AOJITSettingsSection: View {
             )
     }
 
+    /// Only the images actually linked into this build are shown as modules.
+    private var builtInImages: [AOJITImage] {
+        AOJITImage.catalog.filter(\.isBuiltIn)
+    }
+
+    /// Catalog rows this build does not carry. They keep using runtime JIT.
+    private var notBuiltInImages: [AOJITImage] {
+        AOJITImage.catalog.filter { !$0.isBuiltIn }
+    }
+
     // [T-ios14-typecheck] Split out of `body`: one Section header+footer+two
     // dialogs in a single expression made the iOS 14 type checker give up.
     private var sectionContent: some View {
@@ -1001,16 +984,14 @@ struct AOJITSettingsSection: View {
                 Label("AOJIT Optimization", systemImage: CompatSymbol.resolve("bolt.horizontal.circle"))
             }
             if model.enabled {
-                if model.hasNoBuiltInImages {
-                    // [T-r10-aojit-tools] No built-in image: one card, then a
-                    // plain tools checklist. No per-module "no image" rows and
-                    // no Fix buttons (there is nothing to match or repair).
-                    noImagesCard
-                    toolsChecklist
-                } else {
-                    ForEach(AOJITImage.catalog) { image in
-                        row(image)
-                    }
+                // [T-r11-aojit-list] Always show the module list. The R10
+                // no-image card + plain tools checklist appeared before the
+                // kernel was started and hid the useful per-module status.
+                ForEach(builtInImages) { image in
+                    row(image)
+                }
+                if !notBuiltInImages.isEmpty {
+                    notBuiltInFooter
                 }
             }
         } header: {
@@ -1020,60 +1001,21 @@ struct AOJITSettingsSection: View {
         }
     }
 
-    /// One clear explanation when the build carries no AOJIT images.
-    private var noImagesCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Label("No AOJIT images in this build", systemImage: CompatSymbol.resolve("info.circle"))
-                .font(.subheadline.weight(.semibold)).foregroundColor(.orange)
-            Text(AppLocalized("This build has no AOJIT images; installing packages will not enable AOJIT acceleration."))
-                .font(.caption).foregroundColor(.secondary)
-            Text(AppLocalized("AOJIT runs translations recorded ahead of time and compiled into the app. It is not a download source, and installing tools below does not turn it on."))
-                .font(.caption2).foregroundColor(Color(UIColor.tertiaryLabel))
+    /// A compact, honest note for catalog rows without a built-in image. They
+    /// must never look "Ready" just because a matching file is installed.
+    private var notBuiltInFooter: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("Not built into this build")
+                .font(.caption.weight(.semibold))
+                .foregroundColor(.secondary)
+            Text(verbatim: notBuiltInImages.map(\.name).joined(separator: ", "))
+                .font(.caption2)
+                .foregroundColor(Color(UIColor.tertiaryLabel))
+            Text(AppLocalized("These modules have no image in this build. They keep using runtime JIT; installing them does not enable AOJIT for them."))
+                .font(.caption2)
+                .foregroundColor(.secondary)
         }
-        .padding(.vertical, 4)
-    }
-
-    /// [T-r10-aojit-tools] Plain "install the tool" list: shows installed or
-    /// not, with an install button, and says plainly it does NOT enable AOJIT.
-    @ViewBuilder
-    private var toolsChecklist: some View {
-        ForEach(AOJITImage.catalog) { image in
-            if let spec = image.apkSpec {
-                toolRow(image, spec: spec)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func toolRow(_ image: AOJITImage, spec: String) -> some View {
-        let packageName = AOJITPackageProbe.packageName(from: spec)
-        let installed = model.installedPackageVersions[packageName]
-        HStack(alignment: .firstTextBaseline) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: image.name).font(.subheadline)
-                if let installed {
-                    Text(String(format: AppLocalized("Installed version: %@"), installed))
-                        .font(.caption2).foregroundColor(.secondary)
-                } else {
-                    Text("Not Installed").font(.caption2).foregroundColor(.secondary)
-                }
-            }
-            Spacer()
-            if installed == nil {
-                Button {
-                    model.installTool(image, spec: spec)
-                } label: {
-                    if model.installingTool == image.id {
-                        ProgressView().compatControlSize(.mini)
-                    } else {
-                        Text("Install \(image.name)")
-                    }
-                }
-                .buttonStyle(Compat14BorderedButtonStyle())
-                .compatControlSize(.small)
-                .disabled(model.installingTool != nil)
-            }
-        }
+        .padding(.vertical, 2)
     }
 
     @ViewBuilder
@@ -1090,13 +1032,11 @@ struct AOJITSettingsSection: View {
                 Text(AppLocalized("Checking AOJIT image availability…"))
                     .font(.caption2).foregroundColor(.secondary)
             }
-            // images == 0: the noImagesCard inside the section already explains
-            // it, so the footer stays silent here (no duplicate warning).
-            // 没有镜像时不再列出“覆盖”的模块，避免让用户误以为这些模块有加速。
-            if !model.enabled, (model.runtime.imageCount ?? 0) > 0 {
+            // Only the images actually linked into this build count as covered.
+            if !model.enabled, !builtInImages.isEmpty {
                 // Joined outside the interpolation: the nested string literal
                 // inside `\(…)` made the iOS 14 checker give up.
-                let covered = AOJITImage.catalog.map(\.name).joined(separator: ", ")
+                let covered = builtInImages.map(\.name).joined(separator: ", ")
                 Text(verbatim: "Covers: " + covered)
             }
         }
@@ -1159,9 +1099,7 @@ struct AOJITSettingsSection: View {
             Text(image.binaries).font(.system(.caption, design: .monospaced)).foregroundColor(.secondary)
             Text(image.affects).font(.caption).foregroundColor(.secondary)
             Text("Image recorded from \(image.build.package)").font(.caption2).foregroundColor(Color(UIColor.tertiaryLabel))
-            if model.didRefresh, model.runtime.imageCount == 0 {
-                Text(AppLocalized("No AOJIT images in this build")).font(.caption2).foregroundColor(.secondary)
-            } else if model.didRefresh, model.runtime.imageCount == nil {
+            if model.didRefresh, model.runtime.imageCount == nil {
                 Text(AppLocalized("AOJIT image availability could not be read.")).font(.caption2).foregroundColor(.secondary)
             } else if model.didRefresh {
                 // [T-aojit-family] 仅当运行时确实报告存在镜像时才给出覆盖结论。
@@ -1277,9 +1215,7 @@ struct AOJITSettingsSection: View {
 
     @ViewBuilder
     private func stateBadge(_ image: AOJITImage) -> some View {
-        if model.didRefresh, model.runtime.imageCount == 0 {
-            badge("No image", color: .secondary)
-        } else if !model.didRefresh {
+        if !model.didRefresh {
             ProgressView().compatControlSize(.mini)
         } else if model.runtime.imageCount == nil {
             Text(AppLocalized("AOJIT image availability could not be read.")).font(.caption2).foregroundColor(.secondary)

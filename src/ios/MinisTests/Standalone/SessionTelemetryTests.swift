@@ -58,6 +58,7 @@ struct Reading {
     let window: Int
     let outputSpeed: Double?
     let firstToken: Double?
+    let compactionCount: Int
 
     var total: Int { input + output + cacheRead + cacheWrite }
     var billableInput: Int { input + cacheRead + cacheWrite }
@@ -70,12 +71,14 @@ struct Reading {
         guard hasContext else { return nil }
         return min(100, max(0, Int((Double(used) / Double(window) * 100).rounded())))
     }
-    var isEmpty: Bool { total == 0 && !hasContext && outputSpeed == nil && firstToken == nil }
+    var isEmpty: Bool {
+        total == 0 && !hasContext && outputSpeed == nil && firstToken == nil && compactionCount == 0
+    }
 }
 
 func make(_ sessionId: String?, input: Int, output: Int, cacheRead: Int, cacheWrite: Int,
           used: Int, window: Int, outputSpeed: Double? = nil,
-          firstToken: Double? = nil) -> Reading? {
+          firstToken: Double? = nil, compactionCount: Int = 0) -> Reading? {
     guard let sessionId, !sessionId.isEmpty else { return nil }
     let speed = outputSpeed.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
     // [T-ios-composer-telemetry-ttft] Mirror SessionTelemetry.make's honesty
@@ -86,7 +89,7 @@ func make(_ sessionId: String?, input: Int, output: Int, cacheRead: Int, cacheWr
                           input: max(0, input), output: max(0, output),
                           cacheRead: max(0, cacheRead), cacheWrite: max(0, cacheWrite),
                           used: used, window: window, outputSpeed: speed,
-                          firstToken: ttft)
+                          firstToken: ttft, compactionCount: max(0, compactionCount))
     return reading.isEmpty ? nil : reading
 }
 
@@ -109,9 +112,9 @@ func latencyLabel(_ seconds: Double) -> String {
 /// Tokens, optional Cache, optional Context, optional Output, optional First
 /// Token — in that order. The visual bar omits these long textual labels.
 func barParts(_ r: Reading) -> [String] {
-    var parts = ["number \(compact(r.total))"]
+    var parts = ["cylinder.split.1x2 \(compact(r.total)) tok"]
     if let hit = r.cacheHitPercent { parts.append("cache \(String(format: "%.0f%%", hit))") }
-    if let pct = r.percent { parts.append("context \(pct)%") }
+    if let pct = r.percent { parts.append("context-ring \(pct)% compacted \(r.compactionCount)") }
     if let speed = r.outputSpeed { parts.append("speedometer \(String(format: "%.1f tok/s", speed))") }
     if let ttft = r.firstToken { parts.append("timer \(latencyLabel(ttft))") }
     return parts
@@ -153,6 +156,15 @@ check("full window is 100%", make("s1", input: 1, output: 1, cacheRead: 0, cache
 // Corrupt reload guard: negative counters contribute nothing.
 let negative = make("s1", input: -500, output: 100, cacheRead: 0, cacheWrite: 0, used: 0, window: 0)
 check("negative counters are clamped", negative?.total == 100)
+let compactions = make("s1", input: 2, output: 3, cacheRead: 0, cacheWrite: 0,
+                       used: 10, window: 200, compactionCount: 7)
+check("session compaction count is passed through", compactions?.compactionCount == 7)
+check("negative session compaction count is clamped to zero",
+      make("s1", input: 2, output: 0, cacheRead: 0, cacheWrite: 0,
+           used: 10, window: 200, compactionCount: -9)?.compactionCount == 0)
+check("persisted compactions alone still make a reading worth showing",
+      make("s1", input: 0, output: 0, cacheRead: 0, cacheWrite: 0,
+           used: 0, window: 0, compactionCount: 2)?.compactionCount == 2)
 
 // Switching sessions replaces the figures rather than adding to them.
 let first = make("s1", input: 10, output: 20, cacheRead: 0, cacheWrite: 0, used: 0, window: 0)
@@ -181,7 +193,11 @@ check("cache hit is cacheRead over billed input",
       model.contains("guard cacheReadTokens > 0, billableInputTokens > 0 else { return nil }")
       && model.contains("billableInputTokens: Int { inputTokens + cacheReadTokens + cacheWriteTokens }"))
 check("the model holds no state and no persistence",
-      !model.contains("UserDefaults") && !model.contains("static var cached") && !model.contains("@Published"))
+       !model.contains("UserDefaults") && !model.contains("static var cached") && !model.contains("@Published"))
+check("the pure reading carries a clamped optional compaction count",
+      model.contains("let compactionCount: Int")
+      && model.contains("compactionCount: Int = 0")
+      && model.contains("compactionCount: max(0, compactionCount)"))
 check("the cache-hit definition is documented as provider-reported",
       model.contains("provider's own `usage`"))
 
@@ -197,7 +213,24 @@ check("the reading comes from the session's own counters",
 check("the context figure is the published outbound usage",
       inputBar.contains("let usage = vm.contextUsage")
       && inputBar.contains("usedContext: usage?.usedTokens ?? 0")
-      && inputBar.contains("window: usage?.windowTokens ?? 0"))
+       && inputBar.contains("window: usage?.windowTokens ?? 0"))
+check("the context ring receives the VM's session compaction count",
+      inputBar.contains("compactionCount: vm.sessionCompactionCount"))
+check("total token segment uses database symbol and tok unit",
+       bar.contains("symbol: \"cylinder.split.1x2\"")
+       && bar.contains("SessionTelemetry.compact(telemetry.totalTokens) + \" tok\"")
+       && source("Shared/Compat14/Compat14UI.swift").contains("\"cylinder.split.1x2\": [\"cylinder\", \"externaldrive\", \"internaldrive\"]"))
+check("context usage uses animated trimmed circle with top-origin rotation",
+      bar.contains("Circle()") && bar.contains(".trim(from: 0, to: min(1, max(0, fraction)))")
+      && bar.contains(".rotationEffect(.degrees(-90))")
+      && bar.contains(".animation(.easeOut(duration: 0.25))"))
+check("context ring displays its session compaction count in a tiny scalable label",
+      bar.contains("Text(\"\\(max(0, compactionCount))\")")
+      && bar.contains(".font(.system(size: 7, weight: .semibold, design: .monospaced))")
+      && bar.contains(".frame(width: 20, height: 20)"))
+check("VoiceOver includes successful session compaction count",
+      bar.contains("AppLocalized(\"compacted %d times\"")
+      && bar.contains("telemetry.compactionCount"))
 check("the strip is quiet while a session is still loading",
       inputBar.contains("guard !vm.isLoadingSession else { return nil }"))
 check("tapping the strip opens the existing usage sheet",
@@ -228,8 +261,25 @@ check("the strip carries one VoiceOver sentence, not loose fragments",
       bar.contains(".accessibilityElement(children: .ignore)")
       && bar.contains(".accessibilityValue(Text(verbatim: spokenValue))"))
 check("session counters are zeroed before a reload rebuilds them",
-      source("Agent/Chat/AIChatViewModel+Persistence.swift").contains("sessionInputTokens = 0")
-      && source("Agent/Chat/AIChatViewModel+Persistence.swift").contains("sessionCacheWriteTokens = 0"))
+       source("Agent/Chat/AIChatViewModel+Persistence.swift").contains("sessionInputTokens = 0")
+       && source("Agent/Chat/AIChatViewModel+Persistence.swift").contains("sessionCacheWriteTokens = 0")
+       && source("Agent/Chat/AIChatViewModel+Persistence.swift").contains("sessionCompactionCount = 0"))
+check("session compaction count is cleared even before loadSession's no-session exit",
+       source("Agent/Chat/AIChatViewModel+Persistence.swift").range(of: "sessionCompactionCount = 0")!.lowerBound
+       < source("Agent/Chat/AIChatViewModel+Persistence.swift").range(of: "guard let sessionId else { return }")!.lowerBound)
+let compactionSource = source("Agent/Chat/AIChatViewModel+Compaction.swift")
+let compactStore = source("Agent/Chat/ChatStore+CompactMarkers.swift")
+check("loadSession restores marker count from session-scoped SQL count",
+      source("Agent/Chat/AIChatViewModel+Persistence.swift").contains("compactMarkerCount(sessionId: sessionId)"))
+check("successful compaction refreshes count after marker insert verification",
+      compactionSource.contains("self.cachedLatestMarker = marker\n        self.sessionCompactionCount = await ChatStore.shared.compactMarkerCount(sessionId: sessionId)"))
+check("revert refreshes count from remaining persisted markers",
+      compactionSource.contains("self.cachedLatestMarker = next\n        self.sessionCompactionCount = await ChatStore.shared.compactMarkerCount(sessionId: sessionId)"))
+check("store counts compact markers by session using COUNT(*)",
+      compactStore.contains("func compactMarkerCount(sessionId: String) -> Int")
+      && compactStore.contains("SELECT COUNT(*) FROM compact_markers WHERE session_id = ?"))
+check("clearing chat resets displayed marker count",
+      source("Agent/Chat/AIChatViewModel+BackgroundTask.swift").contains("cachedLatestMarker = nil\n        sessionCompactionCount = 0"))
 
 // [T-ios-composer-telemetry-ttft] The fifth segment is real measured state:
 // wired from the view model through the pure reading into the strip and sheet,
@@ -295,7 +345,7 @@ let noFirstToken = make("s1", input: 100, output: 50, cacheRead: 0, cacheWrite: 
                         used: 0, window: 0, outputSpeed: 32.5, firstToken: nil)
 check("nil first-token latency stays nil", noFirstToken?.firstToken == nil)
 check("nil first-token latency adds no segment",
-       noFirstToken.map(barParts) == ["number 150", "speedometer 32.5 tok/s"])
+       noFirstToken.map(barParts) == ["cylinder.split.1x2 150 tok", "speedometer 32.5 tok/s"])
 check("all-zero with nil first-token latency still has no strip",
       make("s1", input: 0, output: 0, cacheRead: 0, cacheWrite: 0, used: 0, window: 0,
            firstToken: nil) == nil)
@@ -325,10 +375,10 @@ let measured = make("s1", input: 1_000, output: 500, cacheRead: 3_000, cacheWrit
 check("a real first-token latency survives unchanged",
       measured?.firstToken != nil && abs((measured?.firstToken ?? 0) - 1.23) < 0.0001)
 check("first-token segment comes after the existing four, in order",
-       measured.map(barParts) == ["number 5.0K", "cache 67%", "context 10%",
-                                  "speedometer 32.5 tok/s", "timer 1.2s"])
+        measured.map(barParts) == ["cylinder.split.1x2 5.0K tok", "cache 67%", "context-ring 10% compacted 0",
+                                   "speedometer 32.5 tok/s", "timer 1.2s"])
 check("existing segments are unchanged when the first-token reading is absent",
-       noFirstToken.map(barParts) == ["number 150", "speedometer 32.5 tok/s"])
+        noFirstToken.map(barParts) == ["cylinder.split.1x2 150 tok", "speedometer 32.5 tok/s"])
 
 // A measured first-token latency is a real reading even if the provider sent
 // no usage counters at all: it may form a reading on its own.
@@ -336,7 +386,7 @@ let onlyFirstToken = make("s1", input: 0, output: 0, cacheRead: 0, cacheWrite: 0
                           used: 0, window: 0, firstToken: 0.82)
 check("a measured first-token latency alone is a real reading", onlyFirstToken != nil)
 check("only-first-token reading renders Tokens plus First Token only",
-       onlyFirstToken.map(barParts) == ["number 0", "timer 820ms"])
+       onlyFirstToken.map(barParts) == ["cylinder.split.1x2 0 tok", "timer 820ms"])
 
 // Formatting: whole milliseconds under a second, one decimal seconds from 1s.
 check("latency formatting: 820ms", latencyLabel(0.82) == "820ms")
@@ -708,10 +758,12 @@ check("source: view model reset clears a previous reading",
 check("source: view model record ignores later tool iterations and invalid values",
       vm.contains("func recordFirstTokenLatency(_ latency: TimeInterval) {\n        guard sessionFirstTokenLatency == nil else { return }\n        guard latency.isFinite, latency > 0 else { return }\n        sessionFirstTokenLatency = latency\n    }"))
 check("source: rebinding the VM to a different session drops the old reading",
-      vm.contains("if let oldValue, oldValue != sessionId {\n                resetFirstTokenLatency()\n            }"))
+       vm.contains("if let oldValue, oldValue != sessionId {\n                resetFirstTokenLatency()\n                sessionCompactionCount = 0\n            }"))
+check("source: VM publishes session-isolated compaction count",
+      vm.contains("@Published var sessionCompactionCount: Int = 0"))
 check("source: loading/restoring a session clears the reading with the counters",
-      persistence.contains("sessionCacheWriteTokens = 0\n        // [T-ios-composer-telemetry-ttft]")
-      && persistence.contains("resetFirstTokenLatency()"))
+       persistence.contains("sessionCacheWriteTokens = 0\n        sessionCompactionCount = 0")
+       && persistence.contains("resetFirstTokenLatency()"))
 
 print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

@@ -198,6 +198,7 @@ extension AIChatViewModel {
         // [T-offload-scan-cache] Verdicts belong to the session they were taken
         // from; drop them rather than leave a different chat's entries to age out.
         offloadScanCache.removeAll()
+        sessionCompactionCount = 0
         guard let sessionId else { return }
 
         let sinceAppear = (CFAbsoluteTimeGetCurrent() - Self.onAppearTimestamp) * 1000
@@ -308,6 +309,7 @@ extension AIChatViewModel {
         sessionOutputTokens = 0
         sessionCacheReadTokens = 0
         sessionCacheWriteTokens = 0
+        sessionCompactionCount = 0
         // [T-ios-composer-telemetry-ttft] 重新加载/恢复会话时旧的首 Token
         // 读数已不属于当前显示的历史，和计数器一起清掉，直到本会话再次
         // 真实测到首输出（它不是持久化数据，不会从数据库恢复）。
@@ -545,6 +547,7 @@ extension AIChatViewModel {
         //   firstKeptMessageId → boundaryMessageId → firstKeptSortOrder
         let compactMarker = remoteDeviceId == nil ? await ChatStore.shared.latestCompactMarker(sessionId: sessionId) : nil
         self.cachedLatestMarker = compactMarker
+        self.sessionCompactionCount = await ChatStore.shared.compactMarkerCount(sessionId: sessionId)
         if let marker = compactMarker {
             logger.info("[Compact] ━━━ Phase 2.5: restore (Phase B id-first) ━━━")
             logger.info("[Compact] marker: id=\(marker.id.prefix(8)) fkmId=\(marker.firstKeptMessageId?.prefix(8) ?? "nil") bmId=\(marker.boundaryMessageId?.prefix(8) ?? "nil") lcmId=\(marker.lastCompactedMessageId?.prefix(8) ?? "nil") fkSO=\(marker.firstKeptSortOrder) compactedCount=\(marker.compactedCount) summary=\(marker.summary.count)chars createdAt=\(marker.createdAt)")

@@ -104,14 +104,21 @@ struct SessionTelemetryBar: View {
                             .padding(.horizontal, 2)
                             .accessibilityHidden(true)
                     }
-                    Image(systemName: CompatSymbol.resolve(segment.symbol))
-                        .font(.system(size: 9, weight: .medium))
-                        .foregroundColor(ChatColors.tertiaryText)
-                        .accessibilityHidden(true)
-                    Text(verbatim: segment.value)
-                        .foregroundColor(segment.tint)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
+                    if segment.id == "context", let context = telemetry.context {
+                        ContextUsageRing(fraction: context.fraction,
+                                         percent: context.percent,
+                                         compactionCount: telemetry.compactionCount,
+                                         tint: tint(for: context))
+                    } else {
+                        Image(systemName: CompatSymbol.resolve(segment.symbol))
+                            .font(.system(size: 9, weight: .medium))
+                            .foregroundColor(ChatColors.tertiaryText)
+                            .accessibilityHidden(true)
+                        Text(verbatim: segment.value)
+                            .foregroundColor(segment.tint)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                    }
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }
@@ -136,8 +143,8 @@ struct SessionTelemetryBar: View {
     /// appears only when its measured/provider-reported value is present.
     private var segments: [Segment] {
         var parts: [Segment] = [
-            Segment(id: "tokens", symbol: "number",
-                    value: SessionTelemetry.compact(telemetry.totalTokens),
+            Segment(id: "tokens", symbol: "cylinder.split.1x2",
+                    value: SessionTelemetry.compact(telemetry.totalTokens) + " tok",
                     tint: ChatColors.secondaryText, separatorBefore: false)
         ]
         if let hit = telemetry.cacheHitPercent {
@@ -146,7 +153,7 @@ struct SessionTelemetryBar: View {
                                  tint: ChatColors.secondaryText, separatorBefore: true))
         }
         if let context = telemetry.context {
-            parts.append(Segment(id: "context", symbol: "chart.pie.fill",
+            parts.append(Segment(id: "context", symbol: "",
                                  value: "\(context.percent)%", tint: tint(for: context),
                                  separatorBefore: true))
         }
@@ -194,6 +201,9 @@ struct SessionTelemetryBar: View {
             parts.append(String(format: AppLocalized("context %@ used", comment: "VoiceOver: context window occupancy"),
                                 String(format: "%d%%", context.percent)))
         }
+        parts.append(String(format: AppLocalized("compacted %d times",
+                                                 comment: "VoiceOver: number of successful compactions in this session"),
+                            telemetry.compactionCount))
         if let speed = telemetry.outputTokensPerSecond {
             parts.append(String(format: AppLocalized("Output %@ tok/s", comment: "VoiceOver: output streaming speed"),
                                 String(format: "%.1f", speed)))
@@ -203,5 +213,39 @@ struct SessionTelemetryBar: View {
                                 SessionTelemetry.latency(firstToken)))
         }
         return parts.joined(separator: ", ")
+    }
+}
+
+/// A 20pt ring leaves room for up to three tiny monospaced digits while keeping
+/// the strip's existing compact height. The implicit animation is iOS 14-safe.
+private struct ContextUsageRing: View {
+    let fraction: Double
+    let percent: Int
+    let compactionCount: Int
+    let tint: Color
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ZStack {
+                Circle().stroke(ChatColors.tertiaryText.opacity(0.22), lineWidth: 2)
+                Circle()
+                    .trim(from: 0, to: min(1, max(0, fraction)))
+                    .stroke(tint, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                Text("\(max(0, compactionCount))")
+                    .font(.system(size: 7, weight: .semibold, design: .monospaced))
+                    .foregroundColor(tint)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.45)
+            }
+            .frame(width: 20, height: 20)
+            .accessibilityHidden(true)
+            Text("\(percent)%")
+                .foregroundColor(tint)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .animation(.easeOut(duration: 0.25))
     }
 }

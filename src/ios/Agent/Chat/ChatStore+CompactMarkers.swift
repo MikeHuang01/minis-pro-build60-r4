@@ -248,6 +248,17 @@ extension ChatStore {
         return markers
     }
 
+    /// Count successful persisted markers for one session without materializing them.
+    func compactMarkerCount(sessionId: String) -> Int {
+        let sql = "SELECT COUNT(*) FROM compact_markers WHERE session_id = ?"
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return 0 }
+        sqlite3_bind_text(stmt, 1, (sessionId as NSString).utf8String, -1, nil)
+        guard sqlite3_step(stmt) == SQLITE_ROW else { return 0 }
+        return max(0, Int(sqlite3_column_int64(stmt, 0)))
+    }
+
     /// Return the second-most-recent compact marker (the one before the latest).
     func previousCompactMarker(sessionId: String) -> CompactMarker? {
         let sql = """

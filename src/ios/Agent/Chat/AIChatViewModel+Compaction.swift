@@ -996,6 +996,7 @@ extension AIChatViewModel {
         // Refresh cached marker to the next-most-recent one (or nil).
         let next = await ChatStore.shared.latestCompactMarker(sessionId: sessionId)
         self.cachedLatestMarker = next
+        self.sessionCompactionCount = await ChatStore.shared.compactMarkerCount(sessionId: sessionId)
 
         // Rebuild UI message list from DB to reflect the new (or absent)
         // marker. loadSession() re-runs Phase 2.5 restore against the
@@ -1399,6 +1400,7 @@ extension AIChatViewModel {
 
         // Phase B: update cache so effectiveAgentHistory() starts using the new summary immediately.
         self.cachedLatestMarker = marker
+        self.sessionCompactionCount = await ChatStore.shared.compactMarkerCount(sessionId: sessionId)
 
         // Phase B: do NOT mutate agentHistory. It stays full; summary is synthesized
         // at inference time via effectiveAgentHistory().

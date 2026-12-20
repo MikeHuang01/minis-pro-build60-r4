@@ -15,9 +15,10 @@ actually produced:
 
 This script rewrites, IN PLACE, the catalog entry whose current file name
 shares the same `aot_<short>_` prefix: its `file`, `buildId`, `package` and
-`apkSpec`. Rows NOT in the fragment are left alone — R10 ships them as
-"not built in", which the UI shows honestly (it never offers Fix/Restore for a
-module with no built-in image).
+`apkSpec`, and it rewrites the `AOJITImage.builtInImageFiles` set so the UI
+only lists the images actually linked into this build. Rows NOT in the
+fragment stay in the catalog as "not built in" reference data; the UI never
+offers Fix/Restore or claims Ready/Partial for a module with no built-in image.
 
 Usage:
     python3 scripts/r10_sync_aojit_catalog.py deps/aot/catalog_fragment.json [--dry-run]
@@ -59,6 +60,7 @@ def main():
     frag = json.load(open(args.fragment, encoding="utf-8"))
     src = open(VIEW, encoding="utf-8").read()
     changed, unmatched = 0, []
+    fragment_files = sorted({os.path.basename(e["file"]) for e in frag})
 
     for e in frag:
         short, _ver = split_file(os.path.basename(e["file"]))
@@ -90,13 +92,33 @@ def main():
             print(f"UPDATE aot_{short}: {os.path.basename(e['file'])} "
                   f"({e['build_id'][:8]}…) pkg {pkg} {ver}")
 
+    # [T-r11-aojit-bundled] The UI's built-in set must be exactly the recorded
+    # fragment. R10 left the catalog with 30+ historical rows and the screen
+    # treated an installed build-id match as "Ready" even when no image was
+    # linked; the user saw modules that are not in this build as available.
+    # Rewrite the whole set so a future recording also drops stale entries.
+    literal = ", ".join('"%s"' % f for f in fragment_files)
+    replacement = 'static let builtInImageFiles: Set<String> = [%s]' % literal
+    pattern = r'static let builtInImageFiles: Set<String> = \[[^\n]*\]'
+    if not re.search(pattern, src):
+        print("ERROR builtInImageFiles declaration not found in AOJITSettingsView.swift")
+        return 1
+    new_src = re.sub(pattern, lambda _m: replacement, src, count=1)
+    if new_src != src:
+        src = new_src
+        changed += 1
+        print("UPDATE builtInImageFiles: %d image(s) — %s"
+              % (len(fragment_files), ", ".join(fragment_files)))
+
     for u in unmatched:
         print(f"WARN unmatched: {u}")
     if args.dry_run:
         print(f"(dry run) {changed} catalog row(s) would change")
         return 0
     if changed:
-        open(VIEW, "w", encoding="utf-8").write(src)
+        # Keep LF on Windows too: text-mode default would turn the whole
+        # Swift file into CRLF and bury the real diff in line-ending noise.
+        open(VIEW, "w", encoding="utf-8", newline="\n").write(src)
         print(f"wrote {changed} updated catalog row(s) to {VIEW}")
     else:
         print("catalog already up to date")

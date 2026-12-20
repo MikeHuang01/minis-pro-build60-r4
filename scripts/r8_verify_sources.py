@@ -102,8 +102,11 @@ check("world/db snapshot is taken AFTER apk update (R6 regression guard)",
 check("no APKINDEX byte-hash equality gate remains",
       "indexes=$(sha256sum" not in script_code
       and 'sha256sum "$cache"/APKINDEX' not in script_code)
-check("simulate is offline after apk update",
-      'simulate() { apk add --simulate --cache-dir "$cache" --no-network' in script_code)
+check("planning simulate is online after apk update (apk-tools masks uncached packages under --no-network)",
+      'simulate() { apk add --simulate --cache-dir "$cache" --no-progress "$1" 2>&1; }' in script_code
+      and 'simulate() { apk add --simulate --cache-dir "$cache" --no-network' not in script_code)
+check("apk fetch stages the full graph into the private cache with --output",
+      'apk fetch --recursive --cache-dir "$cache" --output "$cache" --no-progress "$requested"' in script_code)
 check("download is re-simulated offline and compared by version + package set",
       'live_plan=$(apk add --simulate --cache-dir "$cache" --no-network' in script_code
       and '[ "$(info_version "$live_parsed")" = "$(info_version "$parsed")" ]' in script_code
@@ -115,10 +118,12 @@ check("same-series one-pass install remains and no candidate/case26 dead path re
 check("runtime image count is parsed from /proc/ish/jit",
       "var imageCount: Int?" in aojit and 'parts.first == "images:"' in aojit
       and "imageCount = count" in aojit)
-check("no-image builds explicitly deny acceleration and hide speed claims",
-      "This build has no AOJIT images; installing packages will not enable AOJIT acceleration." in aojit
-      and "if model.didRefresh, model.runtime.imageCount == 0" in aojit
-      and "if model.didRefresh, (model.runtime.imageCount ?? 0) > 0" in aojit)
+check("R11 always lists the built-in images and never presents unbuilt modules as available",
+      "static let builtInImageFiles: Set<String> = [" in aojit
+      and "var isBuiltIn: Bool { AOJITImage.builtInImageFiles.contains(build.file) }" in aojit
+      and "ForEach(builtInImages) { image in" in aojit
+      and "hasNoBuiltInImages" not in aojit and "toolsChecklist" not in aojit
+      and "if model.didRefresh, model.runtime.imageCount == 0" not in aojit)
 check("AOJIT install remains reachable when no images are linked",
       "model.fix(image)" in aojit)
 
@@ -204,6 +209,10 @@ new_keys = [
     "No AOJIT images in this build",
     "Checking AOJIT image availability…",
     "AOJIT image availability could not be read.",
+    # R11: built-in vs not-built-in AOJIT rows and the telemetry compaction count.
+    "Not built into this build",
+    "These modules have no image in this build. They keep using runtime JIT; installing them does not enable AOJIT for them.",
+    "compacted %d times",
 ]
 for key in new_keys:
     entry = catalog.get(key, {})

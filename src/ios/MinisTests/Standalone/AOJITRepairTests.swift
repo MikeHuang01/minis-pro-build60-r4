@@ -16,6 +16,11 @@ var failures = 0
 func check(_ label: String, _ ok: Bool) {
     if ok { print("PASS \(label)") } else { print("FAIL \(label)"); failures += 1 }
 }
+func between(_ text: String, _ start: String, _ end: String) -> String {
+    guard let s = text.range(of: start),
+          let e = text.range(of: end, range: s.upperBound..<text.endIndex) else { return "" }
+    return String(text[s.upperBound..<e.lowerBound])
+}
 
 let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("AOJITRepair-\(UUID().uuidString)")
 try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
@@ -34,98 +39,89 @@ root=$AOJIT_TEST_ROOT; world="$root/etc/apk/world"; db="$root/lib/apk/db/install
 state=$(cat "$AOJIT_TEST_MODE"); args="$*"
 package=${AOJIT_TEST_PACKAGE:-python3}; pinned=${AOJIT_TEST_PINNED:-3.12.15-r0}; version=${AOJIT_TEST_VERSION:-3.12.16-r0}
 dependency=${AOJIT_TEST_DEPENDENCY:-ca-certificates}; depVersion=${AOJIT_TEST_DEP_VERSION:-20241121-r0}
-cache_path() {
-  while [ $# -gt 0 ]; do
-    if [ "$1" = --cache-dir ]; then printf '%s' "$2"; return 0; fi
-    shift
+opt_value() {
+  want=$1; shift; prev=""
+  for item in "$@"; do
+    if [ "$prev" = "$want" ]; then printf '%s' "$item"; return 0; fi
+    prev=$item
   done
   return 1
 }
+cache=$(opt_value --cache-dir "$@" || true)
 printf '%s\n' "$args" >> "$AOJIT_TEST_CALLS"
 if [ "$1" = update ]; then
-  cache=""; while [ $# -gt 0 ]; do if [ "$1" = --cache-dir ]; then shift; cache=$1; fi; shift; done
   mkdir -p "$cache"; printf 'signed-index\n' > "$cache/APKINDEX.fake.tar.gz"
   printf '\n' >> "$db"
   exit 0
 fi
-# `apk fetch --recursive` populates a FLAT package cache (all .apk in one dir)
-# and, because of --recursive, brings every DEPENDENCY the plan needs too.
-# This models the real fix for 图4: the old `apk cache ... download` filled the
-# cache but not the dependency tree, so the offline `--no-network` pass failed
-# with "masked in: --no-network". state=nodeps keeps that old (wrong) behavior
-# so a regression to `apk cache download` fails loudly against the offline gate.
 if [ "$1" = fetch ]; then
-  shift; cache=""; while [ $# -gt 0 ]; do if [ "$1" = --cache-dir ]; then shift; cache=$1; fi; shift; done
-  mkdir -p "$cache"
-  printf 'signed-package\n' > "$cache/$package-$version.deadbeef.apk"
-  # --recursive always brings the dependency; state=nodeps omits it to model
-  # the old broken `apk cache download` so the offline gate proves the fix.
+  out=$(opt_value --output "$@" || true); [ -n "$out" ] || out=$(opt_value -o "$@" || true)
+  [ -n "$out" ] || out="."
+  mkdir -p "$out"
+  printf 'signed-package\n' > "$out/$package-$version.deadbeef.apk"
+  # --recursive brings the dependency unless state=nodeps (the old broken
+  # cache-download behavior, kept so the offline gate fails loudly on it).
   if [ "$state" != nodeps ]; then
-    printf 'signed-package\n' > "$cache/$dependency-$depVersion.deadbeef.apk"
+    printf 'signed-package\n' > "$out/$dependency-$depVersion.deadbeef.apk"
   fi
   if [ "$state" = index-change ]; then printf 'rewritten-index\n' > "$cache/APKINDEX.fake.tar.gz"; fi
-  if [ "$state" = plan-drift ]; then : > "$cache/PLAN-DRIFT"; fi
   if [ "$state" = world-drift ]; then printf 'concurrent=1\n' >> "$world"; fi
   if [ "$state" = db-drift ]; then printf '\nP:concurrent\nV:1.0-r0\n' >> "$db"; fi
-  printf 'downloaded\n' > "$cache/DOWNLOADED"
   exit 0
 fi
 if [ "$1" = info ]; then exit 0; fi
-if [ "$state" = unpinned ] && printf '%s' "$args" | grep -q -- "$package=$pinned"; then
-  printf 'ERROR: unable to select packages:\n  %s-%s:\n    not found in repository index\n' "$package" "$pinned"
-  exit 1
-fi
 if [ "$1" = add ]; then
   last_arg=""; for item do last_arg=$item; done
   if printf '%s' "$args" | grep -q -- '--simulate'; then
-    if [ "$state" = plan-drift ]; then
-      cache=$(cache_path "$@" || true)
-      if [ -f "$cache/DOWNLOADED" ]; then
-        printf '(1/1) Installing %s (3.12.17-r0)\nOK: 1 packages\n' "$package"; exit 0
-      fi
-    fi
     if [ "$state" = unpinned ] && [ "$last_arg" = "$package=$pinned" ]; then
-      printf 'ERROR: unable to select packages:\n  %s-%s:\n    not found in repository index\n' "$package" "$pinned"; exit 1
+      printf 'ERROR: unable to select packages:\n  %s-%s:\n    not found in repository index\n' "$package" "$pinned"
+      exit 1
     fi
     if [ "$last_arg" = "$package=$pinned" ]; then
-      printf 'ERROR: unable to select packages:\n  %s-%s:\n    breaks: world[%s=%s]\n' "$package" "$version" "$package" "$pinned"; exit 1
+      printf 'ERROR: unable to select packages:\n  %s-%s:\n    breaks: world[%s=%s]\n' "$package" "$version" "$package" "$pinned"
+      exit 1
     fi
-    # A missing dependency fails the OFFLINE simulate that runs AFTER the
-    # download step (real apk: "masked in: --no-network") — 图4. Before the
-    # download the index alone resolves the plan, so only fail once DOWNLOADED
-    # exists (i.e. the staging step has already run).
-    if [ "$state" = nodeps ]; then
-      c=$(cache_path "$@" || true)
-      if [ -f "$c/DOWNLOADED" ]; then
-        printf 'ERROR: unable to select packages:\n  %s (no such package):\n    required by: masked in: --no-network\n' "$dependency"; exit 1
+    # apk-tools 2.14 commit.c prints "masked in: --no-network" when a package
+    # is not in the cache: --no-network removes network repos from
+    # available_repos. A fresh private cache is empty before fetch, so an
+    # offline plan before fetch must fail (the R10 Python/Node error).
+    if printf '%s' "$args" | grep -q -- '--no-network'; then
+      missing=""
+      [ -f "$cache/$package-$version.deadbeef.apk" ] || missing="$package"
+      if [ "$state" = dependency ] || [ "$state" = nodeps ]; then
+        [ -f "$cache/$dependency-$depVersion.deadbeef.apk" ] || missing=${missing:-$dependency}
       fi
+      if [ -n "$missing" ]; then
+        printf 'ERROR: unable to select packages:\n  %s (no such package):\n    required by: masked in: --no-network\n' "$missing"
+        exit 1
+      fi
+    fi
+    if [ "$state" = plan-drift ] && [ -f "$cache/$package-$version.deadbeef.apk" ]; then
+      printf '(1/1) Installing %s (3.12.17-r0)\nOK: 1 packages\n' "$package"; exit 0
     fi
     if [ "$state" = dependency ]; then
       printf '(1/2) Installing %s (%s)\r\n(2/2) Installing %s (%s)\r\nOK: 2 packages\r\n' "$dependency" "$depVersion" "$package" "$version"; exit 0
     fi
     printf '(1/1) Installing %s (%s)\nOK: 1 packages\n' "$package" "$version"; exit 0
   fi
-  if [ "$last_arg" = "$package=$pinned" ]; then
-    printf 'ERROR: unable to select packages:\n  %s-%s:\n    breaks: world[%s=%s]\n' "$package" "$version" "$package" "$pinned"; exit 1
+  # The final transaction stays strictly offline. apk fetch only populates
+  # the private cache when given --output/-o; --cache-dir alone is not an
+  # output directory in apk-tools (app_fetch.c defaults to AT_FDCWD).
+  if printf '%s' "$args" | grep -q -- '--no-network'; then
+    test -f "$cache/$package-$version.deadbeef.apk" || { echo "ERROR: $package: masked in: --no-network" >&2; exit 3; }
+    if [ "$state" = dependency ]; then
+      test -f "$cache/$dependency-$depVersion.deadbeef.apk" || { echo "ERROR: $dependency: masked in: --no-network" >&2; exit 3; }
+    fi
+    if [ "$last_arg" = "$package=$pinned" ]; then
+      printf 'ERROR: unable to select packages:\n  %s-%s:\n    breaks: world[%s=%s]\n' "$package" "$version" "$package" "$pinned"; exit 1
+    fi
+    if [ "$state" = dependency ]; then printf '\nP:%s\nV:%s\n' "$dependency" "$depVersion" >> "$db"; fi
+    printf '\nP:%s\nV:%s\n' "$package" "$version" >> "$db"
+    printf '%s=%s\n' "$package" "$version" >> "$world"
+    if [ "$state" = dependency ]; then printf '(1/2) Installing %s (%s)\r\n(2/2) Installing %s (%s)\r\nOK: 2 packages\r\n' "$dependency" "$depVersion" "$package" "$version"; else printf '(1/1) Installing %s (%s)\nOK: 1 packages\n' "$package" "$version"; fi
+    exit 0
   fi
 fi
-case "$state:$args" in locked:*) printf '(1/1) Installing %s (%s)\nOK: 1 packages\n' "$package" "$version"; exit 0;; esac
-case "$args" in
-  *--no-network*)
-    cache=""; while [ $# -gt 0 ]; do if [ "$1" = --cache-dir ]; then shift; cache=$1; fi; shift; done
-    if ! printf '%s' "$args" | grep -q -- '--simulate'; then
-      test -f "$cache/$package-$version.deadbeef.apk" || exit 3
-      # The dependency is required only when the plan pulls one in. If the
-      # cache lacks it (the old `apk cache download` bug, state=nodeps), the
-      # real offline apk reports "masked in: --no-network"; model that as a
-      # nonzero exit so the fix (fetch --recursive) is proven by the tests.
-      if [ "$state" = dependency ]; then test -f "$cache/$dependency-$depVersion.deadbeef.apk" || exit 3; fi
-       if [ "$state" = dependency ]; then printf '\nP:%s\nV:%s\n' "$dependency" "$depVersion" >> "$db"; fi
-      printf '\nP:%s\nV:%s\n' "$package" "$version" >> "$db"
-      printf '%s=%s\n' "$package" "$version" >> "$world"
-    fi
-     if [ "$state" = dependency ]; then printf '(1/2) Installing %s (%s)\r\n(2/2) Installing %s (%s)\r\nOK: 2 packages\r\n' "$dependency" "$depVersion" "$package" "$version"; else printf '(1/1) Installing %s (%s)\nOK: 1 packages\n' "$package" "$version"; fi; exit 0;;
-esac
 printf '(1/1) Installing %s (%s)\nOK: 1 packages\n' "$package" "$version"
 """#
 func writeExecutable(_ name: String, _ content: String) throws {
@@ -160,6 +156,12 @@ func run(root: URL, state value: String, spec: String,
     env["AOJIT_TEST_DEP_VERSION"] = "20241121-r0"
     task.environment = env
     let pipe = Pipe(); task.standardOutput = pipe; task.standardError = pipe
+    // `apk fetch` without --output writes to the current directory (real
+    // apk-tools behavior). Keep that directory inside the scratch tree so a
+    // regression never litters the checkout and the private cache stays empty.
+    let runCWD = scratch.appendingPathComponent("cwd", isDirectory: true)
+    try FileManager.default.createDirectory(at: runCWD, withIntermediateDirectories: true)
+    task.currentDirectoryURL = runCWD
     try task.run(); let output = pipe.fileHandleForReading.readDataToEndOfFile(); task.waitUntilExit()
     return (task.terminationStatus, String(decoding: output, as: UTF8.self))
 }
@@ -332,26 +334,53 @@ check("same numeric major/minor accepts underscore patch-series updates and reje
        source.contains("match($0, /^[0-9]+\\.[0-9]+/)")
          && source.contains("case \"$version\" in \"$minor\".*|\"$minor\"_*|\"$minor\"-*)"))
 check("index byte equality is removed while final offline plan and world/database checks stay required",
-       script.contains("simulate() { apk add --simulate --cache-dir \"$cache\" --no-network")
+       script.contains("live_plan=$(apk add --simulate --cache-dir \"$cache\" --no-network --no-progress \"$requested\"")
+         && script.contains("apk add --cache-dir \"$cache\" --no-network --no-progress \"$requested\"")
          && script.contains("live_parsed") && script.contains("unchanged || exit 27")
          && !script.contains("indexes=") && !script.contains("index_fingerprint"))
-// [T-r10-aojit-offline] `apk cache download` never fetched the dependency graph,
-// so the offline `--no-network` simulate failed with "masked in: --no-network"
-// (图4). The fix stages the whole plan with `apk fetch --recursive`; the
-// regression test below (state=nodeps) fails if anyone reverts to `apk cache`.
-check("offline install stages the whole plan with apk fetch --recursive, not apk cache download",
-       script.contains("apk fetch --recursive --cache-dir \"$cache\"")
+// [T-r11-aojit-plan-online] apk-tools 2.14 `--no-network` masks every package
+// that is not in the cache yet (commit.c), and the private cache is empty
+// until fetch. Planning after `apk update` must therefore be online; only the
+// post-fetch live plan and the final install stay offline.
+check("plan discovery after apk update is online (no --no-network in simulate())",
+       script.contains("simulate() { apk add --simulate --cache-dir \"$cache\" --no-progress \"$1\" 2>&1; }")
+         && !script.contains("simulate() { apk add --simulate --cache-dir \"$cache\" --no-network"))
+// [T-r11-aojit-fetch-out] `apk fetch` writes to the CWD unless --output/-o is
+// given; --cache-dir is not an output directory (app_fetch.c). Stage the whole
+// dependency graph into the same private cache the offline steps read.
+check("offline install stages the whole plan with apk fetch --recursive --output to the private cache",
+       script.contains("apk fetch --recursive --cache-dir \"$cache\" --output \"$cache\" --no-progress \"$requested\"")
          && !script.contains("apk cache --cache-dir")
          && !script.contains("--add-dependencies"))
 check("runtime report parses image count and tracks a missing report",
        source.contains("var imageCount: Int?") && source.contains("var hasReport = false")
          && source.contains("parts.first == \"images:\"") && source.contains("imageCount = count")
          && source.contains("var didRefresh = false"))
-check("no-image state warns and hides speed/coverage claims while keeping Fix available",
-       view.contains("This build has no AOJIT images; installing packages will not enable AOJIT acceleration.")
-         && view.contains("if model.didRefresh, model.runtime.imageCount == 0")
-         && view.contains("(model.runtime.imageCount ?? 0) > 0")
-         && view.contains("No AOJIT images in this build") && view.contains("model.fix(image)"))
+// [T-r11-aojit-list] The R10 no-image card + plain tools checklist hid the
+// module list until the kernel was started. R11 always shows the module list.
+check("the R10 no-image card and tools checklist are removed from the section",
+       !view.contains("hasNoBuiltInImages") && !view.contains("toolsChecklist")
+         && !view.contains("noImagesCard") && !view.contains("installTool(")
+         && view.contains("ForEach(builtInImages) { image in")
+         && view.contains("notBuiltInFooter") && view.contains("model.fix(image)"))
+let builtInSetSource = between(source,
+                               "static let builtInImageFiles: Set<String> = [",
+                               "]")
+let builtInFiles = builtInSetSource.components(separatedBy: "\"").filter { $0.hasPrefix("aot_") }
+check("built-in set lists exactly the six linked core images",
+       builtInFiles.count == 6
+         && builtInFiles.contains { $0.hasPrefix("aot_musl_") }
+         && builtInFiles.contains { $0.hasPrefix("aot_busybox_") }
+         && builtInFiles.contains { $0.hasPrefix("aot_zlib_") }
+         && builtInFiles.contains { $0.hasPrefix("aot_python3_") }
+         && builtInFiles.contains { $0.hasPrefix("aot_nodejs_") }
+         && builtInFiles.contains { $0.hasPrefix("aot_sqlite_") })
+check("modules without a built-in image are not in the ready list or marked built in",
+       !builtInFiles.contains { $0.hasPrefix("aot_libcrypto_") }
+         && !builtInFiles.contains { $0.hasPrefix("aot_py_json_") }
+         && source.contains("var isBuiltIn: Bool { AOJITImage.builtInImageFiles.contains(build.file) }")
+         && view.contains("AOJITImage.catalog.filter(\\.isBuiltIn)")
+         && view.contains("AOJITImage.catalog.filter { !$0.isBuiltIn }"))
 check("installed package version reports additions-only replacement refusal",
       source.contains("case 21: self.fixError = AppLocalized(\"Already installed: \\(detail). No package was replaced or downgraded."))
 if failures > 0 { exit(1) }

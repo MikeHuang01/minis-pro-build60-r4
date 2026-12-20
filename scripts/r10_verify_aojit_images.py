@@ -22,12 +22,15 @@ Checks (each prints PASS/FAIL; any FAIL exits 1):
      jit_code_version (a bump means the images are stale);
   2. every ``deps/aot/aot_*.S`` header: abi == abi.txt, a 40-hex build-id, a
      module path, a family pattern and a unique symbol;
-  3. catalog consistency. R10 deliberately ships only the CORE images (default
-     6: musl busybox zlib python node sqlite) while ``AOJITImage.catalog``
-     still lists the full set, so a catalog row WITHOUT a built-in image is
-     normal ("not built into this build") and must NOT fail. What does fail is
-     a built-in image the catalog does not name (it would never be shown), or
-     a catalog build-id that disagrees with a built-in image of the same name.
+  3. catalog consistency. R11 ships only the CORE images (default 6: musl,
+     busybox, zlib, python, node, sqlite) while ``AOJITImage.catalog`` still
+     lists the full set, so a catalog row WITHOUT a built-in image is normal
+     ("not built into this build") and must NOT fail. The UI's
+     ``AOJITImage.builtInImageFiles`` set (written by the sync script from the
+     recorder fragment) must equal the linked image files exactly: a built-in
+     image that is not marked would never be shown, and a marked image that is
+     not linked would claim acceleration that does not exist. A catalog
+     build-id that disagrees with a built-in image of the same name also fails.
 
 Flags:
   --runtime-abi HEX    use HEX as the expected abi instead of abi.txt
@@ -128,6 +131,13 @@ def catalog_files():
     return set(re.findall(r"build:\s*AOJITBuild\(file:\s*\"(aot_[^\"]+\.S)\"", read(VIEW)))
 
 
+def catalog_built_in_files():
+    """Image files the UI will actually list as built into this build."""
+    text = read(VIEW)
+    m = re.search(r"static let builtInImageFiles: Set<String> = \[(.*?)\]", text, re.S)
+    return set(re.findall(r'"(aot_[^"]+\.S)"', m.group(1))) if m else set()
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -189,7 +199,9 @@ def main():
     # 3. catalog consistency (one-directional: built-in => named).
     cat = catalog_files()
     present = {os.path.basename(p) for p in files}
-    unlisted = sorted(present - cat)
+    marked = catalog_built_in_files()
+    unlisted = sorted(present - marked)
+    falsely_marked = sorted(marked - present)
     not_built_in = sorted(cat - present)
     # A catalog row whose image is not built in is EXPECTED in R10 (core-only
     # recording). Say so, but do not fail: the UI shows those as "not built in".
@@ -199,8 +211,10 @@ def main():
                  + (" …" if len(not_built_in) > 6 else "")))
     # A built-in image the catalog does not name is a real inconsistency: it
     # registers with the runtime but never appears on the AOJIT screen.
-    chk("every built-in .S is named in AOJITImage.catalog (unlisted: %s)"
+    chk("every linked .S is marked in AOJITImage.builtInImageFiles (unlisted: %s)"
         % (unlisted or "none"), not unlisted)
+    chk("every marked built-in image is actually linked (stale marks: %s)"
+        % (falsely_marked or "none"), not falsely_marked)
 
     # Catalog build-ids must agree with a built-in image of the same file name,
     # so the screen never claims a stale recorded build for a present image.

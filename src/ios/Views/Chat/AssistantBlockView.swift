@@ -2737,16 +2737,20 @@ struct ThinkingLevelSheetView: View {
     }
 
     private func thinkingRow(level: ThinkingLevel, isSelected: Bool) -> some View {
-        // [T-thinking-sheet-native-icons] Native SF Symbol throughout. The
-        // unselected rows use regular weight and secondary gray so the list
-        // reads like a stock settings sheet; only the selected tier becomes
-        // darker and semibold. The blue checkmark stays the state accent.
+        // [T-r11-thinking-icon] Every row draws the same bulb-with-sparkle
+        // `ThinkingIcon` asset as the composer control (user feedback: the
+        // plain SF Symbol `lightbulb` from R10 was not the wanted icon). The
+        // native inset-grouped list, regular/secondary unselected rows,
+        // semibold/primary selected row and blue checkmark all stay as R10.
         return Button {
             onSelect(level)
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: CompatSymbol.resolve("lightbulb"))
-                    .font(.system(size: 16, weight: .regular))
+                Image("ThinkingIcon")
+                    .renderingMode(.template)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 16, height: 16)
                     .foregroundColor(isSelected ? .primary : .secondary)
                     .frame(width: 20, alignment: .center)
                     .accessibilityHidden(true)

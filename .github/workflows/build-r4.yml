@@ -641,57 +641,44 @@ jobs:
 
           Source: ${{ github.sha }}
 
-          Tenth-round fixes and features for the 2026-12-20 third device report.
+          Eleventh-round fixes for the 2026-12-20 device feedback and the returned JIT stress report.
 
-          - Thinking intensity: native SF Symbol lightbulb retained; unselected
-            rows are regular weight and secondary gray, only the selected row
-            is semibold and primary with the blue checkmark.
-          - Model Optimization: duplicate rows for the same model id are
-            collapsed into one. Swipe left removes a row from this list (the
-            model stays in LLM Providers and its override is cleared so it
-            follows the global default). 'Add Existing Model' restores
-            configured DeepSeek/Claude models from a sheet.
-          - Failed step retry: the refresh button now asks for confirmation and
-            uses an append-only AI retry. The complete history (including the
-            failed step and anything after it) stays intact; the model receives
-            the step name and failure reason and produces a new attempt. The
-            explicit long-press 'Re-run From Here' still performs its labelled
-            destructive rewind.
-          - Scheduled Tasks: new Tools switch (default on) and 'All Scheduled
-            Tasks' manager with pause/resume, delete, run now and cancel
-            running. Turning the switch off pauses existing jobs without
-            deleting them, hides the chat-list clock entry and removes
-            minis-scheduled from the tool schema, prompt, CLI bridge and docs.
-            This is the in-process task manager; the Shortcuts wake automation
-            is not added in this round.
-          - JIT memory: code region ceiling raised from 120 MB to 256 MB with
-            far-branch trampolines; default 192 MB (existing valid 16..112
-            choices are kept). Settings shows real used/capacity/full state
-            parsed from libish, explains that a full region falls back to the
-            gadget engine for new blocks, and that a size change needs a Minis
-            restart.
-          - AOJIT: a macOS recording workflow records core images with the
-            exact R10 runtime ABI (JIT_CODE_VERSION 11) and the release build
-            links them into the app; images are tied to the runtime and tool
-            builds, not downloaded at runtime. The offline package installer
-            now uses apk fetch --recursive so dependencies are present in the
-            cache (fixes the 'masked in: --no-network' error). The AOJIT screen
-            separates built-in images from tool packages and shows a single
-            honest explanation when no image is built in.
-          - Settings responsiveness: SettingsSheet now logs body-build and
-            tap-to-appear phase timings; the permission page no longer repeats
-            its already-completed synchronous device probe on every appear.
-            Some present latency may be SwiftUI/scheduling wait, so real-device
-            timing remains the acceptance criterion.
+          - AOJIT screen: entering RootFS Management now shows the module list
+            directly. The R10 no-image explanation card and the plain install
+            checklist are removed. Only the six images actually compiled into
+            this build are listed as built in: musl, BusyBox, zlib, Python
+            3.12.16, Node.js 22.23.5 and SQLite 3.48.0. Modules without a
+            built-in image are separated below and never show Ready, Partial,
+            coverage, Fix or Restore; they keep using runtime JIT.
+          - AOJIT package install: fixed the masked in: --no-network failure.
+            Plan discovery after apk update is online again, and apk fetch
+            --recursive --output now stages the whole dependency graph in the
+            private cache. The offline simulate and the final apk add still run
+            with --no-network, additions-only world/database checks and the
+            existing backup and rollback verification. Python and Node install
+            still need real-device confirmation.
+          - Thinking intensity: picker rows use the same bulb-with-sparkle
+            ThinkingIcon asset as the composer control; the native inset
+            grouped list and the R10 weight and color rules stay.
+          - Composer telemetry: total tokens use the database cylinder icon and
+            a tok unit. Context occupancy is a dynamic progress ring with the
+            percent beside it, and the ring shows how many compactions this
+            session has persisted.
+
+          JIT stress report: overall unavailable. The returned report confirms
+          the runtime capacity is 256 MB, abi c7e70f43 and images: 6 in use,
+          but the guest had no Python, Node, dpkg-deb, zip or MinisDev, so no
+          S1-S5 workload ran and the report is not a pass. Install Python and
+          Node from the fixed AOJIT page, then rerun the stress plan.
 
           Not included in this build: network routing/proxy/Tailscale/local
-          discovery, web search, and the skill description/trigger hint (this
-          version does not enforce the 300/50 character limits).
+          discovery, web search, and the skill description/trigger hint.
+          R10 scheduled tasks, model optimization, appended retry, JIT settings
+          and the earlier rounds remain included.
 
-          R8/R9 fixes remain included. Device behavior, including performance,
-          JIT route availability, AOJIT coverage and package availability,
-          depends on the local environment. CI and static checks are not a
-          substitute for on-device acceptance.
+          CI and static checks are not a substitute for on-device acceptance.
+          Device behavior, AOJIT coverage and package availability depend on
+          the local environment.
 
           Packages:
           - MinisPro-unsigned.ipa — unsigned, for sideload signers / TrollStore.

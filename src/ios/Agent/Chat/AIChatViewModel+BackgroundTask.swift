@@ -1083,6 +1083,7 @@ extension AIChatViewModel {
         toolSnapshots.removeAll()
         errorMessage = nil
         cachedLatestMarker = nil
+        sessionCompactionCount = 0
         toolLoopDetector.reset()
 
         if let sessionId {

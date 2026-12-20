@@ -1350,6 +1350,9 @@ final class AIChatViewModel: ObservableObject, SpeechControlling {
     /// 前被取消/失败、会话重新加载或从未在本 VM 上运行）——遥测条据此省略
     /// “首Token”段，绝不打印 0.0 之类伪造值。
     @Published private(set) var sessionFirstTokenLatency: TimeInterval?
+    /// Successful, currently persisted compact markers in this session.
+    // Internal setter: session-scoped lifecycle updates live in split VM files.
+    @Published var sessionCompactionCount: Int = 0
 
     /// [T-ios-composer-telemetry-ttft] 新一轮用户请求开始、会话重新加载或
     /// VM 改绑到另一会话时调用：立即清除上一轮读数，避免新请求等待期间
@@ -1542,6 +1545,7 @@ final class AIChatViewModel: ObservableObject, SpeechControlling {
             // （nil → 新 id）是同一轮请求的延续，保留正在测量/已测到的值。
             if let oldValue, oldValue != sessionId {
                 resetFirstTokenLatency()
+                sessionCompactionCount = 0
             }
         }
     }

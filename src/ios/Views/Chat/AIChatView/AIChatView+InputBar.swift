@@ -579,7 +579,8 @@ extension AIChatView {
             outputTokensPerSecond: vm.sessionOutputTokensPerSecond,
             // [T-ios-composer-telemetry-ttft] Same rule: nil / invalid stays
             // absent instead of becoming "0ms".
-            firstTokenLatency: vm.sessionFirstTokenLatency
+            firstTokenLatency: vm.sessionFirstTokenLatency,
+            compactionCount: vm.sessionCompactionCount
         )
     }
 }

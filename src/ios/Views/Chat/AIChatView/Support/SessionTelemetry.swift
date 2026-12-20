@@ -94,6 +94,8 @@ struct SessionTelemetry: Equatable {
     let cacheWriteTokens: Int
     /// Context-window occupancy, or nil when either side is unknown.
     let context: Context?
+    /// Number of successfully persisted compaction markers for this session.
+    let compactionCount: Int
     /// Cumulative output tokens per second of streaming, or nil when this
     /// session has not streamed anything yet (no duration, or no output).
     /// Deliberately optional: a fabricated "0 tok/s" would look like a stalled
@@ -122,10 +124,11 @@ struct SessionTelemetry: Equatable {
         return Double(cacheReadTokens) / Double(billableInputTokens) * 100
     }
 
-    /// Nothing worth a strip: no tokens moved and no context report.
+    /// Nothing worth a strip: no tokens, context, measured speed/latency, or
+    /// persisted compaction markers.
     var isEmpty: Bool {
         totalTokens == 0 && context == nil && outputTokensPerSecond == nil
-            && firstTokenLatency == nil
+            && firstTokenLatency == nil && compactionCount == 0
     }
 
     /// Builds a reading for `sessionId`, or nil when there is nothing honest to
@@ -142,7 +145,8 @@ struct SessionTelemetry: Equatable {
                      usedContext: Int,
                      window: Int,
                      outputTokensPerSecond: Double? = nil,
-                     firstTokenLatency: TimeInterval? = nil) -> SessionTelemetry? {
+                     firstTokenLatency: TimeInterval? = nil,
+                     compactionCount: Int = 0) -> SessionTelemetry? {
         guard let sessionId, !sessionId.isEmpty else { return nil }
         // Negative counters can only come from a corrupt reload; clamp rather
         // than let them subtract from a total.
@@ -167,6 +171,7 @@ struct SessionTelemetry: Equatable {
             context: (usedContext > 0 && window > 0)
                 ? Context(usedTokens: usedContext, windowTokens: window)
                 : nil,
+            compactionCount: max(0, compactionCount),
             outputTokensPerSecond: speed,
             firstTokenLatency: firstToken
         )
