@@ -8,7 +8,7 @@ enum WebSearchSettings {
     static let overridePrefix = "webSearch.adapterOverride."
     private static let keychainInstance = "web-search-global"
     private static let keychainAccount = "web-search-api-key"
-    static let isConfigured: Bool {
+    static var isConfigured: Bool {
         provider != .none && !(apiKey).isEmpty
     }
     static var provider: Provider {
