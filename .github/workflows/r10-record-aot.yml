@@ -56,6 +56,7 @@ jobs:
     timeout-minutes: 60
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      PATH: /opt/homebrew/opt/llvm/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
       # Bump the vN suffix to force a re-record after changing workloads/scripts.
       AOT_CACHE_VERSION: v1
     steps:
@@ -80,7 +81,7 @@ jobs:
       - name: Install toolchain
         if: steps.cache-images.outputs.cache-hit != 'true'
         run: |
-          brew install ninja meson libarchive pkg-config || true
+          brew install ninja llvm lld meson libarchive pkg-config || true
           # Homebrew Python is PEP 668 externally managed; the recorder is a
           # short-lived GitHub runner, so allow this one build dependency.
           python3 -m pip install --quiet --break-system-packages tqdm
