@@ -635,40 +635,57 @@ jobs:
 
           Source: ${{ github.sha }}
 
-          Ninth-round fixes for the 2026-12-20 second device report.
+          Tenth-round fixes and features for the 2026-12-20 third device report.
 
-          - Settings and Runtime Environment: the seven runtime destinations
-            are no longer constructed in the Tools List. Each row opens an
-            independent sheet that builds its view only after the tap.
-            Marketplace attaches its stores only on appearance, and Git and
-            package detail links are lazy.
-          - Sidebar / Settings stalls: the ordinary home list renders a bounded
-            100-row window with an explicit Show More row (search, selection
-            and all backing records remain whole). The grouping memo no longer
-            allocates a 4,700-element key array on every pass, and running ids
-            are no longer written back into @State from inside the List body.
-          - Background: AVSpeechSynthesizer is created only when Preview is
-            tapped; location and voice-catalog refreshes are deferred until
-            after the first frame; the 100+ voice Picker rows are built only
-            after that frame. The row now opens its own sheet.
-          - Backup and Restore: destination details open in a dedicated sheet
-            with Done and capture the tapped value; only the initially selected
-            tab is mounted, so the hidden Restore form no longer starts work on
-            entry; the package scan is one root task after first paint.
-          - About: aligned to the official centered Minis layout (version,
-            build date, real channel, environment line, official description,
-            blue-disc link icons). The contributor credit is removed; App Store
-            is shown only when an App Store receipt exists.
-          - Chat: the bottom telemetry strip is a single compact row of icons
-            and values; VoiceOver keeps the full localized sentence.
+          - Thinking intensity: native SF Symbol lightbulb retained; unselected
+            rows are regular weight and secondary gray, only the selected row
+            is semibold and primary with the blue checkmark.
+          - Model Optimization: duplicate rows for the same model id are
+            collapsed into one. Swipe left removes a row from this list (the
+            model stays in LLM Providers and its override is cleared so it
+            follows the global default). "Add Existing Model" restores
+            configured DeepSeek/Claude models from a sheet.
+          - Failed step retry: the refresh button now asks for confirmation and
+            uses an append-only AI retry. The complete history (including the
+            failed step and anything after it) stays intact; the model receives
+            the step name and failure reason and produces a new attempt. The
+            explicit long-press "Re-run From Here" still performs its labelled
+            destructive rewind.
+          - Scheduled Tasks: new Tools switch (default on) and "All Scheduled
+            Tasks" manager with pause/resume, delete, run now and cancel
+            running. Turning the switch off pauses existing jobs without
+            deleting them, hides the chat-list clock entry and removes
+            minis-scheduled from the tool schema, prompt, CLI bridge and docs.
+            This is the in-process task manager; the Shortcuts wake automation
+            is not added in this round.
+          - JIT memory: code region ceiling raised from 120 MB to 256 MB with
+            far-branch trampolines; default 192 MB (existing valid 16..112
+            choices are kept). Settings shows real used/capacity/full state
+            parsed from libish, explains that a full region falls back to the
+            gadget engine for new blocks, and that a size change needs a Minis
+            restart.
+          - AOJIT: a macOS recording workflow records core images with the
+            exact R10 runtime ABI (JIT_CODE_VERSION 11) and the release build
+            links them into the app; images are tied to the runtime and tool
+            builds, not downloaded at runtime. The offline package installer
+            now uses apk fetch --recursive so dependencies are present in the
+            cache (fixes the "masked in: --no-network" error). The AOJIT screen
+            separates built-in images from tool packages and shows a single
+            honest explanation when no image is built in.
+          - Settings responsiveness: SettingsSheet now logs body-build and
+            tap-to-appear phase timings; the permission page no longer repeats
+            its already-completed synchronous device probe on every appear.
+            Some present latency may be SwiftUI/scheduling wait, so real-device
+            timing remains the acceptance criterion.
 
-          R8 fixes remain included: Marketplace manual paging, AOJIT package
-          repair and honest no-image warning, RootFS first-entry install,
-          MinisDev layout, JIT code-region wiring and First Token telemetry.
+          Not included in this build: network routing/proxy/Tailscale/local
+          discovery, web search, and the skill description/trigger hint (this
+          version does not enforce the 300/50 character limits).
 
-          Device behavior, including performance, JIT route availability and
-          package availability, depends on the local environment. CI and
-          static checks are not a substitute for on-device acceptance.
+          R8/R9 fixes remain included. Device behavior, including performance,
+          JIT route availability, AOJIT coverage and package availability,
+          depends on the local environment. CI and static checks are not a
+          substitute for on-device acceptance.
 
           Packages:
           - MinisPro-unsigned.ipa — unsigned, for sideload signers / TrollStore.

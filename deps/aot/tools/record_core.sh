@@ -96,7 +96,7 @@ python3 -c 'import tqdm' 2>/dev/null || fail "python3 -m pip install tqdm (gen.p
 # emit images that do not link against the new jit.c.
 grep -q "far_stub" "$ISH/tools/jit_aot/gen.py" \
     || fail "deps/ish/tools/jit_aot/gen.py is stale (no far_stub): update deps/ish (jit.c/jit.h/gen.py) first"
-mkdir -p "$OUT"
+mkdir -p "$OUT" "$WORK"
 
 step "🔧 recorder: CLI ish from deps/ish $(git -C "$ISH" rev-parse --short HEAD 2>/dev/null || echo '?')"
 if [ ! -f "$REC/build.ninja" ]; then
