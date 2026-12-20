@@ -423,7 +423,7 @@ struct ToolsSettingsView: View {
     }
 
     private func runtimeDestinationRow(_ destination: RuntimeEnvironmentDestination,
-                                       title: String,
+                                       title: LocalizedStringKey,
                                        symbol: String) -> some View {
         Button {
             runtimeDestination = destination
