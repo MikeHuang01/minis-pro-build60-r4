@@ -34,7 +34,7 @@ check("search results keep their existing per-folder page behavior and bypass gl
       && grouping.contains("if searchResultsActive {\n                let page = Self.searchFolderPage"))
 check("selection/search source data is not truncated by the renderer",
       grouping.contains("guard !searchResultsActive, !isSelecting else { return fullGroups }")
-      && grouping.contains("let groups = groupedSessionIDs(displaySessions)"))
+      && list.contains("let groups = groupedSessionIDs(displaySessions)"))
 check("render window preserves group order and emits hidden count",
       grouping.contains("output[i].ids = Array(all.prefix(shown))")
       && grouping.contains("output[lastRenderableGroup].hiddenSidebarCount = totalHidden"))
