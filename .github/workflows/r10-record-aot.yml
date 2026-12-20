@@ -87,13 +87,20 @@ jobs:
           meson --version; ninja --version
           python3 -c 'import tqdm; print("tqdm", tqdm.__version__)'
 
+      - name: Normalise script modes
+        if: steps.cache-images.outputs.cache-hit != 'true'
+        run: |
+          find deps scripts -type f \( -name '*.sh' -o -name 'configure' -o -name 'config.guess' \
+            -o -name 'config.sub' -o -name 'depcomp' -o -name 'install-sh' -o -name 'missing' \
+            -o -name 'ltmain.sh' -o -name 'compile' \) -exec chmod +x {} + 2>/dev/null || true
+
       # The bundled fakefs rootfs is deps/resources, which is gitignored. Build
       # it here if it is missing (this also builds the host-side fakefsify).
       - name: Ensure bundled Alpine rootfs
         if: steps.cache-images.outputs.cache-hit != 'true'
         run: |
           if [ ! -f deps/resources/alpine-rootfs.zip ]; then
-            ./deps/prepare_alpine_rootfs.sh
+            bash deps/prepare_alpine_rootfs.sh
           fi
           unzip -l deps/resources/alpine-rootfs.zip | tail -3
 
