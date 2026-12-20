@@ -230,19 +230,26 @@ let missingDB = try String(contentsOf: missingRoot.appendingPathComponent("lib/a
 check("missing exact repo version installs the same-series build directly",
        missingCode == 0
          && missingOutput.contains("AOJIT-COMPATIBLE python3=3.12.16-r0")
-         && missingOutput.contains("AOJIT-FALLBACK-USED")
+         // The pure-name fetch brings the same-series build, so the strict
+         // offline plan matches and the safe path succeeds without fallback.
+         && !missingOutput.contains("AOJIT-FALLBACK-USED")
          && missingOutput.contains("AOJIT-INSTALLED python3=3.12.16-r0")
          && missingDB.contains("P:python3\nV:3.12.16-r0"))
 
 let exactRoot = try freshRoot("exact-root")
 let (exactCode, exactOutput) = try run(root: exactRoot, state: "normal", spec: "python3=3.12.16-r0")
 let exactCalls = try String(contentsOf: callLog, encoding: .utf8)
+let exactFetchCalls = exactCalls.split(separator: "\n").map(String.init).filter { $0.hasPrefix("fetch --recursive") }
+// The call log also contains planning/offline simulate calls that legitimately
+// pin name=version. Only the FETCH call must use the plain package name.
 check("exact available version uses safe offline path with pure-name fetch and no fallback",
       exactCode == 0 && !exactOutput.contains("AOJIT-FALLBACK-USED")
         && exactOutput.contains("AOJIT-INSTALLED python3=3.12.16-r0")
-        && exactCalls.contains("fetch --recursive --cache-dir")
-        && exactCalls.contains("--no-progress python3")
-        && !exactCalls.contains("--no-progress python3=3.12.16-r0"))
+        && exactFetchCalls.count == 1
+        && exactFetchCalls[0].contains("fetch --recursive --cache-dir")
+        && exactFetchCalls[0].contains("--output ")
+        && exactFetchCalls[0].hasSuffix("--no-progress python3")
+        && !exactFetchCalls[0].hasSuffix("--no-progress python3=3.12.16-r0"))
 
 print("▶️ Constraint, dependency and concurrent-change protection")
 let installedRoot = try freshRoot("installed-root")
