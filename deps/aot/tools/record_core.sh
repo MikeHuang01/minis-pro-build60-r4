@@ -113,7 +113,16 @@ R="$WORK/rec-A"; ROOT="$R/alpine-rootfs"
 rm -rf "$R"; mkdir -p "$R"
 unzip -q "$ROOTZIP" -d "$R" || fail "unzip rootfs"
 g() { "$I" -f "$ROOT" /bin/sh -c "$1" 2>&1 | { grep -v '^NETDIAG' || true; }; }
-ABI_REC=$(ISH_JIT_PIC=1 "$I" -f "$ROOT" /bin/sh -c 'grep -o "abi [0-9a-f]*" /proc/ish/jit' 2>/dev/null | awk '{print $2}')
+# Diagnostic probes: a silent SIGSEGV here used to look like a failed command
+# substitution. Keep the rc and the tail of both plain and PIC starts in the
+# log; the recorder is the same binary the app's libish comes from.
+echo "== probe plain CLI =="
+"$I" -f "$ROOT" /bin/sh -c 'echo plain-ok' > "$WORK/probe-plain.log" 2>&1 || echo "plain rc=$?" >> "$WORK/probe-plain.log"
+tail -20 "$WORK/probe-plain.log"
+echo "== probe PIC CLI =="
+ISH_JIT_PIC=1 "$I" -f "$ROOT" /bin/sh -c 'echo pic-ok' > "$WORK/probe-pic.log" 2>&1 || echo "pic rc=$?" >> "$WORK/probe-pic.log"
+tail -20 "$WORK/probe-pic.log"
+ABI_REC=$(ISH_JIT_PIC=1 "$I" -f "$ROOT" /bin/sh -c 'grep -o "abi [0-9a-f]*" /proc/ish/jit' 2>&1 | tee "$WORK/probe-abi.log" | awk '{print $2}')
 [ -n "$ABI_REC" ] || fail "could not read the recorder's abi from /proc/ish/jit"
 CODEVER=$(sed -n 's/^#define JIT_CODE_VERSION \([0-9][0-9]*\).*/\1/p' "$ISH/asbestos/guest-arm64/jit.c")
 g 'echo nameserver 223.5.5.5 > /etc/resolv.conf; apk update >/dev/null 2>&1; true' || true
