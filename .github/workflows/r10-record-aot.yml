@@ -81,7 +81,9 @@ jobs:
         if: steps.cache-images.outputs.cache-hit != 'true'
         run: |
           brew install ninja meson libarchive pkg-config || true
-          python3 -m pip install --quiet tqdm
+          # Homebrew Python is PEP 668 externally managed; the recorder is a
+          # short-lived GitHub runner, so allow this one build dependency.
+          python3 -m pip install --quiet --break-system-packages tqdm
           meson --version; ninja --version
           python3 -c 'import tqdm; print("tqdm", tqdm.__version__)'
 
