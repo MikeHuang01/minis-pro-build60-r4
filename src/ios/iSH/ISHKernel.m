@@ -88,6 +88,7 @@ static NSString *const AOJITEnabledDefaultsKey = @"aojitEnabled";
 #import "ScheduledOffload.h"
 #import "BrowserUseOffload.h"
 #import "DebugOffload.h"
+#import "BonjourOffload.h"
 
 NSNotificationName const ISHProcessExitedNotification = @"ISHProcessExited";
 NSNotificationName const ISHTerminalOutputNotification = @"ISHTerminalOutput";
