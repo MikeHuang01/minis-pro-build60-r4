@@ -33,6 +33,7 @@ on:
     paths:
       - '.github/workflows/r10-record-aot.yml'
       - 'deps/aot/tools/record_core.sh'
+      - 'deps/ish/kernel/**'
       - 'deps/ish/asbestos/guest-arm64/jit.c'
       - 'deps/ish/tools/jit_aot/gen.py'
   workflow_dispatch:
