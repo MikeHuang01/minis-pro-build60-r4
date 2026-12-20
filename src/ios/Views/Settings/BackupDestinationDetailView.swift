@@ -28,7 +28,11 @@ struct BackupDestinationDetailView: View {
     @State private var testResult: String?
     @State private var testOK = false
     @State private var packages: [RcloneTransfer.RemotePackage] = []
-    @State private var isLoadingPackages = false
+    /// Starts TRUE: the listing is kicked off by the root `.compatTask` below,
+    /// which runs after the first frame. Until it reports back, the "Backups
+    /// Stored Here" section must read as loading — not briefly claim there are
+    /// no backups before the scan has even asked.
+    @State private var isLoadingPackages = true
     /// Live copy of the remote, so edits are reflected without leaving.
     @State private var edited: RcloneRemoteStore.Remote?
     @State private var showRename = false
@@ -57,7 +61,10 @@ struct BackupDestinationDetailView: View {
     /// loading while the bookmark activates / directory enumerates, and a
     /// non-nil note when the folder has no usable URL so "unavailable" is not
     /// mistaken for "empty".
-    @State private var isLoadingFolderPackages = false
+    /// Same as `isLoadingPackages`: loading is the first-paint state for a
+    /// folder destination too. The scan is asynchronous and starts only after
+    /// the static rows (Source / Can save backups / Added) have rendered.
+    @State private var isLoadingFolderPackages = true
     @State private var folderUnavailableText: String?
 
     var body: some View {
@@ -156,6 +163,50 @@ struct BackupDestinationDetailView: View {
                 },
                 secondaryButton: .cancel(Text(AppLocalized("Cancel")))
             )
+        }
+        // [T-backup-detail-first-frame] ONE scan owner, attached to the Form
+        // itself with an id that only depends on `target` (a `let`).
+        //
+        // The kickoff used to hang off `.compatTask` on the Section built by
+        // remoteSections/folderSections. Those builders are re-entered every
+        // time the scan writes its own state (`isLoading…`, `packages`,
+        // `folderUnavailableText`), and the task sat in the middle of the
+        // content it was mutating. Here the modifier is outside the `Form`'s
+        // builder, so the id stays put across those redraws and the scan runs
+        // exactly once per target. Nothing in `body` reads the disk or talks to
+        // rclone: the rows paint from `target` alone, and `loadInitialPackages`
+        // below yields once before starting any work.
+        .compatTask(id: scanKey) { await loadInitialPackages() }
+    }
+
+    /// Identity of the single package scan this detail owns. Derived only from
+    /// `target`, so state written by the scan cannot restart it.
+    private var scanKey: String {
+        switch target {
+        case .remote(let r): return "remote:" + r.name
+        case .folder(let f): return "folder:" + f.id.uuidString
+        }
+    }
+
+    /// Starts the package listing for this destination.
+    ///
+    /// Only ever called from the root `.compatTask(id:)` above — never from
+    /// `body` and never from an `onAppear`. `body` merely selects between a
+    /// loading row and the already-loaded result, so the first frame with the
+    /// static configuration rows never waits on Keychain reads, rclone's
+    /// config sync, bookmark activation, or a directory enumeration. The
+    /// `yield` gives that first frame a chance to commit before the async work
+    /// begins; both branches then suspend before doing anything expensive
+    /// (`loadPackages` hands the rclone call to a detached task,
+    /// `loadFolderPackages` awaits `BackupDestinations.scanPackages`, which
+    /// joins bookmark activation and enumerates on a detached task).
+    private func loadInitialPackages() async {
+        await Task.yield()
+        switch target {
+        case .remote(let r):
+            await loadPackages(r)
+        case .folder(let f):
+            await loadFolderPackages(f)
         }
     }
 
@@ -422,7 +473,6 @@ struct BackupDestinationDetailView: View {
                 Text(AppLocalized("Swipe a backup left to delete it. Deleted backup files cannot be recovered."))
             }
         }
-        .compatTask { await loadPackages(r) }
     }
 
     private func rename(_ r: RcloneRemoteStore.Remote) {
@@ -509,7 +559,6 @@ struct BackupDestinationDetailView: View {
                 Text(AppLocalized("Swipe a backup left to delete it. Deleted backup files cannot be recovered."))
             }
         }
-        .compatTask(id: f.id) { await loadFolderPackages(f) }
     }
 
     // MARK: - Actions

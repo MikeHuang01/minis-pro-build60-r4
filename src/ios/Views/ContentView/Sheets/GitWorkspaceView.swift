@@ -326,7 +326,9 @@ struct GitWorkspaceView: View {
     private var content: some View {
         List {
             Section(header: Text(AppLocalized("Credentials"))) {
-                NavigationLink(destination: GitHubTokenView(onChange: { model.refreshTokenState() })) {
+                NavigationLink {
+                    GitHubTokenView(onChange: { model.refreshTokenState() })
+                } label: {
                     HStack {
                         Label(AppLocalized("GitHub Token"), systemImage: CompatSymbol.resolve("key.fill"))
                         Spacer()
@@ -351,15 +353,20 @@ struct GitWorkspaceView: View {
                     }
                 } else {
                     ForEach(model.repos) { repo in
-                        NavigationLink(destination: GitRepositoryDetailView(repo: repo)) {
+                        CompatValueNavigationLink(value: repo,
+                                                   destination: { GitRepositoryDetailView(repo: repo) },
+                                                   label: {
                             GitRepoRow(repo: repo)
-                        }
+                        })
                     }
                 }
             }
         }
         .compatInsetGroupedList()
         .navigationTitle(AppLocalized("Git Workspace"))
+        .compatNavigationDestination(for: GitWorkspaceRepo.self) { repo in
+            GitRepositoryDetailView(repo: repo)
+        }
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 if embedsNavigation {
@@ -429,7 +436,9 @@ struct GitStatusEntry: Identifiable, Hashable {
 @MainActor
 final class GitRepositoryModel: ObservableObject {
     let repo: GitWorkspaceRepo
-    @Published var gitInstalled = GitWorkspaceDisk.isGitInstalled
+    /// The old initializer read the rootfs path synchronously. The first probe
+    /// now runs from refresh(), after this detail is actually presented.
+    @Published var gitInstalled = false
     @Published var branch: String?
     @Published var status: [GitStatusEntry] = []
     @Published var commits: [String] = []
@@ -664,7 +673,9 @@ struct GitRepositoryDetailView: View {
                     .foregroundColor(.secondary)
             } else {
                 ForEach(model.status) { entry in
-                    NavigationLink(destination: GitFileDiffView(repo: repo, entry: entry)) {
+                    NavigationLink {
+                        GitFileDiffView(repo: repo, entry: entry)
+                    } label: {
                         HStack(spacing: 8) {
                             Text(entry.code)
                                 .font(.system(.caption, design: .monospaced))

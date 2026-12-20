@@ -54,7 +54,7 @@ check(toolSheet.contains("DetailCodeCard(text: outputText)")
 
 // [T-tool-doc-contrast] The classic "Minis Pro 电脑" document/output card used a
 // hardcoded near-black background in BOTH schemes, so light mode drew black
-// text on it. Pin the adaptive surface/text and the r2 About page contract.
+// text on it. Pin the adaptive surface/text and official About page contract.
 let colors = try source("Views/Chat/AIChatView/Support/ChatColors.swift")
 let textCard = (toolSheet.components(separatedBy: "private struct ComputerTextCardStyle: ViewModifier {").last ?? "")
     .components(separatedBy: "// MARK: - Numbered diff").first ?? ""
@@ -68,12 +68,27 @@ check(colors.contains("static let documentCardBg = Color(UIColor.secondarySystem
       && colors.contains("static let documentCardText = Color(UIColor.label)"),
       "document card palette uses adaptive system colours for light and dark")
 let about = try source("Views/Settings/AboutView.swift")
-check(about.contains("Text(AppLocalized(\"Modified by MikeHuang01\"))"),
-      "About credits the second editor MikeHuang01")
-check(about.contains("Text(\"Built \\(buildDate)\")") && about.contains("Text(environmentLine)")
+check(about.contains("Text(AppLocalized(\"Minis\"))")
+      && about.contains(".frame(maxWidth: .infinity, alignment: .center)"),
+      "About has the centered Minis title and hero layout")
+check(about.contains("AppLocalized(\"Version %@\")")
+      && about.contains("AppLocalized(\"Built %@\")")
+      && about.contains("AppLocalized(\"Channel: %@\")")
+      && about.contains("Text(environmentLine)"),
+      "About shows localized version, build, channel and environment metadata")
+check(about.contains("AppLocalized(\"Minis is your fully local, fully private on-device Agent.\")")
+      && !about.contains("Minis Pro is Your Fully Local")
+      && !about.contains("Modified by MikeHuang01")
       && !about.contains("contributorTitle"),
-      "About keeps the build date + environment lines and has no contributor card back")
-check(about.contains("SettingsRowIcon(symbol: \"link.circle.fill\", classic: true)")
-      && about.contains("Image(systemName: CompatSymbol.resolve(\"exclamationmark.circle.fill\"))"),
-      "About link rows use the bare r2 icons, matching the original layout")
+      "About uses the official description and removes contributor branding")
+check(about.contains("App Store") && about.contains("deviceEnvironment.info.isTrollStore")
+      && about.contains("SideLoad") && about.contains("appStoreReceiptURL"),
+      "About reports App Store only for a receipt, otherwise TrollStore or SideLoad")
+check(about.contains("AppLocalized(\"GitHub Repository\")")
+      && about.contains("AppLocalized(\"Report an Issue\")")
+      && about.contains("SettingsRowIcon(symbol: \"link\", color: .blue)")
+      && about.contains("SettingsRowIcon(symbol: \"exclamationmark\", color: .blue)")
+      && about.contains("arrow.up.right.square")
+      && !about.contains("classic: true"),
+      "About keeps both official links with blue disc icons and external-link arrows")
 print("SummaryCopyTests passed")

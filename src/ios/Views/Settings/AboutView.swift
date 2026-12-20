@@ -2,6 +2,8 @@ import SwiftUI
 import UIKit
 
 struct AboutView: View {
+    @ObservedObject private var deviceEnvironment = DeviceEnvironmentObserver.shared
+
     private let appVersion: String = {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
@@ -69,8 +71,7 @@ struct AboutView: View {
     }()
 
 
-    /// App icon, flush left: the version block below reads as one header group
-    /// instead of a centred hero image.
+    /// The official About page uses a centred app icon above its metadata.
     private var appIconView: some View {
         Group {
             if let icon = UIImage(named: "AppIcon60x60") ?? UIImage(named: "AppIcon") {
@@ -82,64 +83,64 @@ struct AboutView: View {
                     .foregroundColor(.secondary)
             }
         }
-        .frame(width: 80, height: 80)
-        .clipShape(RoundedRectangle(cornerRadius: 18))
+        .frame(width: 92, height: 92)
+        .clipShape(RoundedRectangle(cornerRadius: 21))
         .overlay(
-            RoundedRectangle(cornerRadius: 18)
+            RoundedRectangle(cornerRadius: 21)
                 .stroke(Color(UIColor.separator), lineWidth: 0.5)
         )
+        .shadow(color: .black.opacity(0.08), radius: 5, x: 0, y: 2)
+    }
+
+    /// Only a genuine App Store receipt identifies an App Store installation.
+    /// Other installs are labelled from the environment probe, never guessed
+    /// from the bundle identifier or signature appearance.
+    private var distributionChannel: String {
+        if let receiptURL = Bundle.main.appStoreReceiptURL,
+           FileManager.default.fileExists(atPath: receiptURL.path) {
+            return AppLocalized("App Store")
+        }
+        return deviceEnvironment.info.isTrollStore
+            ? AppLocalized("TrollStore")
+            : AppLocalized("SideLoad")
     }
 
     var body: some View {
         List {
-            // MARK: - Project Info
             Section {
-                VStack(alignment: .leading, spacing: 12) {
-                    // Icon alone, flush left: the official layout has a single
-                    // header image, not a pair.
-                    HStack(alignment: .center, spacing: 12) {
-                        appIconView
-                        Spacer(minLength: 0)
-                    }
+                VStack(alignment: .center, spacing: 8) {
+                    appIconView
+                        .padding(.bottom, 8)
 
-                    Divider()
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(AppLocalized("Minis Pro"))
-                            .font(.title3.bold())
-                        Text("Version \(appVersion)")
-                            .font(.subheadline)
-                            .foregroundColor(.secondary)
-                        // 二改作者署名: one quiet caption line under the version,
-                        // not a contributor card. Localized through the catalog
-                        // like every other About string.
-                        Text(AppLocalized("Modified by MikeHuang01"))
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                        Text("Built \(buildDate)")
-                            .font(.caption)
-                            .foregroundColor(Color(UIColor.tertiaryLabel))
-                            // Selectable so it can be copied into a bug report.
-                            .compatTextSelection(.enabled)
-                        // [T-env-diagnostic-line] Sits with the build date because
-                        // it answers the same question — "what exactly is running?"
-                        // — and gets copied into the same bug reports.
-                        Text(environmentLine)
-                            .font(.caption)
-                            .foregroundColor(Color(UIColor.tertiaryLabel))
-                            .compatTextSelection(.enabled)
-                        Text(AppLocalized("Minis Pro is Your Fully Local, Fully Private On-Device Agent."))
-                            .font(.subheadline)
-                            .foregroundColor(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                    Text(AppLocalized("Minis"))
+                        .font(.title2.bold())
+                        .foregroundColor(Color(UIColor.label))
+                    Text(String(format: AppLocalized("Version %@"), appVersion))
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                    Text(String(format: AppLocalized("Built %@"), buildDate))
+                        .font(.caption)
+                        .foregroundColor(Color(UIColor.tertiaryLabel))
+                        .compatTextSelection(.enabled)
+                    Text(String(format: AppLocalized("Channel: %@"), distributionChannel))
+                        .font(.caption)
+                        .foregroundColor(Color(UIColor.tertiaryLabel))
+                    Text(environmentLine)
+                        .font(.caption)
+                        .foregroundColor(Color(UIColor.tertiaryLabel))
+                        .compatTextSelection(.enabled)
+                    Text(AppLocalized("Minis is your fully local, fully private on-device Agent."))
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 8)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .center)
                 .padding(.vertical, 8)
                 .listRowBackground(Color.clear)
             }
 
-            // MARK: - Links
             Section(header: Text(LKey("Links"))) {
                 Link(destination: URL(string: "https://github.com/OpenMinis")!) {
                     Label {
@@ -152,9 +153,7 @@ struct AboutView: View {
                                 .foregroundColor(.secondary)
                         }
                     } icon: {
-                        // r2 (build 60) About page: the GitHub row keeps the
-                        // bare system symbol instead of a tinted disc.
-                        SettingsRowIcon(symbol: "link.circle.fill", classic: true)
+                        SettingsRowIcon(symbol: "link", color: .blue)
                     }
                 }
                 Link(destination: URL(string: "https://github.com/OpenMinis/OpenMinis/issues")!) {
@@ -168,8 +167,7 @@ struct AboutView: View {
                                 .foregroundColor(.secondary)
                         }
                     } icon: {
-                        // r2 (build 60): this row's icon is a bare SF Symbol.
-                        Image(systemName: CompatSymbol.resolve("exclamationmark.circle.fill"))
+                        SettingsRowIcon(symbol: "exclamationmark", color: .blue)
                     }
                 }
             }

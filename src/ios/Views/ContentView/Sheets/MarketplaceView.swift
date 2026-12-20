@@ -26,6 +26,35 @@
 //
 
 import SwiftUI
+import Combine
+
+/// Holds references without touching either singleton in a View initializer.
+/// Once a Marketplace screen is actually shown, it attaches to the stores and
+/// forwards their change notifications so the installed marks remain live.
+@MainActor
+private final class MarketplaceStoreObserver: ObservableObject {
+    @Published private(set) var mcp: MCPStore?
+    @Published private(set) var skills: SkillStore?
+    private var cancellables: Set<AnyCancellable> = []
+
+    func loadMCP() {
+        guard mcp == nil else { return }
+        let store = MCPStore.shared
+        mcp = store
+        cancellables.insert(store.objectWillChange.sink { [weak self] _ in
+            Task { @MainActor [weak self] in self?.objectWillChange.send() }
+        })
+    }
+
+    func loadSkills() {
+        guard skills == nil else { return }
+        let store = SkillStore.shared
+        skills = store
+        cancellables.insert(store.objectWillChange.sink { [weak self] _ in
+            Task { @MainActor [weak self] in self?.objectWillChange.send() }
+        })
+    }
+}
 
 // MARK: - Networking  // [T-marketplace]
 
@@ -854,8 +883,9 @@ struct MarketplaceView: View {
     @State private var tab: Tab = .mcp
     @StateObject private var mcpModel = MarketplaceMCPModel()
     @StateObject private var skillsModel = MarketplaceSkillsModel()
-    @ObservedObject private var mcpStore = MCPStore.shared
-    @ObservedObject private var skillStore = SkillStore.shared
+    // Singleton initialization opens SQLite, migrates and scans skill files.
+    // This observer itself is cheap; its stores attach only in onAppear.
+    @StateObject private var stores = MarketplaceStoreObserver()
 
     init() {}
 
@@ -891,8 +921,10 @@ struct MarketplaceView: View {
             }
         }
         .onAppear {
-            mcpStore.load()
-            skillStore.reload()
+            stores.loadMCP()
+            stores.loadSkills()
+            if let mcpStore = stores.mcp { mcpStore.load() }
+            if let skillStore = stores.skills { skillStore.reload() }
             if tab == .mcp { mcpModel.loadIfNeeded() } else { skillsModel.loadIfNeeded() }
         }
         .onChange(of: tab) { newTab in
@@ -935,7 +967,7 @@ struct MarketplaceView: View {
                             MarketplaceMCPDetailView(server: server)
                         } label: {
                             MarketplaceMCPRow(server: server,
-                                              installed: server.isInstalled(in: mcpStore.servers))
+                                              installed: server.isInstalled(in: stores.mcp?.servers ?? []))
                         }
                     }
                     if mcpModel.nextCursor != nil {
@@ -1018,7 +1050,7 @@ struct MarketplaceView: View {
                             MarketplaceSkillDetailView(item: item)
                         } label: {
                             MarketplaceSkillRow(item: item,
-                                                installed: skillStore.skills.contains { $0.id == item.slug })
+                                                installed: stores.skills?.skills.contains { $0.id == item.slug } ?? false)
                         }
                     }
                 }
@@ -1205,7 +1237,7 @@ private struct MarketplaceSkillRow: View {
 struct MarketplaceMCPDetailView: View {
     let server: MarketplaceMCPServer
 
-    @ObservedObject private var store = MCPStore.shared
+    @StateObject private var stores = MarketplaceStoreObserver()
     @State private var serverID: String
     @State private var optionIndex: Int = 0
     /// Input values keyed "<option key>|<input name>".
@@ -1237,7 +1269,7 @@ struct MarketplaceMCPDetailView: View {
 
     private var trimmedID: String { MarketplaceText.trimmed(serverID) }
 
-    private var idTaken: Bool { store.servers.contains { $0.id == trimmedID } }
+    private var idTaken: Bool { stores.mcp?.servers.contains { $0.id == trimmedID } ?? false }
 
     private func binding(for key: String) -> Binding<String> {
         Binding(get: { values[key] ?? "" }, set: { values[key] = $0 })
@@ -1297,6 +1329,7 @@ struct MarketplaceMCPDetailView: View {
         .compatInsetGroupedList()
         .navigationTitle(Text(verbatim: server.displayTitle))
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear { stores.loadMCP() }
         .compatAlert(AppLocalized("Replace Existing Server?"),
                      isPresented: $showReplace,
                      message: AppLocalized("“\(trimmedID)” is already configured. Its settings will be overwritten.")) {
@@ -1327,7 +1360,7 @@ struct MarketplaceMCPDetailView: View {
                 HStack(spacing: 6) {
                     Text(server.displayTitle)
                         .font(.headline)
-                    if server.isInstalled(in: store.servers) { MarketplaceInstalledMark() }
+                if server.isInstalled(in: stores.mcp?.servers ?? []) { MarketplaceInstalledMark() }
                 }
                 Text(server.name)
                     .font(.system(.caption, design: .monospaced))
@@ -1456,6 +1489,7 @@ struct MarketplaceMCPDetailView: View {
             // First launch downloads the package; give it longer than the 60s default.
             config.startupTimeoutSeconds = 180
         }
+        guard let store = stores.mcp else { return }
         store.add(config)
         showInstalled = true
     }
@@ -1466,7 +1500,7 @@ struct MarketplaceMCPDetailView: View {
 struct MarketplaceSkillDetailView: View {
     let item: MarketplaceSkillItem
 
-    @ObservedObject private var store = SkillStore.shared
+    @StateObject private var stores = MarketplaceStoreObserver()
     @State private var isInstalling = false
     @State private var showReplace = false
     @State private var showInstalled = false
@@ -1475,7 +1509,7 @@ struct MarketplaceSkillDetailView: View {
 
     private static let previewLimit = 4000
 
-    private var isInstalled: Bool { store.skills.contains { $0.id == item.slug } }
+    private var isInstalled: Bool { stores.skills?.skills.contains { $0.id == item.slug } ?? false }
 
     var body: some View {
         List {
@@ -1538,6 +1572,7 @@ struct MarketplaceSkillDetailView: View {
         .compatInsetGroupedList()
         .navigationTitle(Text(verbatim: item.name))
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear { stores.loadSkills() }
         .compatAlert(AppLocalized("Replace Installed Skill?"),
                      isPresented: $showReplace,
                      message: AppLocalized("“\(item.name)” is already installed. Its SKILL.md will be replaced with this version.")) {

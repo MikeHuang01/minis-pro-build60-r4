@@ -13,6 +13,10 @@ let root = URL(fileURLWithPath: #filePath)
 func source(_ path: String) -> String {
     (try? String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)) ?? ""
 }
+func between(_ text: String, _ start: String, _ end: String) -> String {
+    guard let a = text.range(of: start), let b = text.range(of: end, range: a.upperBound..<text.endIndex) else { return "" }
+    return String(text[a.lowerBound..<b.lowerBound])
+}
 var failures = 0
 func check(_ label: String, _ value: Bool) {
     print(value ? "PASS \(label)" : "FAIL \(label)")
@@ -54,21 +58,25 @@ check("the visible control toggles the existing master preference",
 //   2. a hidden, `swipeEditDestination`-driven link — still a programmatic push
 //      that drew nothing in the row, so on a real device it read as dead.
 //
-// The row is now a plain VISIBLE `NavigationLink { … } label: { … }`: the
-// `NavigationStack` resolves it natively, the tap target is the row the user
-// actually sees, and there is exactly one destination — so neither the blank
-// extra row nor the collapsing-to-nothing white page can happen. The subpage
-// renders its own "Loading…" state for the voice section, so navigation never
-// depends on the catalog; the prefetch itself is unchanged and still starts
-// from this page.
+// R9: the device still froze after R8 made it a visible NavigationLink. The
+// remaining first-frame work lived in the destination itself (AVSpeechSynthesizer
+// init, synchronous locationd refresh, 100+ Picker rows). The row is now a
+// Button that presents the subpage in an independent sheet; its destination
+// view is constructed only after the tap, and the subpage defers that work
+// until after its first frame. The voice prefetch still starts here but after
+// the appearance pass.
 check("Permissions prefetches the voice catalog without gating navigation on it",
       permissions.contains("voiceCatalog.prefetchIfNeeded()")
       && !permissions.contains("pendingBackgroundNavigation")
       && !permissions.contains("NavigationLink(isActive"))
-check("the Background row is a VISIBLE NavigationLink to the enhanced subpage",
-      permissions.contains("NavigationLink {")
+check("the Background row is a Button that opens the enhanced subpage in a lazy sheet",
+      permissions.contains("Button {")
+      && permissions.contains("isBackgroundSheetPresented = true")
+      && permissions.contains(".sheet(isPresented: $isBackgroundSheetPresented)")
+      && permissions.contains("CompatNavigationStack {")
       && permissions.components(separatedBy: "EnhancedBackgroundSettingsView()").count - 1 == 1
-      && !permissions.contains("NavigationLink(destination:"))
+      && !permissions.contains("NavigationLink {")
+      && !permissions.contains("NavigationLink("))
 check("no hidden programmatic-push plumbing survives on the Background row",
       !permissions.contains("swipeEditDestination")
       && !permissions.contains("backgroundPage"))
@@ -77,25 +85,37 @@ check("the Background row cannot render an empty/hidden target or a blank extra 
       && !permissions.contains(".frame(width: 0, height: 0)")
       && !permissions.contains(".opacity(0)")
       && !permissions.contains(".hidden()"))
-check("the Background row does not draw a second chevron over the native one",
-      !permissions.contains("chevron.right"))
+check("the Button row draws exactly one manual disclosure chevron",
+      permissions.components(separatedBy: "chevron.right").count - 1 == 1)
 check("the Background row restores the original r2 bare icon",
       permissions.contains("SettingsRowIcon(symbol: \"location.circle.fill\", classic: true)")
       && !permissions.contains("settingsIconChrome(Color(UIColor.systemIndigo)"))
 
-// [T-backup-destination-white-screen] Ninth device pass: "储存目的地 → 已保存目的地"
-// still went all-white. The push had been the round-7 hidden, state-driven
-// link, whose destination re-looked-up `RcloneRemoteStore.remotes` /
-// `BackupDestinations.eligibleFolders` — both DYNAMIC filters — so a single
-// miss yielded an `EmptyView` and a real, title-less white screen. The rows
-// are now visible `NavigationLink`s that capture the destination VALUE in the
-// link itself, with the enable/disable `Toggle` as a SIBLING of the link (never
-// inside its label) so the switch keeps its own tap target and cannot navigate.
+// [T-backup-destination-white-screen] R8's visible NavigationLink still went
+// white on the iOS 16 device. R9 presents the destination detail in its own
+// sheet: a Button captures the destination VALUE into `destinationDetail`, the
+// detail view exists only inside the sheet closure, and the Toggle remains a
+// SIBLING of the button. No view-destination push is nested inside the typed
+// Settings NavigationStack anymore.
 let backup = source("Views/Settings/BackupSettingsView.swift")
-check("Backup server rows push a visible NavigationLink to the destination value",
-      backup.contains("BackupDestinationDetailView(target: .remote("))
-check("Backup folder rows push a visible NavigationLink to the destination value",
-      backup.contains("BackupDestinationDetailView(target: .folder("))
+let backupDestinations = between(backup,
+                                 "private var destinationSection: some View {",
+                                 "private func destinationBinding(for folder:")
+check("Backup destination rows are Buttons that capture the tapped value",
+      backupDestinations.contains("destinationDetail = .remote(r)")
+      && backupDestinations.contains("destinationDetail = .folder(folder)")
+      && backupDestinations.contains(".buttonStyle(.plain)"))
+check("Backup detail views are constructed only inside the sheet closure",
+      backup.contains(".sheet(item: $destinationDetail) { detail in")
+      && backup.contains("BackupDestinationDetailView(target: .remote(r))")
+      && backup.contains("BackupDestinationDetailView(target: .folder(folder))")
+      && !backupDestinations.contains("BackupDestinationDetailView"))
+check("Backup destination sheet has its own navigation stack and Done buttons",
+      backup.contains("CompatNavigationStack {")
+      && backup.contains("Button(AppLocalized(\"Done\")) { destinationDetail = nil }"))
+check("Backup destination rows do not rely on NavigationLink push anymore",
+      !backupDestinations.contains("NavigationLink {")
+      && !backupDestinations.contains("NavigationLink("))
 check("Backup uses no eager NavigationLink(destination:)",
       !backup.contains("NavigationLink(destination:"))
 check("no id-then-relookup / hidden-push state survives on the Backup rows",

@@ -91,6 +91,10 @@ struct BackupSettingsView: View {
     /// Set when a just-picked destination fails its writability probe.
     @State private var destinationWarning: String?
     @State private var showAddDestination = false
+    /// [T-backup-destination-white-screen] Destination whose detail sheet is
+    /// open. The destination is captured as a VALUE when its row is tapped, so
+    /// the sheet never has to search a dynamic list again to know what to show.
+    @State private var destinationDetail: DestinationDetail?
     @ObservedObject private var history = BackupHistory.shared
     @ObservedObject private var runController = BackupRunController.shared
     @ObservedObject private var transfer = BackupTransferStatus.shared
@@ -493,6 +497,56 @@ struct BackupSettingsView: View {
             // time this screen appears (and after a relaunch).
             RcloneRemoteStore.syncToRclone()
         }
+        // [T-backup-destination-white-screen] Destination details are presented
+        // as their OWN sheet, with their own CompatNavigationStack, instead of
+        // being pushed onto the Settings navigation stack from a row that also
+        // owns a Toggle.
+        //
+        // Why a sheet:
+        //   * The settings stack is `NavigationStack(path:)` driven by a typed
+        //     `[SettingsDestination]` path, and this page is already a pushed
+        //     destination inside it. A view-destination link created inside
+        //     that pushed page is not part of the typed path; on the iOS 16
+        //     device it produced a blank pushed screen whose title fell back to
+        //     the previous page ("Backup & Restore") and which had no rows at
+        //     all — while the very same destination opened correctly from the
+        //     add-destination sheet, which has its own CompatNavigationStack.
+        //     Presenting our own sheet removes that dependency completely.
+        //   * The tap target is a plain Button that is a SIBLING of the Toggle.
+        //     It only sets `destinationDetail`; a touch on the switch cannot
+        //     open the detail, and a touch on the row body cannot flip the
+        //     switch.
+        //   * BackupDestinationDetailView is constructed only inside this
+        //     sheet's content closure, i.e. when the sheet is actually
+        //     presented. Drawing the destination list builds the rows and
+        //     their Button labels — never the detail view, so the detail's
+        //     package scan cannot be started by this page's body.
+        //   * The sheet carries its own Done button (top trailing) so leaving
+        //     the detail does not depend on the outer navigation bar.
+        .sheet(item: $destinationDetail) { detail in
+            CompatNavigationStack {
+                switch detail {
+                case .remote(let r):
+                    BackupDestinationDetailView(target: .remote(r)) {
+                        remotes = RcloneRemoteStore.remotes
+                    }
+                    .toolbar {
+                        ToolbarItem(placement: .compatTopBarTrailing) {
+                            Button(AppLocalized("Done")) { destinationDetail = nil }
+                        }
+                    }
+                case .folder(let folder):
+                    BackupDestinationDetailView(target: .folder(folder)) {
+                        destinationIds = BackupDestinations.selectedIds
+                    }
+                    .toolbar {
+                        ToolbarItem(placement: .compatTopBarTrailing) {
+                            Button(AppLocalized("Done")) { destinationDetail = nil }
+                        }
+                    }
+                }
+            }
+        }
         .sheet(isPresented: $showAddDestination) {
             BackupDestinationPicker {
                 destinationIds = BackupDestinations.selectedIds
@@ -753,6 +807,24 @@ struct BackupSettingsView: View {
 
     // MARK: - Destinations (§6.2 path 2)
 
+    /// Which destination's detail sheet is open.
+    ///
+    /// The payload is the destination VALUE itself, captured at tap time — not
+    /// an id that a presentation closure looks up again. Each row is built from
+    /// the same `remotes` / `eligible` snapshot it displays, so what opens is
+    /// always exactly the row that was tapped.
+    private enum DestinationDetail: Identifiable {
+        case remote(RcloneRemoteStore.Remote)
+        case folder(MountedFolderEntry)
+
+        var id: String {
+            switch self {
+            case .remote(let r): return "remote:" + r.name
+            case .folder(let f): return "folder:" + f.id.uuidString
+            }
+        }
+    }
+
     /// Lets the user send every backup to one or more mounted folders.
     ///
     /// No networking lives behind this: an SMB / AFP / WebDAV / cloud folder
@@ -778,13 +850,14 @@ struct BackupSettingsView: View {
                 // chevron needs to mean that is the trailing edge, and the
                 // switch already owns it.
                 //
+                // [T-backup-destination-white-screen] The row body is a Button
+                // that opens the detail as a sheet (see `destinationDetail`),
+                // never a push inside the Settings navigation stack. `r` is
+                // this row's own value, so the sheet receives the destination
+                // that was actually tapped.
                 HStack(spacing: 12) {
-                    // iOS 16 的 NavigationStack 直接承载可见目标；目标值
-                    // 在点击时由闭包捕获，避免动态列表重算时丢失路径。
-                    NavigationLink {
-                        BackupDestinationDetailView(target: .remote(r)) {
-                            remotes = RcloneRemoteStore.remotes
-                        }
+                    Button {
+                        destinationDetail = .remote(r)
                     } label: {
                         HStack(spacing: 12) {
                             Image(systemName: CompatSymbol.resolve(RcloneBackendCatalog.backend(for: r.backend)?.icon
@@ -794,18 +867,25 @@ struct BackupSettingsView: View {
                                 .frame(width: 28, height: 28)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(r.name)
+                                    .foregroundColor(.primary)
                                 Text("\(r.backend.uppercased()) · /\(r.path)")
                                     .font(.caption)
                                     .foregroundColor(.secondary)
                             }
+                            // Fills the flexible width so the whole left side
+                            // of the row — text, icon, trailing gap — is the
+                            // detail button's tap target.
+                            Spacer(minLength: 8)
                         }
+                        .contentShape(Rectangle())
                     }
-                    // The link takes the flexible space and the switch keeps the
-                    // trailing edge. Same shape as the session Memory rows
-                    // (`SessionMemoryView`): a sibling NavigationLink + Toggle,
-                    // never a Toggle nested inside the link's label — so tapping
-                    // the switch can only flip the switch and cannot push the
-                    // detail screen.
+                    .buttonStyle(.plain)
+                    // The button takes the flexible space and the switch keeps
+                    // the trailing edge. Same shape as the session Memory rows
+                    // (`SessionMemoryView`): a sibling row action + Toggle,
+                    // never a Toggle nested inside the button's label — so
+                    // tapping the switch can only flip the switch and tapping
+                    // the row body can only open the detail sheet.
                     .frame(maxWidth: .infinity, alignment: .leading)
                     Toggle(AppLocalized(""), isOn: Binding(
                         get: { r.enabled },
@@ -844,12 +924,12 @@ struct BackupSettingsView: View {
                 // lists read as one screen rather than two styles.
                 ForEach(eligible) { folder in
                     HStack(spacing: 12) {
-                        // 文件夹同样使用可见 NavigationLink；Toggle 独立在
-                        // 链接外，点击开关不会触发导航。
-                        NavigationLink {
-                            BackupDestinationDetailView(target: .folder(folder)) {
-                                destinationIds = BackupDestinations.selectedIds
-                            }
+                        // [T-backup-destination-white-screen] Same Button +
+                        // sheet shape as the server rows above: the folder is
+                        // captured as a value at tap time and the switch stays
+                        // a sibling, outside the button.
+                        Button {
+                            destinationDetail = .folder(folder)
                         } label: {
                             HStack(spacing: 12) {
                                 Image(systemName: CompatSymbol.resolve("folder.fill"))
@@ -858,15 +938,20 @@ struct BackupSettingsView: View {
                                     .frame(width: 28, height: 28)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(folder.name)
+                                        .foregroundColor(.primary)
                                     Text(folder.sourceDisplayName)
                                         .font(.caption)
                                         .foregroundColor(.secondary)
                                 }
+                                Spacer(minLength: 8)
                             }
+                            .contentShape(Rectangle())
                         }
-                        // Same sibling layout as the server rows above: the link
-                        // flexes, the switch owns the trailing edge, and the
-                        // switch is outside the link so it cannot navigate.
+                        .buttonStyle(.plain)
+                        // Same sibling layout as the server rows above: the
+                        // detail button flexes, the switch owns the trailing
+                        // edge, and the switch is outside the button so it
+                        // cannot open the detail.
                         .frame(maxWidth: .infinity, alignment: .leading)
                         Toggle(AppLocalized(""), isOn: destinationBinding(for: folder))
                             .labelsHidden()

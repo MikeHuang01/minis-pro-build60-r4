@@ -19,7 +19,7 @@
 //   [6] the first-token latency is a measurement, not a default: nil / 0 /
 //       negative / non-finite values omit the segment; a real value formats as
 //       "820ms" under a second and "1.2s" from one second up, and sits after
-//       Output; narrow layouts wrap into two rows instead of truncating it.
+//       Output; narrow layouts keep it on the same compact, scaled row.
 //   [7] first-token event classification + clock: only real output events
 //       (non-empty text/thinking/tool-input/reasoning deltas, streamActivity)
 //       mark the instant; metadata never does; first mark wins across retries;
@@ -105,14 +105,15 @@ func latencyLabel(_ seconds: Double) -> String {
     return String(format: "%.1fs", seconds)
 }
 
-/// Mirror the segment list of SessionTelemetryBar: Tokens, optional Cache,
-/// optional Context, optional Output, optional First Token — in that order.
+/// Mirror SessionTelemetryBar's compact icon/value segments by semantic id:
+/// Tokens, optional Cache, optional Context, optional Output, optional First
+/// Token — in that order. The visual bar omits these long textual labels.
 func barParts(_ r: Reading) -> [String] {
-    var parts = ["Tokens \(compact(r.total))"]
-    if let hit = r.cacheHitPercent { parts.append("Cache \(String(format: "%.0f%%", hit))") }
-    if let pct = r.percent { parts.append("Context \(pct)%") }
-    if let speed = r.outputSpeed { parts.append("Output \(String(format: "%.1f tok/s", speed))") }
-    if let ttft = r.firstToken { parts.append("First Token \(latencyLabel(ttft))") }
+    var parts = ["number \(compact(r.total))"]
+    if let hit = r.cacheHitPercent { parts.append("cache \(String(format: "%.0f%%", hit))") }
+    if let pct = r.percent { parts.append("context \(pct)%") }
+    if let speed = r.outputSpeed { parts.append("speedometer \(String(format: "%.1f tok/s", speed))") }
+    if let ttft = r.firstToken { parts.append("timer \(latencyLabel(ttft))") }
     return parts
 }
 
@@ -216,10 +217,11 @@ check("the speed uses the same figure and unit as the usage sheet",
       && source("Views/Chat/AIChatView/Sheets/TokenUsageSheet.swift")
             .contains("String(format: \"%.1f tok/s\", speed)"))
 check("the dashboard is centred, not pinned to the leading edge",
-      bar.contains("Spacer(minLength: 0)\n            dashboard\n            Spacer(minLength: 0)"))
-check("a narrow phone scales the whole strip instead of truncating a figure",
-      bar.contains("var text = Text(verbatim: \"\")")
-      && bar.contains(".minimumScaleFactor(0.8)"))
+       bar.contains("Spacer(minLength: 0)\n            dashboard\n            Spacer(minLength: 0)"))
+check("the dashboard stays one line and scales instead of wrapping",
+       bar.contains(".lineLimit(1)")
+       && bar.contains(".minimumScaleFactor(0.7)")
+       && bar.contains(".fixedSize(horizontal: false, vertical: true)"))
 check("output speed is omitted, not faked, while nothing has streamed",
       bar.contains("if let speed = telemetry.outputTokensPerSecond {"))
 check("the strip carries one VoiceOver sentence, not loose fragments",
@@ -242,16 +244,11 @@ check("the strip reads the measured first-token latency from the view model",
 check("a missing first-token value omits the whole segment",
       bar.contains("if let firstToken = telemetry.firstTokenLatency {"))
 check("the strip formats the latency with the shared helper",
-      bar.contains("LKey(\"First Token\")")
-      && bar.contains("SessionTelemetry.latency(firstToken)"))
-check("narrow screens wrap into two rows instead of truncating the fifth segment",
-      bar.contains("if #available(iOS 16.0, *) {")
-      && bar.contains("ViewThatFits(in: .horizontal) {")
-      && bar.contains("fixedSize(horizontal: true, vertical: false)")
-      && bar.contains("stackedDashboard")
-      && bar.contains("joined(usageParts)")
-      && bar.contains("if !timingParts.isEmpty {")
-      && bar.contains("joined(timingParts)"))
+       bar.contains("SessionTelemetry.latency(firstToken)")
+       && bar.contains("AppLocalized(\"First token %@\""))
+check("the fifth compact segment remains in the same row",
+       bar.contains("Segment(id: \"firstToken\", symbol: \"timer\"")
+       && bar.contains("value: SessionTelemetry.latency(firstToken)"))
 check("VoiceOver speaks the first-token latency too",
       bar.contains("AppLocalized(\"First token %@\"")
       && bar.contains("SessionTelemetry.latency(firstToken)"))
@@ -298,7 +295,7 @@ let noFirstToken = make("s1", input: 100, output: 50, cacheRead: 0, cacheWrite: 
                         used: 0, window: 0, outputSpeed: 32.5, firstToken: nil)
 check("nil first-token latency stays nil", noFirstToken?.firstToken == nil)
 check("nil first-token latency adds no segment",
-      noFirstToken.map(barParts) == ["Tokens 150", "Output 32.5 tok/s"])
+       noFirstToken.map(barParts) == ["number 150", "speedometer 32.5 tok/s"])
 check("all-zero with nil first-token latency still has no strip",
       make("s1", input: 0, output: 0, cacheRead: 0, cacheWrite: 0, used: 0, window: 0,
            firstToken: nil) == nil)
@@ -328,10 +325,10 @@ let measured = make("s1", input: 1_000, output: 500, cacheRead: 3_000, cacheWrit
 check("a real first-token latency survives unchanged",
       measured?.firstToken != nil && abs((measured?.firstToken ?? 0) - 1.23) < 0.0001)
 check("first-token segment comes after the existing four, in order",
-      measured.map(barParts) == ["Tokens 5.0K", "Cache 67%", "Context 10%",
-                                 "Output 32.5 tok/s", "First Token 1.2s"])
+       measured.map(barParts) == ["number 5.0K", "cache 67%", "context 10%",
+                                  "speedometer 32.5 tok/s", "timer 1.2s"])
 check("existing segments are unchanged when the first-token reading is absent",
-      noFirstToken.map(barParts) == ["Tokens 150", "Output 32.5 tok/s"])
+       noFirstToken.map(barParts) == ["number 150", "speedometer 32.5 tok/s"])
 
 // A measured first-token latency is a real reading even if the provider sent
 // no usage counters at all: it may form a reading on its own.
@@ -339,7 +336,7 @@ let onlyFirstToken = make("s1", input: 0, output: 0, cacheRead: 0, cacheWrite: 0
                           used: 0, window: 0, firstToken: 0.82)
 check("a measured first-token latency alone is a real reading", onlyFirstToken != nil)
 check("only-first-token reading renders Tokens plus First Token only",
-      onlyFirstToken.map(barParts) == ["Tokens 0", "First Token 820ms"])
+       onlyFirstToken.map(barParts) == ["number 0", "timer 820ms"])
 
 // Formatting: whole milliseconds under a second, one decimal seconds from 1s.
 check("latency formatting: 820ms", latencyLabel(0.82) == "820ms")

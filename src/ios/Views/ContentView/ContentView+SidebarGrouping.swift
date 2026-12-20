@@ -112,20 +112,23 @@ extension ContentView {
         let activeIds = sidebarActivityTracker.resolvedBusySessionIds
         // [T-ios-listsessions-perf] Same set the rows need; publish it so each
         // row is an O(1) lookup instead of two per-row tracker queries.
-        noteRunningSessionIds(activeIds)
+        sidebarGroupsMemo.runningSessionIds = activeIds
         let key = SidebarGroupsMemoKey(
-            sessions: list.map {
-                SidebarSessionKey(
-                    id: $0.id, updatedAt: $0.updatedAt, pinnedAt: $0.pinnedAt,
-                    isPinned: $0.isPinned, folderId: $0.folderId,
-                    category: $0.category, title: $0.title)
-            },
+            // `list` can be a newly allocated `sessions.filter` result during
+            // search, even when the source list did not change. Key the retained
+            // snapshot on the stable source array and key the filter separately.
+            sessions: sidebarGroupsMemo.sessionListRevision(for: sessions),
             folders: folders,
             collapsedFolderIds: collapsedFolderIds,
             pendingDraftId: pendingFolderDraft?.draftId,
             pendingDraftFolderId: pendingFolderDraft?.folderId,
+            visibleDraftId: isWideLayout && Self.isNewSessionId(selectedSessionId ?? "")
+                ? selectedSessionId : nil,
+            visibleDraftRealId: isWideLayout && Self.isNewSessionId(selectedSessionId ?? "")
+                ? newSessionRealId : nil,
             isSearching: isSearching,
             searchResultsActive: searchResultsActive,
+            searchMatchedIds: searchResultsActive ? (searchMatchedIds ?? []) : [],
             searchMatchedFolderIds: searchResultsActive ? searchMatchedFolderIds : [],
             searchFolderPages: searchResultsActive ? searchFolderPages : [:],
             unreadIds: unreadIds,
@@ -133,7 +136,7 @@ extension ContentView {
             activeIds: activeIds,
             dayStamp: Calendar.current.startOfDay(for: Date()))
         if sidebarGroupsMemo.key == key {
-            return sidebarGroupsMemo.groups
+            return sidebarRenderWindow(sidebarGroupsMemo.groups)
         }
         let groups = computeGroupedSessionIDs(
             list, unreadIds: unreadIds, freshCornerIds: freshCornerIds, activeIds: activeIds)
@@ -167,7 +170,33 @@ extension ContentView {
                 "badgeLit=\(g.isCollapsed && g.anyPaused)")
         }
         #endif
-        return groups
+        return sidebarRenderWindow(groups)
+    }
+
+    /// Keep SwiftUI's List input bounded without dropping data. The full list
+    /// remains available to search, folder aggregates, and select-all; only
+    /// ordinary row construction is paged. Advancing the window reveals the
+    /// next chunk while preserving existing group ordering and scroll identity.
+    private func sidebarRenderWindow(_ fullGroups: [SidebarGroup]) -> [SidebarGroup] {
+        guard !searchResultsActive, !isSelecting else { return fullGroups }
+        var remaining = max(0, sidebarVisibleSessionLimit)
+        var output = fullGroups
+        var totalHidden = 0
+        var lastRenderableGroup: Int?
+        for i in output.indices {
+            let groupId = output[i].id
+            let all = sidebarGroupsMemo.fullGroupIdsById[groupId] ?? output[i].ids
+            guard !output[i].isCollapsed else { continue }
+            if !all.isEmpty { lastRenderableGroup = i }
+            let shown = min(remaining, all.count)
+            output[i].ids = Array(all.prefix(shown))
+            totalHidden += all.count - shown
+            remaining -= shown
+        }
+        if totalHidden > 0, let lastRenderableGroup {
+            output[lastRenderableGroup].hiddenSidebarCount = totalHidden
+        }
+        return output
     }
 
     private func computeGroupedSessionIDs(
@@ -325,6 +354,10 @@ extension ContentView {
         // Yesterday labels, so the block separates from the pinned sessions
         // above it at a glance.
         if !folderGroups.isEmpty { folderGroups[0].showsGroupsHeader = true }
+
+        sidebarGroupsMemo.fullGroupIdsById = Dictionary(
+            (folderGroups + dateGroups).map { ($0.id, $0.ids) },
+            uniquingKeysWith: { first, _ in first })
 
         // Assembly: Pinned → folders (by activity) → date buckets. This is the
         // design doc's simplified layout — a fixed folder block rather than

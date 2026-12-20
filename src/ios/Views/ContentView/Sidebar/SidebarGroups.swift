@@ -50,6 +50,8 @@ struct SidebarGroup: Equatable, Identifiable {
         set { _ids = Self.dedupedPreservingOrder(newValue) }
     }
     private var _ids: [String] = []
+    /// Number of session rows omitted only by the global render window.
+    var hiddenSidebarCount = 0
 
     /// First occurrence wins, order otherwise untouched.
     ///
@@ -163,19 +165,31 @@ struct SidebarSessionKey: Equatable {
 /// timing the unmemoized per-member query had). `dayStamp` invalidates the
 /// date buckets when the calendar day flips.
 struct SidebarGroupsMemoKey: Equatable {
-    let sessions: [SidebarSessionKey]
+    let sessions: SidebarSessionListRevision
     let folders: [ChatFolder]
     let collapsedFolderIds: Set<String>
     let pendingDraftId: String?
     let pendingDraftFolderId: String?
+    let visibleDraftId: String?
+    let visibleDraftRealId: String?
     let isSearching: Bool
     let searchResultsActive: Bool
+    let searchMatchedIds: Set<String>
     let searchMatchedFolderIds: Set<String>
     let searchFolderPages: [String: Int]
     let unreadIds: Set<String>
     let freshCornerIds: Set<String>
     let activeIds: Set<String>
     let dayStamp: Date
+}
+
+/// Exact compact snapshot revision for the current list. The memo compares the
+/// source against one retained snapshot without allocating 4,700 temporary key
+/// structs on every body pass; it only replaces that snapshot after a relevant
+/// field actually changes.
+struct SidebarSessionListRevision: Equatable {
+    let count: Int
+    let revision: UInt64
 }
 
 /// Reference-type memo box held in @State: mutating its contents during a
@@ -187,4 +201,50 @@ struct SidebarGroupsMemoKey: Equatable {
 final class SidebarGroupsMemo {
     var key: SidebarGroupsMemoKey?
     var groups: [SidebarGroup] = []
+    var runningSessionIds: Set<String> = []
+    var fullGroupIdsById: [String: [String]] = [:]
+
+    private var sessionKeys: [SidebarSessionKey] = []
+    private var sessionRevision: UInt64 = 0
+    private var sessionStorage: UnsafeRawPointer?
+    private var retainedSessions: [ChatSession] = []
+
+    func sessionListRevision(for sessions: [ChatSession]) -> SidebarSessionListRevision {
+        let storage = sessions.withUnsafeBufferPointer { UnsafeRawPointer($0.baseAddress) }
+        if sessionKeys.count == sessions.count, storage == sessionStorage {
+            return SidebarSessionListRevision(count: sessions.count, revision: sessionRevision)
+        }
+        var changed = sessionKeys.count != sessions.count
+        if !changed {
+            for index in sessions.indices {
+                let session = sessions[index]
+                let key = sessionKeys[index]
+                if key.id != session.id || key.updatedAt != session.updatedAt
+                    || key.pinnedAt != session.pinnedAt || key.isPinned != session.isPinned
+                    || key.folderId != session.folderId || key.category != session.category
+                    || key.title != session.title {
+                    changed = true
+                    break
+                }
+            }
+        }
+        if changed || sessionKeys.isEmpty && !sessions.isEmpty {
+            sessionKeys = sessions.map {
+                SidebarSessionKey(id: $0.id, updatedAt: $0.updatedAt, pinnedAt: $0.pinnedAt,
+                                  isPinned: $0.isPinned, folderId: $0.folderId,
+                                  category: $0.category, title: $0.title)
+            }
+            // Retaining the array storage makes the pointer identity safe from
+            // allocator reuse and forces any in-place @State array edit through
+            // copy-on-write before the next snapshot check.
+            sessionRevision &+= 1
+        }
+        // Keep the current backing allocation alive even when an equal-content
+        // replacement changes storage but not the semantic revision.
+        retainedSessions = sessions
+        sessionStorage = storage
+        return SidebarSessionListRevision(count: sessions.count, revision: sessionRevision)
+    }
+
+    func invalidateSessionList() { sessionStorage = nil }
 }

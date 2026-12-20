@@ -150,8 +150,9 @@ struct ContentView: View {
     /// while they work, so the row went back to looking idle even though the
     /// composer still showed Stop and results were still on their way. The two
     /// surfaces have to answer this the same way.
-    /// [T-ios-listsessions-perf] Every session id currently running work, as
-    /// ONE set built per body pass.
+    /// [T-ios-listsessions-perf] Running ids are held by the reference memo
+    /// beside the grouped sidebar snapshot, not published as a second @State
+    /// value from inside the List body.
     ///
     /// This used to be two calls per row per body pass —
     /// `SessionActivityTracker.isActive(id)` plus
@@ -166,34 +167,31 @@ struct ContentView: View {
     /// gathering them once per pass and letting each row do a hash lookup
     /// makes the row side O(1) and the pass O(rows + registry).
     ///
-    /// Held as @State rather than recomputed per row: the two ForEach bodies
-    /// that build rows would each pay the union again, which is the cost this
-    /// removes. `sidebarGroups` already builds the same union for its folder
-    /// aggregates and publishes it here (see `noteRunningSessionIds`), so the
-    /// set costs nothing extra to maintain.
-    @State private var runningSessionIds: Set<String> = []
+    /// This memo is refreshed from the same resolved tracker set as folder
+    /// aggregates, so rows do not compute the union once per id.
+    /// Number of ordinary sidebar session rows allowed into SwiftUI's List.
+    /// This is a rendering window, not a data limit: `sessions`, search,
+    /// folder counts, selection operations, and all backing records stay whole.
+    /// Search results keep their own folder paging and are never clipped here.
+    @State var sidebarVisibleSessionLimit = Self.sidebarSessionPageSize
+
+    static let sidebarSessionPageSize = 100
 
     /// Publish the running-id set computed by the groups pass. Assigns only on
     /// a real change: Set == is O(n) but the sets are small, and an
     /// unconditional write would invalidate the sidebar on every activity tick
     /// even when nothing started or stopped.
-    func noteRunningSessionIds(_ ids: Set<String>) {
-        guard ids != runningSessionIds else { return }
-        DispatchQueue.main.async { runningSessionIds = ids }
-    }
-
     func sessionIsRunning(_ id: String) -> Bool {
-        runningSessionIds.contains(id)
+        sidebarGroupsMemo.runningSessionIds.contains(id)
     }
 
     /// [T-home-list-pass-trigger] The list inputs of this body pass, in
-    /// HomeListPassInputs.names order. Lives here because runningSessionIds is
-    /// private to this file. All O(1) except the small Set hashes.
+    /// HomeListPassInputs.names order. All O(1) except small Set hashes.
     var homeListPassInputs: HomeListPassInputs {
         let sessionsIdentity = sessions.withUnsafeBufferPointer { Int(bitPattern: $0.baseAddress) } ^ sessions.count
         return HomeListPassInputs(values: [
             sessionsIdentity,
-            runningSessionIds.hashValue,
+            sidebarGroupsMemo.runningSessionIds.hashValue,
             navigationPath.count,
             selectedSessionId?.hashValue ?? 0,
             isSearching ? searchQuery.hashValue : 0,
@@ -1284,6 +1282,7 @@ struct ContentView: View {
         // / ChatSession.== diff from the scroll transaction.
         .onChange(of: sessions) { _ in
             rebuildSessionsByIdCache()
+            sidebarGroupsMemo.invalidateSessionList()
         }
         .onChange(of: selectedSessionId) { newValue in
             // [T-home-list-perf-diag] iPad / wide navigation marker.

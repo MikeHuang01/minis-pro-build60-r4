@@ -116,6 +116,13 @@ struct EnhancedBackgroundSettingsView: View {
     // AudioSessionCoordinator (a SwiftUI struct can't be an AVSpeechSynthesizer
     // delegate, so the lifecycle lives in this reference-type helper).
     // [T-audio-session-preview]
+    //
+    // [T-r9-background-hang] The helper itself is cheap to instantiate: it no
+    // longer builds an `AVSpeechSynthesizer` until the user taps Preview (see
+    // SpeechPreviewPlayer below). Constructing the synthesizer opens a
+    // synchronous connection to the speech daemon, and doing that anywhere on
+    // this page's first frame (init or body) is what stalled the push on the
+    // R8 device pass.
     @StateObject private var previewPlayer = SpeechPreviewPlayer()
     /// [T-settings-focus-highlight] Focus directives consumed once from the
     /// deep-link coordinator (parsing lives in DeepLinkCoordinator). Each row
@@ -123,6 +130,16 @@ struct EnhancedBackgroundSettingsView: View {
     /// yellow border; because it reads the live toggle value the border clears
     /// reactively once the row reaches the expected state.
     @State private var focus: [String: Bool?] = [:]
+    /// [T-r9-background-hang] False until the first frame has been committed.
+    /// The two voice Pickers used to be built inline whenever the (Permissions
+    /// prefetched) catalog was already ready — materializing 100+ menu rows per
+    /// language on the very frame that was supposed to appear. Gating them on
+    /// this flag keeps the first screen instant; they build afterwards.
+    @State private var firstFrameDone = false
+    /// [T-r9-background-hang] False until the deferred locationd read has run.
+    /// The Location Permission row shows a lightweight spinner instead of a
+    /// possibly-stale "Not Requested" while the IPC is still pending.
+    @State private var didRefreshLocationStatus = false
 
     private func shouldFocus(_ key: String, current: Bool) -> Bool {
         DeepLinkCoordinator.shouldFocus(key, current: current, in: focus)
@@ -239,10 +256,16 @@ struct EnhancedBackgroundSettingsView: View {
             }
 
             Section {
-                if voiceCatalog.isReadyForCurrentLanguage {
+                // [T-r9-background-hang] Only two cheap states gate the FIRST
+                // frame: a spinner, or "nothing until the first frame is down".
+                // The heavy 100+-row Pickers are built only after `firstFrameDone`
+                // flips in `onAppear`'s deferred task AND the catalog is ready —
+                // so neither the catalog build nor the Picker materialization can
+                // block the push transition.
+                if voiceCatalog.isReadyForCurrentLanguage, firstFrameDone {
                     voicePicker(label: "English Voice", choices: voiceCatalog.english, selection: $keepAlive.speechVoiceEn)
                     voicePicker(label: "中文语音", choices: voiceCatalog.chinese, selection: $keepAlive.speechVoiceZh)
-                } else {
+                } else if !voiceCatalog.isReadyForCurrentLanguage {
                     HStack(spacing: 8) {
                         ProgressView().compatControlSize(.mini)
                         Text(AppLocalized("Loading…"))
@@ -250,6 +273,8 @@ struct EnhancedBackgroundSettingsView: View {
                             .foregroundColor(.secondary)
                     }
                 }
+                // else: catalog ready but first frame not yet down — stay empty
+                // (a single frame) rather than build the Pickers eagerly.
             } header: {
                 Text(AppLocalized("Voice"))
             } footer: {
@@ -306,8 +331,15 @@ struct EnhancedBackgroundSettingsView: View {
                 HStack {
                     Text(AppLocalized("Location Permission"))
                     Spacer()
-                    Text(locationStatusText)
-                        .foregroundColor(locationStatusColor)
+                    // [T-r9-background-hang] The status is read via a deferred
+                    // locationd IPC in `onAppear`; show a spinner, never a stale
+                    // "Not Requested", until that first read has landed.
+                    if didRefreshLocationStatus {
+                        Text(locationStatusText)
+                            .foregroundColor(locationStatusColor)
+                    } else {
+                        ProgressView().compatControlSize(.mini)
+                    }
                 }
             } header: {
                 Text(AppLocalized("Status"))
@@ -322,18 +354,28 @@ struct EnhancedBackgroundSettingsView: View {
             // [T-settings-focus-highlight] One-shot consume of the parsed focus
             // directives (parsing + decision live in DeepLinkCoordinator). Held
             // locally so a later plain navigation doesn't re-arm the borders.
+            // Pure in-memory snapshot — safe on the first frame.
             let consumed = deepLink.consumeFocus()
             if !consumed.isEmpty { focus = consumed }
-            // Permissions normally started this prefetch before navigation.
-            // Deep links/language changes use this asynchronous fallback.
-            voiceCatalog.prefetchIfNeeded()
-            // [T-ios-scene-create-watchdog-corelocation] This screen shows the
-            // location-permission row, and the status is no longer read in the
-            // manager's init (that IPC is what tripped the scene-create
-            // watchdog). Refresh it here so the row is accurate even if this
-            // view is somehow reached before setup() ran, and so it reflects a
-            // permission the user changed in Settings.app while we were away.
-            keepAlive.refreshLocationAuthStatus()
+            // [T-r9-background-hang] Everything below used to run synchronously
+            // ON the appearance/first-frame path:
+            //   * `refreshLocationAuthStatus()` performs synchronous locationd
+            //     IPC on the MainActor — the exact class of call that tripped the
+            //     scene-create watchdog elsewhere. It is deferred to a Task so
+            //     the first frame never waits on locationd.
+            //   * `prefetchIfNeeded()` is normally already running from
+            //     Permissions; calling it here only kicks the detached catalog
+            //     build and returns, but we still defer it (and the Picker
+            //     materialization gate) so the first frame renders with a
+            //     lightweight "Loading…" and upgrades a beat later.
+            Task { @MainActor in
+                keepAlive.refreshLocationAuthStatus()
+                didRefreshLocationStatus = true
+                voiceCatalog.prefetchIfNeeded()
+                // Let the first frame commit before building the heavy Pickers.
+                await Task.yield()
+                firstFrameDone = true
+            }
         }
     }
 
@@ -441,18 +483,30 @@ private extension View {
 /// [T-audio-session-preview]
 @MainActor
 final class SpeechPreviewPlayer: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
-    private let synthesizer = AVSpeechSynthesizer()
+    /// [T-r9-background-hang] Built lazily, only when the user actually taps
+    /// Preview. Allocating `AVSpeechSynthesizer` synchronously connects to the
+    /// speech daemon; doing that in this object's init — which is invoked by
+    /// `@StateObject` initialization while the Background page is first being
+    /// constructed — was a contributor to the R8 "Background tap freezes" report
+    /// (the old `6a1aa8a` fix only moved the voice CATALOG off the body, not this
+    /// synthesizer). `nil` here means "never touched the speech daemon yet".
+    private var synthesizer: AVSpeechSynthesizer?
     /// Whether we currently hold a `.replyTTS` intent — guards against a double
     /// `end` (re-tap fires didCancel for the old utterance after we've already
     /// begun a fresh intent) and against `end` without a matching `begin`.
     private var holdingIntent = false
 
-    override init() {
-        super.init()
-        synthesizer.delegate = self
+    /// Materialize the synthesizer on first real use, wiring the delegate once.
+    private func makeSynthesizer() -> AVSpeechSynthesizer {
+        if let synthesizer { return synthesizer }
+        let created = AVSpeechSynthesizer()
+        created.delegate = self
+        synthesizer = created
+        return created
     }
 
     func speak(_ utterance: AVSpeechUtterance) {
+        let synthesizer = makeSynthesizer()
         // Stop any in-progress preview first. This fires didCancel synchronously
         // on some OS versions, which would `end` the intent we're about to hold;
         // releasing it here first keeps begin/end balanced regardless of ordering.

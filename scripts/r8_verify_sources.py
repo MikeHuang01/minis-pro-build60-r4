@@ -38,25 +38,42 @@ def between(text, start, end):
     return text[a:b] if a >= 0 and b >= 0 else ""
 
 
-print("== navigation: visible links, no hidden programmatic push ==")
+print("== navigation: R9 independent sheets, no hidden programmatic push ==")
 offload = strip_comments(read("Views/Settings/OffloadPermissionSettingsView.swift"))
 backup = strip_comments(read("Views/Settings/BackupSettingsView.swift"))
 market = strip_comments(read("Views/ContentView/Sheets/MarketplaceView.swift"))
-check("Permissions uses a visible NavigationLink to EnhancedBackgroundSettingsView",
-      "NavigationLink {" in offload and offload.count("EnhancedBackgroundSettingsView()") == 1)
+check("Permissions opens EnhancedBackgroundSettingsView in a lazy sheet",
+      "Button {" in offload and "isBackgroundSheetPresented = true" in offload
+      and ".sheet(isPresented: $isBackgroundSheetPresented)" in offload
+      and "CompatNavigationStack {" in offload
+      and offload.count("EnhancedBackgroundSettingsView()") == 1
+      and "NavigationLink {" not in offload and "NavigationLink(" not in offload)
 check("Permissions has no hidden/empty/collapsing push plumbing",
       not any(x in offload for x in [
           "swipeEditDestination", "backgroundPage", "NavigationLink(isActive",
-          "EmptyView()", ".hidden()", ".frame(width: 0, height: 0)", "chevron.right"]))
-check("Backup remote row is a visible NavigationLink with the value captured",
-      "NavigationLink {" in backup and "BackupDestinationDetailView(target: .remote(r))" in backup)
-check("Backup folder row is a visible NavigationLink with the value captured",
-      "BackupDestinationDetailView(target: .folder(folder))" in backup)
+          "EmptyView()", ".hidden()", ".frame(width: 0, height: 0)"]))
+check("Permissions Button draws exactly one manual chevron",
+      offload.count("chevron.right") == 1)
+backup_dest = between(backup, "private var destinationSection: some View {",
+                      "private func destinationBinding(for folder:")
+check("Backup destination row is a Button that captures the tapped value",
+      "destinationDetail = .remote(r)" in backup_dest
+      and "destinationDetail = .folder(folder)" in backup_dest
+      and ".buttonStyle(.plain)" in backup_dest
+      and "NavigationLink {" not in backup_dest and "NavigationLink(" not in backup_dest)
+check("Backup detail views exist only inside the lazy sheet closure",
+      ".sheet(item: $destinationDetail) { detail in" in backup
+      and backup.count("BackupDestinationDetailView(target: .remote(r))") == 1
+      and backup.count("BackupDestinationDetailView(target: .folder(folder))") == 1
+      and "BackupDestinationDetailView" not in backup_dest)
+check("Backup destination sheet has its own navigation stack and Done buttons",
+      "CompatNavigationStack {" in backup
+      and backup.count('Button(AppLocalized("Done")) { destinationDetail = nil }') == 2)
 check("Backup no longer stores ids/re-reads a dynamic destination",
       not any(x in backup for x in [
           "swipeEditDestination", "openedRemote", "openedFolder", "openedRemoteName",
           "openedFolderId", "NavigationLink(isActive", "EmptyView()"]))
-check("Backup Toggles stay siblings of the NavigationLinks",
+check("Backup Toggles stay siblings of the destination Buttons",
       backup.count(".frame(maxWidth: .infinity, alignment: .leading)") >= 2)
 check("Marketplace has no eager NavigationLink(destination:)",
       "NavigationLink(destination:" not in market)
@@ -138,7 +155,7 @@ check("SessionTelemetry carries optional firstTokenLatency",
       "let firstTokenLatency: TimeInterval?" in telemetry
       and "firstTokenLatency: vm.sessionFirstTokenLatency" in input_bar)
 check("telemetry bar renders First Token only from a measured value",
-      'LKey("First Token")' in bar and "telemetry.firstTokenLatency" in bar
+      "telemetry.firstTokenLatency" in bar
       and "First token %@" in bar)
 check("first-token clock marks only real output events",
       "final class FirstTokenClock" in sse and "func isFirstTokenEvent" in sse

@@ -207,6 +207,9 @@ struct ToolsSettingsView: View {
     /// jailbreak below iOS 26). nil until probed in onAppear.
     @State private var jitSelfMap: Bool? = nil
     @State private var showJITSetup = false
+    /// Only the lightweight route is stored here. The destination view is
+    /// created by the sheet builder after the user taps one of its rows.
+    @State private var runtimeDestination: RuntimeEnvironmentDestination?
     // [T-user-ask]
     @AppStorage(UserAskSettings.enabledKey) private var userAskEnabled: Bool = UserAskSettings.defaultEnabled
     @AppStorage(UserAskSettings.timeoutMinutesKey) private var userAskTimeout: Int = UserAskSettings.defaultTimeoutMinutes
@@ -308,81 +311,24 @@ struct ToolsSettingsView: View {
                         }
                     }
                 }
-                // [T-tools-lazy-destinations] Every row below used
-                // `NavigationLink(destination: SomeView())`. That overload
-                // BUILDS the destination view when the row is evaluated, not
-                // when it is tapped, so opening this page also constructed the
-                // seven screens behind these rows.
-                //
-                // Constructing one of them is NOT free: `MarketplaceView` reads
-                // `MCPStore.shared` / `SkillStore.shared` as stored properties,
-                // and those singletons open SQLite, create tables, run a legacy
-                // JSON migration and `loadSkills()` (a read of every SKILL.md
-                // plus a directory discovery walk) inside their `init`. That
-                // work is synchronous and lands on whichever thread first
-                // touches the property.
-                //
-                // What the device logs actually show is: the first Settings open
-                // after launch stalling for seconds (measured 1015 / 1505 /
-                // 1953 / 2433 / 3931 / 4707 / 5441 / 15921 / 23906 ms) with
-                // `[MemMonitor]` rising tens of MB/s, and the user reporting
-                // that tapping anything under Runtime Environment freezes the
-                // app. Whether the destination construction above is the whole
-                // cause of that stall is NOT established — the logs contain no
-                // per-destination timing, and this change is a reduction of
-                // work that provably happens on every evaluation, not a proven
-                // fix. Do not read this comment as "the 15–24 s is explained".
-                //
-                // The trailing-closure form takes a builder SwiftUI runs only
-                // when the push happens. It is the same API this file already
-                // used at the Model Optimization row, and 12+ other views in
-                // this project use it, so it is compatible with the iOS 14
-                // deployment target. The label is unchanged, so the rows look
-                // identical.
-                NavigationLink {
-                    DeviceShellConsoleView()
-                } label: {
-                    Label(LKey("Device Terminal"), systemImage: CompatSymbol.resolve("terminal"))
-                }
-                // [T-device-status] [T-git-workspace] [T-device-packages]
-                NavigationLink {
-                    DeviceStatusView()
-                } label: {
-                    Label(LKey("Device Status"), systemImage: CompatSymbol.resolve("gauge"))
-                }
-                // [T-marketplace]
-                NavigationLink {
-                    MarketplaceView()
-                } label: {
-                    Label(LKey("Marketplace"), systemImage: CompatSymbol.resolve("bag"))
-                }
-                NavigationLink {
-                    GitWorkspaceView(embedsNavigation: false)
-                } label: {
-                    Label(LKey("Git Workspace"), systemImage: CompatSymbol.resolve("arrow.triangle.branch"))
-                }
+                // No destination view type occurs in the Form. In particular,
+                // never depend on NavigationLink's destination builder laziness
+                // for a List row on iOS 16 (it may be evaluated on construction
+                // or as state changes during a tap).
+                runtimeDestinationRow(.terminal, title: LKey("Device Terminal"), symbol: "terminal")
+                runtimeDestinationRow(.status, title: LKey("Device Status"), symbol: "gauge")
+                runtimeDestinationRow(.marketplace, title: LKey("Marketplace"), symbol: "bag")
+                runtimeDestinationRow(.gitWorkspace, title: LKey("Git Workspace"), symbol: "arrow.triangle.branch")
                 if DeviceEnvironmentInfo.current.supportsDeviceShell {
-                    NavigationLink {
-                        DevicePackagesView()
-                    } label: {
-                        Label(LKey("Packages"), systemImage: CompatSymbol.resolve("shippingbox"))
-                    }
+                    runtimeDestinationRow(.packages, title: LKey("Packages"), symbol: "shippingbox")
                 }
                 // [T-device-file-browser] Only where the app can see the device.
                 if DeviceEnvironmentInfo.current.supportsDeviceShell, !DeviceEnvironmentInfo.current.isSandboxed {
-                    NavigationLink {
-                        FileBrowserView.deviceRoot()
-                    } label: {
-                        Label(LKey("Device Files"), systemImage: CompatSymbol.resolve("folder"))
-                    }
+                    runtimeDestinationRow(.files, title: LKey("Device Files"), symbol: "folder")
                 }
                 // [T-system-write-backup]
                 if environmentOptions.count > 1 {
-                    NavigationLink {
-                        SystemChangesView()
-                    } label: {
-                        Label(LKey("System Changes"), systemImage: CompatSymbol.resolve("clock.arrow.circlepath"))
-                    }
+                    runtimeDestinationRow(.systemChanges, title: LKey("System Changes"), symbol: "clock.arrow.circlepath")
                 }
             } header: {
                 Text(LKey(AppLocalized("Runtime Environment", comment: "Settings section header: where shell commands run")))
@@ -467,10 +413,31 @@ struct ToolsSettingsView: View {
         .sheet(isPresented: $showJITSetup) {
             JITSetupSheet(attached: $jitDebugger)
         }
+        .sheet(item: $runtimeDestination) { destination in
+            RuntimeEnvironmentSheet(destination: destination)
+        }
         .compatTask {
             let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
             notificationsDenied = status == .denied
         }
+    }
+
+    private func runtimeDestinationRow(_ destination: RuntimeEnvironmentDestination,
+                                       title: String,
+                                       symbol: String) -> some View {
+        Button {
+            runtimeDestination = destination
+        } label: {
+            HStack {
+                Label(title, systemImage: CompatSymbol.resolve(symbol))
+                Spacer()
+                Image(systemName: CompatSymbol.resolve("chevron.right"))
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(.secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     /// [T-device-shell] Options the picker may show on this device.
@@ -666,6 +633,46 @@ struct ToolsSettingsView: View {
                     Text(tool).font(.system(.caption, design: .monospaced)).foregroundColor(.secondary)
                 }
             }
+        }
+    }
+}
+
+/// Routes a sheet only after ToolsSettingsView receives a row tap. Keeping the
+/// concrete destination switch outside the Form protects iOS 16 List building
+/// from constructing views and their stored state eagerly.
+enum RuntimeEnvironmentDestination: String, Equatable, Identifiable {
+    case terminal, status, marketplace, gitWorkspace, packages, files, systemChanges
+
+    var id: String { rawValue }
+}
+
+struct RuntimeEnvironmentSheet: View {
+    let destination: RuntimeEnvironmentDestination
+    @Environment(\.presentationMode) private var presentationMode
+
+    var body: some View {
+        CompatNavigationStack {
+            destinationView
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(AppLocalized("Done")) {
+                            presentationMode.wrappedValue.dismiss()
+                        }
+                    }
+                }
+        }
+    }
+
+    @ViewBuilder
+    private var destinationView: some View {
+        switch destination {
+        case .terminal: DeviceShellConsoleView()
+        case .status: DeviceStatusView()
+        case .marketplace: MarketplaceView()
+        case .gitWorkspace: GitWorkspaceView(embedsNavigation: false)
+        case .packages: DevicePackagesView(embedsInNavigation: false)
+        case .files: FileBrowserView.deviceRoot(showsCloseButton: false)
+        case .systemChanges: SystemChangesView()
         }
     }
 }

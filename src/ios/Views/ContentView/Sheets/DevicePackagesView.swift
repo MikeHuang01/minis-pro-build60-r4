@@ -1086,7 +1086,9 @@ struct DevicePackagesView: View {
                             .foregroundColor(.secondary)
                     } else {
                         ForEach(packages) { package in
-                            NavigationLink(destination: DevicePackageDetailView(name: package.name, store: store)) {
+                            NavigationLink {
+                                DevicePackageDetailView(name: package.name, store: store)
+                            } label: {
                                 packageRow(name: package.name, version: package.version, summary: package.summary, installed: false)
                             }
                         }
@@ -1139,7 +1141,9 @@ struct DevicePackagesView: View {
                             .foregroundColor(.secondary)
                     } else {
                         ForEach(store.searchResults) { package in
-                            NavigationLink(destination: DevicePackageDetailView(name: package.name, store: store)) {
+                            NavigationLink {
+                                DevicePackageDetailView(name: package.name, store: store)
+                            } label: {
                                 packageRow(name: package.name,
                                            version: nil,
                                            summary: package.summary,
@@ -1365,7 +1369,9 @@ struct DevicePackageDetailView: View {
 
                 if model.isInstalled {
                     Section {
-                        NavigationLink(destination: DevicePackageFilesView(name: model.name)) {
+                        NavigationLink {
+                            DevicePackageFilesView(name: model.name)
+                        } label: {
                             Label(AppLocalized("Installed Files"), systemImage: CompatSymbol.resolve("folder"))
                         }
                     }

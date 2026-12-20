@@ -170,6 +170,27 @@ extension ContentView {
 
     static let searchFolderPageSize = 20
 
+    private func sidebarShowMoreRow(_ hidden: Int) -> some View {
+        Button {
+            sidebarVisibleSessionLimit += Self.sidebarSessionPageSize
+        } label: {
+            HStack {
+                Text(AppLocalized("Show more"))
+                Text("(\(hidden) left)").foregroundColor(Color(UIColor.secondaryLabel))
+                Spacer(minLength: 0)
+            }
+            .font(.system(size: 14, weight: .medium))
+            .foregroundColor(Color.accentColor)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .listRowInsets(EdgeInsets())
+        .compatListRowSeparator(.hidden)
+        .modifier(SelectionDisabledIfAvailable())
+    }
+
     // [T-search-folder-pages] How many of a search-expanded folder's `total`
     // matches show after `pages` pages (at least one), and how many remain
     // behind "Show more". 15 → 15/0, 20 → 20/0, 21 → 20/1, 45 → 20/25, then
@@ -258,6 +279,9 @@ extension ContentView {
                     }
                     if group.hiddenMatchCount > 0, !isSelecting {
                         searchFolderShowMoreRow(group)
+                    }
+                    if group.hiddenSidebarCount > 0, !isSelecting {
+                        sidebarShowMoreRow(group.hiddenSidebarCount)
                     }
                 } header: {
                     // Folder groups render their card as the section's first
@@ -352,6 +376,9 @@ extension ContentView {
                     }
                     if group.hiddenMatchCount > 0, !isSelecting {
                         searchFolderShowMoreRow(group)
+                    }
+                    if group.hiddenSidebarCount > 0, !isSelecting {
+                        sidebarShowMoreRow(group.hiddenSidebarCount)
                     }
                 } header: {
                     // Folder groups render their card as the section's first

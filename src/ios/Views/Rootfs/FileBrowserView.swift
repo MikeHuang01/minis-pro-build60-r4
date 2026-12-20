@@ -62,6 +62,8 @@ struct FileBrowserView: View {
     /// browsing the real device root; held until the user confirms the
     /// full source/destination paths.
     @State private var pendingDeviceMove: PendingDeviceMove?
+    /// Runtime-environment sheet supplies its own Done action.
+    private let showsCloseButton: Bool
 
     enum MoveOrCopyMode { case move, copy }
 
@@ -72,9 +74,10 @@ struct FileBrowserView: View {
     }
 
     init(rootPath: URL? = nil, initialPath: URL? = nil, rootLabel: String? = nil,
-         highlightFileName: String? = nil) {
+         highlightFileName: String? = nil, showsCloseButton: Bool = true) {
         let path = rootPath ?? RootfsManager.shared.rootfsPath
         self.highlightFileName = highlightFileName
+        self.showsCloseButton = showsCloseButton
         _viewModel = StateObject(wrappedValue: FileBrowserViewModel(rootPath: path, initialPath: initialPath, rootLabel: rootLabel))
     }
 
@@ -208,8 +211,10 @@ struct FileBrowserView: View {
         .animation(.spring(response: 0.3), value: copiedToast)
         .toolbar {
             ToolbarItem(placement: .navigationBarLeading) {
-                Button(AppLocalized("Close")) {
-                    presentationMode.wrappedValue.dismiss()
+                if showsCloseButton {
+                    Button(AppLocalized("Close")) {
+                        presentationMode.wrappedValue.dismiss()
+                    }
                 }
             }
             // T-hidden-files a3e7f1d0: trailing toolbar collapsed to a
@@ -2235,11 +2240,12 @@ extension FileBrowserView {
     /// jailbreak, `DeviceEnvironmentInfo.current.supportsDeviceShell`);
     /// elsewhere every folder shows "Permission denied". Present it inside a
     /// navigation container like the other FileBrowserView call sites.
-    static func deviceRoot() -> FileBrowserView {
+    static func deviceRoot(showsCloseButton: Bool = true) -> FileBrowserView {
         FileBrowserView(
             rootPath: URL(fileURLWithPath: "/"),
             initialPath: URL(fileURLWithPath: "/var/mobile"),
-            rootLabel: AppLocalized("Device")
+            rootLabel: AppLocalized("Device"),
+            showsCloseButton: showsCloseButton
         )
     }
 }

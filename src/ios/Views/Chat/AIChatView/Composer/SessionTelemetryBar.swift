@@ -12,11 +12,11 @@
 
 import SwiftUI
 
-/// [T-ios-composer-telemetry] A dashboard strip in the DSH idiom: hairline
-/// rows of monospaced `label value` pairs separated by faint dots, centred
-/// under the composer where a status line belongs (it used to hug the leading
-/// edge, which made it read like a caption on the input field). On narrow
-/// phones it wraps into two rows instead of truncating a figure.
+/// [T-ios-composer-telemetry] A compact, single-row dashboard strip in the DSH
+/// idiom: monospaced values with small, decorative symbols, separated by faint
+/// dots and centred under the composer where a status line belongs. The strip
+/// stays one row at every width; its figures scale down slightly on narrow
+/// phones rather than moving to a second line or disappearing.
 ///
 /// Deliberately dumb: it renders exactly the reading it is handed, so the
 /// "which session / is this number real" decisions live in
@@ -80,116 +80,90 @@ struct SessionTelemetryBar: View {
         }
         .font(.system(size: 10, weight: .medium, design: .monospaced))
         .lineLimit(1)
-        // [T-ios-composer-telemetry-ttft] With the fifth segment (First Token)
-        // the full single-line strip no longer fits a 375 pt phone, so
-        // `dashboard` picks a two-row layout there instead of shrinking or
-        // truncating anything. 0.8 remains the scale floor for the rare case
-        // where even one row of the stacked layout is too wide: below that the
-        // 10 pt monospaced digits stop being legible.
-        .minimumScaleFactor(0.8)
+        // [T-ios-composer-telemetry-ttft] The fifth compact segment remains on
+        // the same row. Give its values room to scale rather than introducing a
+        // second line; even at 320 pt the abbreviated symbol/value pairs remain
+        // readable at this floor.
+        .minimumScaleFactor(0.7)
+        .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, 20)
         .padding(.top, 1)
         .padding(.bottom, 5)
     }
 
-    /// [T-ios-composer-telemetry-ttft] Adaptive dashboard. On iOS 16+ a single
-    /// line is preferred; when its full width does not fit, `ViewThatFits`
-    /// selects the two-row layout so every reading stays legible and whole.
-    /// `ViewThatFits` is iOS 16-only while the app still builds for iOS 14, so
-    /// older systems take the two-row layout unconditionally (also unclipped).
-    @ViewBuilder
+    /// A single horizontal strip on iOS 14 and later. Small symbols keep the
+    /// five values legible without repeating long labels; VoiceOver receives
+    /// the full localized sentence from `spokenValue` instead.
     private var dashboard: some View {
-        if #available(iOS 16.0, *) {
-            ViewThatFits(in: .horizontal) {
-                // fixedSize makes the fit test use the full ideal width: the
-                // single-line branch must fit completely or lose to two rows,
-                // never squeeze or truncate just to stay on one line.
-                singleLineDashboard
-                    .fixedSize(horizontal: true, vertical: false)
-                stackedDashboard
-            }
-        } else {
-            stackedDashboard
-        }
-    }
-
-    /// Token · cache · context · output speed · first token, as ONE attributable
-    /// `Text` for wide layouts.
-    private var singleLineDashboard: Text {
-        joined(allParts)
-    }
-
-    /// Narrow-screen layout: usage figures on the first row, streaming speed
-    /// and first-token latency on the second. Same segments, same order, same
-    /// monospaced style — only the line break differs.
-    private var stackedDashboard: some View {
-        VStack(spacing: 1) {
-            joined(usageParts)
-            if !timingParts.isEmpty {
-                joined(timingParts)
+        HStack(spacing: 3) {
+            ForEach(segments) { segment in
+                HStack(spacing: 2) {
+                    if segment.separatorBefore {
+                        Text(verbatim: "·")
+                            .foregroundColor(ChatColors.tertiaryText.opacity(0.6))
+                            .padding(.horizontal, 2)
+                            .accessibilityHidden(true)
+                    }
+                    Image(systemName: CompatSymbol.resolve(segment.symbol))
+                        .font(.system(size: 9, weight: .medium))
+                        .foregroundColor(ChatColors.tertiaryText)
+                        .accessibilityHidden(true)
+                    Text(verbatim: segment.value)
+                        .foregroundColor(segment.tint)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// Tokens · cache · context — this session's cumulative usage. Unchanged
-    /// meaning and order; every optional segment appears only when the session
-    /// actually has that figure, exactly like `SessionTelemetry` decides it.
-    private var usageParts: [Text] {
-        var parts: [Text] = [
-            pair(LKey("Tokens"), SessionTelemetry.compact(telemetry.totalTokens),
-                 tint: ChatColors.secondaryText)
+    /// Identifiable visual segment; its icon is decorative, while the separate
+    /// `spokenValue` below retains the full localized labels for VoiceOver.
+    private struct Segment: Identifiable {
+        let id: String
+        let symbol: String
+        let value: String
+        let tint: Color
+        let separatorBefore: Bool
+    }
+
+    /// Tokens · cache · context · output · first token, in stable order. The
+    /// token total is always shown when the reading exists; each other figure
+    /// appears only when its measured/provider-reported value is present.
+    private var segments: [Segment] {
+        var parts: [Segment] = [
+            Segment(id: "tokens", symbol: "number",
+                    value: SessionTelemetry.compact(telemetry.totalTokens),
+                    tint: ChatColors.secondaryText, separatorBefore: false)
         ]
         if let hit = telemetry.cacheHitPercent {
-            parts.append(pair(LKey("Cache"), String(format: "%.0f%%", hit),
-                              tint: ChatColors.secondaryText))
+            parts.append(Segment(id: "cache", symbol: "arrow.triangle.2.circlepath",
+                                 value: String(format: "%.0f%%", hit),
+                                 tint: ChatColors.secondaryText, separatorBefore: true))
         }
         if let context = telemetry.context {
-            parts.append(pair(LKey("Context"), "\(context.percent)%", tint: tint(for: context)))
+            parts.append(Segment(id: "context", symbol: "chart.pie.fill",
+                                 value: "\(context.percent)%", tint: tint(for: context),
+                                 separatorBefore: true))
         }
-        return parts
-    }
-
-    /// Output speed · first token — streaming speed (this session's cumulative
-    /// measurement) followed by the latest turn's measured time to first token.
-    private var timingParts: [Text] {
-        var parts: [Text] = []
         if let speed = telemetry.outputTokensPerSecond {
-            parts.append(pair(LKey("Output"), Self.speed(speed), tint: ChatColors.secondaryText))
+            parts.append(Segment(id: "output", symbol: "speedometer",
+                                 value: Self.speed(speed), tint: ChatColors.secondaryText,
+                                 separatorBefore: true))
         }
         // [T-ios-composer-telemetry-ttft] Measured value only. nil (new turn in
         // flight, failed/cancelled before output, reloaded history) omits the
         // whole segment instead of printing a fake "0ms"/"0.0s".
         if let firstToken = telemetry.firstTokenLatency {
-            parts.append(pair(LKey("First Token"), SessionTelemetry.latency(firstToken),
-                              tint: ChatColors.secondaryText))
+            parts.append(Segment(id: "firstToken", symbol: "timer",
+                                 value: SessionTelemetry.latency(firstToken),
+                                 tint: ChatColors.secondaryText, separatorBefore: true))
         }
         return parts
-    }
-
-    private var allParts: [Text] {
-        usageParts + timingParts
-    }
-
-    /// Joins segments with the existing faint dot separator into one `Text`
-    /// (one accessibility/scale unit per row).
-    private func joined(_ parts: [Text]) -> Text {
-        var text = Text(verbatim: "")
-        for (index, part) in parts.enumerated() {
-            if index > 0 {
-                text = text + Text(verbatim: " · ")
-                    .foregroundColor(ChatColors.tertiaryText.opacity(0.6))
-            }
-            text = text + part
-        }
-        return text
-    }
-
-    /// One `label value` pair. The label is localized; the figure is verbatim
-    /// because it is already formatted (locale-aware number formatting would
-    /// re-render "12.3K" as "12,3K" while the sheet beside it says "12.3K").
-    private func pair(_ label: LocalizedStringKey, _ value: String, tint: Color) -> Text {
-        Text(label).foregroundColor(ChatColors.tertiaryText)
-            + Text(verbatim: " " + value).foregroundColor(tint)
     }
 
     /// "32.5 tok/s" — one decimal, the same figure and unit the usage sheet's

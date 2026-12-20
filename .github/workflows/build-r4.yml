@@ -110,7 +110,7 @@ jobs:
       - name: Test RootFS, personalities, per-block copy and streaming regressions
         run: |
           failed=0
-          for test in MinisDevLocalization RootfsActionsContract RootHideReachability MinisDevRootfsInstaller MinisDevGenericArchive RootfsMaintenanceOperation RootfsMaintenanceMode MarketplacePaginationGuard RootfsFirstEntryAndMinisDevUI SkillSettingsNavigationInvariant CompactionSummaryRecovery HelperSafeResumeRetry SessionLoadAssistantScanReuse AgentCallbackEmbeddedEnvelope SoulRestore AOJITRepair SummaryCopy BlockquoteCopyAccessory FirstDisplaySeed HeightCacheKey MarkdownPerf SessionDiffPerf StreamPacing ComposerRecovery BackgroundOwnership; do
+          for test in R9RuntimeEnvironment R9SidebarPerf R9BackgroundEntry R9BackupNavigation R9TelemetrySingleRow MinisDevLocalization RootfsActionsContract RootHideReachability MinisDevRootfsInstaller MinisDevGenericArchive RootfsMaintenanceOperation RootfsMaintenanceMode MarketplacePaginationGuard RootfsFirstEntryAndMinisDevUI SkillSettingsNavigationInvariant CompactionSummaryRecovery HelperSafeResumeRetry SessionLoadAssistantScanReuse AgentCallbackEmbeddedEnvelope SoulRestore AOJITRepair SummaryCopy BlockquoteCopyAccessory FirstDisplaySeed HeightCacheKey MarkdownPerf SessionDiffPerf StreamPacing ComposerRecovery BackgroundOwnership; do
             echo "::group::${test}Tests"
             if ! swift "src/ios/MinisTests/Standalone/${test}Tests.swift"; then
               echo "::error::${test}Tests failed"
@@ -555,37 +555,36 @@ jobs:
 
           Source: ${{ github.sha }}
 
-          Eighth-round fixes for the 2026-12-20 device report.
+          Ninth-round fixes for the 2026-12-20 second device report.
 
-          - Runtime Environment: removing the Marketplace load-more onAppear
-            loop that could paginate without bound, raising memory from about
-            70 MB to 2.3 GB and hanging the main thread; MCP/Skills rows now
-            build their detail views lazily and paging is manual.
-          - Navigation: Permissions → Background and Backup & Restore saved
-            destinations now use visible NavigationLinks, fixing the blank
-            pages caused by hidden programmatic links on iOS 16.
-          - AOJIT: package repair no longer treats APKINDEX bytes as the plan,
-            re-baselines world/db after apk update, verifies the offline plan
-            again after download, and keeps same-series one-pass installs.
-            Important: this build contains no AOT image assembly files, so
-            installing packages does not enable AOJIT acceleration; the UI
-            now states this explicitly instead of showing a misleading Ready
-            badge.
-          - RootFS / MinisDev: first entry to Rootfs Management now starts the
-            missing RootFS installation automatically. The MinisDev card shows
-            its URL field, download and removal actions directly (no Advanced
-            disclosure), with a light URL field and explanations in the footer.
-          - Runtime JIT: the 16–112 MB code-region setting now reaches libish on
-            the self-mapped route too, and /proc/ish/jit reports the real
-            region capacity instead of a constant 120 MB. Restart after changes.
-          - Chat: the composer telemetry strip and Token Usage sheet now show
-            First Token (首Token), the latest turn's measured wait for the
-            first real output token.
-          - About: contributor credit (\"Modified by MikeHuang01\") is kept.
+          - Settings and Runtime Environment: the seven runtime destinations
+            are no longer constructed in the Tools List. Each row opens an
+            independent sheet that builds its view only after the tap.
+            Marketplace attaches its stores only on appearance, and Git and
+            package detail links are lazy.
+          - Sidebar / Settings stalls: the ordinary home list renders a bounded
+            100-row window with an explicit Show More row (search, selection
+            and all backing records remain whole). The grouping memo no longer
+            allocates a 4,700-element key array on every pass, and running ids
+            are no longer written back into @State from inside the List body.
+          - Background: AVSpeechSynthesizer is created only when Preview is
+            tapped; location and voice-catalog refreshes are deferred until
+            after the first frame; the 100+ voice Picker rows are built only
+            after that frame. The row now opens its own sheet.
+          - Backup and Restore: destination details open in a dedicated sheet
+            with Done and capture the tapped value; only the initially selected
+            tab is mounted, so the hidden Restore form no longer starts work on
+            entry; the package scan is one root task after first paint.
+          - About: aligned to the official centered Minis layout (version,
+            build date, real channel, environment line, official description,
+            blue-disc link icons). The contributor credit is removed; App Store
+            is shown only when an App Store receipt exists.
+          - Chat: the bottom telemetry strip is a single compact row of icons
+            and values; VoiceOver keeps the full localized sentence.
 
-          Previously delivered fixes, including settings first-frame work,
-          backlog/stall recovery, RootFS transaction recovery, and backup
-          destination scanning, remain included.
+          R8 fixes remain included: Marketplace manual paging, AOJIT package
+          repair and honest no-image warning, RootFS first-entry install,
+          MinisDev layout, JIT code-region wiring and First Token telemetry.
 
           Device behavior, including performance, JIT route availability and
           package availability, depends on the local environment. CI and

@@ -18,18 +18,25 @@ struct OffloadPermissionSettingsView: View {
     @AppStorage(DeviceRootExecution.enabledKey) private var runAsRoot: Bool = true
     @State private var showClearCorrectionConfirm = false
     @State private var correctionDataCleared = false
+    /// [T-r9-background-hang] Drives the lazy, sheet-presented Background page.
+    /// Only set when the user actually taps the row, so the destination view is
+    /// never constructed as part of this page's first frame.
+    @State private var isBackgroundSheetPresented = false
     var body: some View {
         List {
             Section(header: Text(LKey("Background"))) {
-                // [T-settings-row-white-screen] Use the visible, value-carrying
-                // link that the surrounding iOS 16 NavigationStack resolves.
-                // The prior hidden state-driven link occupied a List row and
-                // could push an empty destination when its two state reads
-                // diverged during the transition. A normal link has one value,
-                // one destination, and no extra row; the child owns its loading
-                // state, so speech-voice prefetch never gates navigation.
-                NavigationLink {
-                    EnhancedBackgroundSettingsView()
+                // [T-r9-background-hang] R8 kept the visible `NavigationLink`
+                // and the device still froze on tapping Background. A pushed
+                // destination is built inside this page's NavigationStack/List
+                // pass, so the destination's first-frame work competes with the
+                // push transition. Present it in a `.sheet` with its OWN
+                // `CompatNavigationStack` instead: the tap returns at once and
+                // the subpage renders in an independent presentation. The row is
+                // still visually a settings link (icon + native-looking chevron),
+                // its title/back come from the destination's own nav bar, and the
+                // destination is not constructed until `isBackgroundSheetPresented` flips.
+                Button {
+                    isBackgroundSheetPresented = true
                 } label: {
                     HStack(spacing: 8) {
                         Label { Text(LKey("Background")) } icon: {
@@ -39,8 +46,15 @@ struct OffloadPermissionSettingsView: View {
                             ProgressView().compatControlSize(.mini)
                                 .accessibilityLabel(Text(AppLocalized("Loading…")))
                         }
+                        Spacer()
+                        // A Button has no native disclosure chevron, so draw the
+                        // one the row used to inherit from NavigationLink.
+                        Image(systemName: CompatSymbol.resolve("chevron.right"))
+                            .font(.footnote.weight(.semibold))
+                            .foregroundColor(Color(UIColor.tertiaryLabel))
                     }
                 }
+                .buttonStyle(PlainButtonStyle())
             }
 
             Section {
@@ -113,6 +127,25 @@ struct OffloadPermissionSettingsView: View {
         .compatInsetGroupedList()
         .navigationTitle(LKey("Permissions"))
         .navigationBarTitleDisplayMode(.inline)
+        // [T-r9-background-hang] Lazy, independent presentation of the
+        // Background subpage. `isPresented:` with a plain builder means the
+        // destination (EnhancedBackgroundSettingsView) is only constructed when
+        // `isBackgroundSheetPresented` is true — never as a side effect of this page's
+        // first frame. Its own CompatNavigationStack supplies the "Background"
+        // title and a working back/Done affordance.
+        .sheet(isPresented: $isBackgroundSheetPresented) {
+            CompatNavigationStack {
+                EnhancedBackgroundSettingsView()
+                    // Explicit, discoverable dismiss for the sheet presentation
+                    // (a sheet root has no natural back button; the subpage's own
+                    // "Background" navigationTitle is still shown).
+                    .toolbar {
+                        ToolbarItem(placement: .compatTopBarTrailing) {
+                            Button(AppLocalized("Done")) { isBackgroundSheetPresented = false }
+                        }
+                    }
+            }
+        }
         .toolbar {
             ToolbarItem(placement: .compatTopBarTrailing) {
                 Button(AppLocalized("Allow All")) {
@@ -131,10 +164,14 @@ struct OffloadPermissionSettingsView: View {
         }
         .onAppear {
             device.probe()
-            // Warm the system TTS catalog before the user taps Background.
-            // This runs once per bundle/language and performs its speech-daemon
-            // query and large-list processing off the main actor.
-            voiceCatalog.prefetchIfNeeded()
+            // [T-r9-background-hang] Warm the system TTS catalog AFTER the
+            // first frame. This is a fire-and-forget detached build (never
+            // gates navigation), but it is still kicked from a Task so the
+            // Permissions screen itself paints without doing any extra work in
+            // the appearance pass.
+            Task { @MainActor in
+                voiceCatalog.prefetchIfNeeded()
+            }
         }
     }
 
