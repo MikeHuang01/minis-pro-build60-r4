@@ -71,8 +71,10 @@ static _Atomic uint64_t st_find_ticks;   // jit_ticks() spent in aot_lookup()
 
 // ---------------------------------------------------------------- code region
 //
-// One region, bump-allocated and never freed; branches between native code
-// and to the exit stub stay within +-128MB. Every write goes through
+// One region, bump-allocated and never freed. ARM64 `b` only reaches +-128 MiB,
+// so a block farther than that from the shared stubs gets a tiny appended
+// trampoline (ldr x11, literal; br x11; .quad stub) appended to its segment.
+// All other branches stay local to one block/segment. Every write goes through
 // install_code() / patch_insn(), so the code is only ever written through
 // `region + rw_delta`:
 // - MAP_JIT (macOS): rw_delta = 0 and the thread toggles the region between
@@ -80,21 +82,25 @@ static _Atomic uint64_t st_find_ticks;   // jit_ticks() spent in aot_lookup()
 // - Dual mapping (iOS, or ISH_JIT_DUALMAP=1 on macOS): a second, writable
 //   view of the same pages; the executable view is never writable.
 
-#define REGION_SIZE (120u << 20)
+#define REGION_SIZE (256u << 20)
+// emit_native_dispatch_ex() recognizes code in this region with an unsigned
+// `(target - region) >> 28 == 0` test (capacity <= 256 MiB). Keep the ceiling
+// in sync with that test, and with ISHKernel.m's agent.jit.regionMB clamp.
+_Static_assert(REGION_SIZE <= (256u << 20), "update the native-region range test");
 static uint8_t *region;   // executable view
 static intptr_t rw_delta; // writable view - executable view
 static bool dual_map;
 static _Atomic size_t region_used;
 static _Atomic bool region_full;   // an allocation failed: what came after runs as gadgets
+static pthread_mutex_t region_lock = PTHREAD_MUTEX_INITIALIZER;
 // An externally installed region (iOS: prepared by StikDebug/TrollStore) can be
 // smaller than REGION_SIZE, so the bound has to be a variable.
 static size_t region_capacity = REGION_SIZE;
 static bool region_external;
 
 // ios/iSH: 在 jit_init() 首次映射代码区之前设定容量，让"自映射"路线也遵守
-// agent.jit.regionMB —— 此前 map_dual()/map_jit() 固定按 REGION_SIZE(120MB)
-// 映射，用户设的 16..112MB 被完全忽略。只接受 [1 MiB, REGION_SIZE]：REGION_SIZE
-// 是 libish 的硬上限（分支/字面量按它定界），越界或 0 视为未设置、保留默认值。
+// agent.jit.regionMB。只接受 [1 MiB, REGION_SIZE]：REGION_SIZE 是 libish 的
+// 硬上限（256 MiB；远端 stub 由 trampoline 到达），越界或 0 保留默认值。
 // 必须在首次翻译 / 启动前调用，之后 region_alloc() 的边界便取这里的容量。
 void ish_jit_set_region_size(size_t bytes) {
     if (bytes < (1u << 20) || bytes > REGION_SIZE)
@@ -145,11 +151,20 @@ static bool map_jit(size_t bytes) {
 #endif
 
 static uint8_t *region_alloc(size_t bytes) {
-    size_t off = atomic_fetch_add(&region_used, (bytes + 15) & ~(size_t) 15);
-    if (off + bytes > region_capacity) {
-        region_full = true;
+    if (bytes > (SIZE_MAX - 15)) {
+        atomic_store(&region_full, true);
         return NULL;
     }
+    size_t rounded = (bytes + 15) & ~(size_t) 15;
+    pthread_mutex_lock(&region_lock);
+    size_t off = atomic_load_explicit(&region_used, memory_order_relaxed);
+    if (rounded > region_capacity || off > region_capacity - rounded) {
+        atomic_store(&region_full, true);
+        pthread_mutex_unlock(&region_lock);
+        return NULL;
+    }
+    atomic_store_explicit(&region_used, off + rounded, memory_order_release);
+    pthread_mutex_unlock(&region_lock);
     return region + off;
 }
 
@@ -250,9 +265,10 @@ static const uint8_t lazy_pool[] = {16, 17, 0};
 static const uint8_t pool_nopin[] = {0, 3, 4, 5, 6, 7, 13, 14, 15, 16, 17, 19, 20, 21, 22, 23, 24, 25, 26, 27};
 static int n_pinned;               // 0 when pinning is off
 static int prologue_words;          // cold-entry prologue length (hot entry offset)
-// Shared stubs in the code region, reached with a plain `b` (an AOT image has
-// its own copies, from the recording's header): what every block end would
-// otherwise carry inline although it rarely runs (make_stubs()).
+// Shared stubs in the code region, reached with `b` while within +-128 MiB and
+// a tiny trampoline farther out (an AOT image has its own copies, from the
+// recording's header): what every block end would otherwise carry inline
+// although it rarely runs (make_stubs()).
 enum {
     STUB_EXIT,      // store the pinned registers; br x8
     STUB_GENERIC,   // x9 = &code[0] of a chained successor not linked to: enter it
@@ -278,7 +294,7 @@ static void pin_init(bool on) {
 }
 enum { T_P = 8, T_A = 9, T_I = 10, T_E = 11, T_Q = 12 };
 
-enum { REL_SYM, REL_EXIT };
+enum { REL_SYM, REL_EXIT, REL_EXIT_FAR };
 
 // A recorded segment (ISH_JIT_RECORD): the code as emitted, before links are
 // patched in, and what an exporter needs to place it elsewhere.
@@ -1148,6 +1164,11 @@ static struct rec_seg *record_segment(const struct em *e) {
 }
 
 // Resolve stub branches and append stubs: x28 = &code[spos + 1]; b code[spos].
+// A shared-stub branch beyond the 26-bit `b` range is redirected to a 4-word
+// trampoline appended after the segment. x11 is host scratch (T_E, never a
+// guest register in any pinning mode) and is free at every exit site. The
+// branch and its trampoline are allocated in the same reservation so a full
+// region cannot leave an installed branch pointing at an unallocated target.
 // Returns the installed code, NULL if the segment could not be installed.
 static uint8_t *finish_native(struct em *e, struct fiber_block *b, uintptr_t orig_first, unsigned first_pos) {
     // one stub per distinct stream position
@@ -1177,14 +1198,80 @@ static uint8_t *finish_native(struct em *e, struct fiber_block *b, uintptr_t ori
             emit_exit(e, stub_pos[s] == first_pos ? orig_first : b->code[stub_pos[s]]);
         }
     }
-    uint8_t *dst = e->fail ? NULL : region_alloc(e->n * 4);
-    if (!dst)
+    if (e->fail)
         return NULL;
+
+    // The far-branch decision depends on the segment's real host address, so
+    // reserve the code and any trampolines together under region_lock. This
+    // also keeps the existing atomic bump bound check from overflowing.
+    pthread_mutex_lock(&region_lock);
+    size_t off = atomic_load_explicit(&region_used, memory_order_relaxed);
+    uint8_t *dst = region + off;
+    unsigned nfar = 0, nfix4 = 0;
+    for (unsigned i = 0; i < e->nfix; i++) {
+        if (e->fix[i].kind != 4)
+            continue;
+        nfix4++;
+        int64_t d = (int64_t) e->fix[i].abs - (int64_t) (uintptr_t) (dst + 4 * e->fix[i].at);
+        if (!fits(d >> 2, 26))
+            nfar++;
+    }
+    if (e->record && e->nrel + nfix4 > sizeof(e->rel) / sizeof(e->rel[0])) {
+        pthread_mutex_unlock(&region_lock);
+        return NULL;
+    }
+    unsigned pad_words = nfar && (e->n & 1) ? 1u : 0u;
+    unsigned extra_words = 4 * nfar + pad_words;
+    if (extra_words > sizeof(e->buf) / sizeof(e->buf[0]) - e->n) {
+        pthread_mutex_unlock(&region_lock);
+        return NULL;
+    }
+    size_t code_bytes = (size_t) e->n * 4;
+    size_t code_rounded = (code_bytes + 15) & ~(size_t) 15;
+    size_t extra_bytes = ((size_t) extra_words * 4 + 15) & ~(size_t) 15;
+    if (code_rounded > region_capacity || extra_bytes > region_capacity - code_rounded
+        || off > region_capacity - code_rounded - extra_bytes) {
+        atomic_store(&region_full, true);
+        atomic_store_explicit(&region_used, region_capacity, memory_order_release);
+        pthread_mutex_unlock(&region_lock);
+        return NULL;
+    }
+    atomic_store_explicit(&region_used, off + code_rounded + extra_bytes, memory_order_release);
+    pthread_mutex_unlock(&region_lock);
+
+    // Keep each literal 8-byte aligned. The NOP sits after every real exit
+    // and is only reached by falling off the end (which never happens); the
+    // trampolines themselves end in `br x11`.
+    if (pad_words)
+        e->buf[e->n++] = NOP;
+    unsigned next_tramp = e->n;
     for (unsigned i = 0; i < e->nfix; i++) {
         if (e->fix[i].kind == 4) {   // absolute target (a shared stub)
             int64_t d = (int64_t) e->fix[i].abs - (int64_t) ((uintptr_t) dst + 4 * e->fix[i].at);
-            if (!fits(d >> 2, 26)) return NULL;
-            e->buf[e->fix[i].at] = ENC_B(d);
+            if (fits(d >> 2, 26)) {
+                e->buf[e->fix[i].at] = ENC_B(d);
+            } else {
+                unsigned tw = next_tramp;
+                int64_t td = 4 * ((int64_t) tw - (int64_t) e->fix[i].at);
+                if (!fits(td >> 2, 26) || e->n != tw)
+                    return NULL;
+                e->buf[e->fix[i].at] = ENC_B(td);
+                put(e, 0x5800004Bu);                      // ldr x11, [pc, #8]
+                put(e, 0xD61F0160u);                      // br x11
+                uint64_t target = (uint64_t) e->fix[i].abs;
+                put(e, (uint32_t) target);                // .quad shared stub
+                put(e, (uint32_t) (target >> 32));
+                if (e->record) {
+                    unsigned n = e->n;
+                    e->n = tw;
+                    add_rel(e, REL_EXIT_FAR, e->fix[i].stub);
+                    e->n = n;
+                }
+                next_tramp += 4;
+                if (e->fail)
+                    return NULL;
+                continue;
+            }
             if (e->record) {
                 unsigned n = e->n;
                 e->n = e->fix[i].at;
@@ -1370,7 +1457,7 @@ static void emit_native_dispatch_ex(struct em *e, bool block_start) {
     }
     mov_host_ptr(e, 10, region);
     put(e, 0xCB0A010Au);                                         // sub x10, x8, x10
-    put(e, 0xD35BFD4Au);                                         // lsr x10, x10, #27  (region < 128MB)
+    put(e, 0xD35CFD4Au);                                         // lsr x10, x10, #28  (native region <= 256MB)
     unsigned cold = e->n; put(e, 0xB500000Au);                   // cbnz x10, cold
     if (pic_on && block_start) {
         put(e, 0x91000108u | ((uint32_t) (4 * (prologue_words - 1)) << 10));   // add x8, x8, #cross-module entry
@@ -2331,7 +2418,7 @@ void ish_aot_register(const struct aot_module *m) {
 
 // Bump whenever the code emitted for some guest instruction, stub or exit
 // changes: images made before would still pass every other check.
-#define JIT_CODE_VERSION 10
+#define JIT_CODE_VERSION 11
 
 // Everything the emitted code bakes in besides the gadgets it names: the
 // conventions, the struct layouts it loads from and the TLB / block cache
@@ -3199,7 +3286,11 @@ static void rec_sym(FILE *f, uintptr_t p) {
 static void rec_rels(FILE *f, const struct rec_seg *rs) {
     for (unsigned j = 0; j < rs->nrel; j++) {
         fprintf(f, "%s[%u, ", j ? ", " : "", rs->rel[j].at);
-        if (rs->rel[j].kind == REL_EXIT && rs->rel[j].val == STUB_EXIT) {
+        if (rs->rel[j].kind == REL_EXIT_FAR && rs->rel[j].val == STUB_EXIT) {
+            fputs("\"far_exit\"]", f);
+        } else if (rs->rel[j].kind == REL_EXIT_FAR) {
+            fprintf(f, "\"far_stub\", %lu]", (unsigned long) rs->rel[j].val);
+        } else if (rs->rel[j].kind == REL_EXIT && rs->rel[j].val == STUB_EXIT) {
             fprintf(f, "\"exit\"]");
         } else if (rs->rel[j].kind == REL_EXIT) {
             fprintf(f, "\"stub\", %lu]", (unsigned long) rs->rel[j].val);
@@ -3412,9 +3503,8 @@ size_t jit_describe(char *buf, size_t size) {
     if (jit_on && !aot_only)
         OUT("code region: %.1f of %u MB used%s\n",
             // Report the REAL capacity (region_capacity), not the compile-time
-            // REGION_SIZE: an externally installed or self-mapped region can be
-            // smaller (agent.jit.regionMB, 16..112 MB), and claiming 120 was the
-            // bug that made every size look ignored in /proc/ish/jit.
+            // REGION_SIZE: both a configured region and an externally installed
+            // one can be smaller than the 256 MB ceiling.
             (region_full ? region_capacity : (size_t) region_used) / 1048576.0, (unsigned) (region_capacity >> 20),
             region_full ? " (full: blocks compiled since run as gadgets)" : "");
     OUT("AOT: %s (echo on|off > /proc/ish/jit; affects blocks compiled afterwards, i.e. new processes)\n",

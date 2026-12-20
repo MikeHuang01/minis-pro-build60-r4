@@ -109,9 +109,18 @@ check("rows show native-style disclosure chevron hidden from duplicate accessibi
       sharedRow.contains("Image(systemName: \"chevron.right\")")
       && sharedRow.contains(".accessibilityHidden(true)"))
 check("pressed feedback is derived only from Button isPressed without layout mutation",
-      buttonStyle.contains("configuration.isPressed")
-      && buttonStyle.contains("Color.primary.opacity(0.07)")
-      && !buttonStyle.contains("scaleEffect") && !buttonStyle.contains("offset("))
+       buttonStyle.contains("configuration.isPressed")
+       && buttonStyle.contains("Color.primary.opacity(0.07)")
+       && !buttonStyle.contains("scaleEffect") && !buttonStyle.contains("offset("))
+let settingsBody = section(settings, from: "var body: some View {", to: "/// Settings push destination.") ?? ""
+check("Settings root keeps low-frequency body-build and first-appearance timing markers",
+      settingsBody.contains("[SettingsSheet] body build took")
+      && settingsBody.contains("initToAppear=")
+      && settingsBody.contains("bodyToAppear="))
+check("root-row navigation records tap-to-destination appearance without logging every tap",
+      settings.contains("pendingRouteStartedAt = CFAbsoluteTimeGetCurrent()")
+      && settings.contains("[SettingsSheet] route %@ tapToAppear=%.0f ms")
+      && settings.contains("if elapsedMS > 150"))
 
 print("\n[3] Normal and deep-link routes still reach the same Skills page")
 let skillRow = section(agentSection,

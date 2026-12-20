@@ -1,0 +1,194 @@
+name: r10-record-aot
+
+# Record the core AOJIT images on a macOS runner with the SAME deps/ish the app
+# links, then hand them to build-r4 as an artifact.
+#
+# Why a separate workflow: an image is tied to the runtime that recorded it
+# (the abi of /proc/ish/jit). R10's runtime raises REGION_SIZE to 256 MiB and
+# bumps JIT_CODE_VERSION, so the abi is a new hash and the README's old images
+# are rejected. The images must also match the module builds the app ships /
+# `apk add` installs today, so they are recorded here, once, and cached — not
+# built on every app build.
+#
+# Flow:
+#   record  -> build a CLI ish (-Djit=true), unpack the bundled fakefs rootfs,
+#              install the training packages, record each core module with
+#              deps/aot/tools/record_core.sh, upload the .S files + abi.txt +
+#              catalog_fragment.json as the `aojit-images` artifact, and cache
+#              them keyed on the runtime jit.c so a matching cache hit is instant.
+#   build   -> download that artifact into deps/aot, assemble
+#              deps/libs/libish_aot.a for device+simulator, and (optionally)
+#              dispatch build-r4 so the final IPA/TIPA contains the images.
+#
+# Manual trigger only. The main agent commits nothing from here: this workflow
+# uploads artifacts and can dispatch build-r4; it never pushes source.
+on:
+  # workflow_dispatch is only available once the workflow is on the default
+  # branch; a push to this feature branch also runs the recorder so R10 can
+  # produce the artifact without touching main. Paths limit it to recorder/JIT
+  # changes, not ordinary app-code pushes.
+  push:
+    branches:
+      - fix/r4-device-feedback
+    paths:
+      - '.github/workflows/r10-record-aot.yml'
+      - 'deps/aot/tools/record_core.sh'
+      - 'deps/ish/asbestos/guest-arm64/jit.c'
+      - 'deps/ish/tools/jit_aot/gen.py'
+  workflow_dispatch:
+    inputs:
+      modules:
+        description: >-
+          Space-separated core modules to record. Default:
+          "musl busybox zlib python node sqlite". Add crypto ssl pillow numpy
+          only if you accept their extra guest-input cost (see record_core.sh).
+        required: false
+        default: 'musl busybox zlib python node sqlite'
+      build_app:
+        description: 'After recording, dispatch build-r4 (needs a PAT secret)'
+        required: false
+        default: false
+        type: boolean
+
+jobs:
+  record:
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      # Bump the vN suffix to force a re-record after changing workloads/scripts.
+      AOT_CACHE_VERSION: v1
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          sw_vers
+          xcrun --sdk iphoneos --show-sdk-version
+          df -h /
+
+      # Same key inputs that decide the abi/code the images bake in: the JIT
+      # source, the recorder + generator, the workloads, the rootfs recipe.
+      - name: Cache recorded images
+        id: cache-images
+        uses: actions/cache@v4
+        with:
+          path: deps/aot
+          key: aojit-images-${{ env.AOT_CACHE_VERSION }}-${{ runner.os }}-${{ hashFiles('deps/ish/asbestos/guest-arm64/jit.c', 'deps/ish/tools/jit_aot/gen.py', 'deps/ish/benchmark/aojit/guest/**', 'deps/aot/tools/record_core.sh', 'deps/aot/workloads/**', 'deps/prepare_alpine_rootfs.sh') }}
+
+      - name: Install toolchain
+        if: steps.cache-images.outputs.cache-hit != 'true'
+        run: |
+          brew install ninja meson libarchive pkg-config || true
+          python3 -m pip install --quiet tqdm
+          meson --version; ninja --version
+          python3 -c 'import tqdm; print("tqdm", tqdm.__version__)'
+
+      # The bundled fakefs rootfs is deps/resources, which is gitignored. Build
+      # it here if it is missing (this also builds the host-side fakefsify).
+      - name: Ensure bundled Alpine rootfs
+        if: steps.cache-images.outputs.cache-hit != 'true'
+        run: |
+          if [ ! -f deps/resources/alpine-rootfs.zip ]; then
+            ./deps/prepare_alpine_rootfs.sh
+          fi
+          unzip -l deps/resources/alpine-rootfs.zip | tail -3
+
+      - name: Record core images
+        if: steps.cache-images.outputs.cache-hit != 'true'
+        env:
+          WORK: ${{ github.workspace }}/deps/.aot-work
+        run: |
+          set -e
+          bash deps/aot/tools/record_core.sh ${{ inputs.modules }}
+          ls -lh deps/aot/aot_*.S
+
+      # Fresh recordings of python3/nodejs carry the CURRENT repo versions, so
+      # the catalog's pinned file/build-id/apkSpec must be rewritten to match or
+      # the screen would claim a stale "recorded build". This edits
+      # AOJITSettingsView.swift in the runner and uploads the patched file; the
+      # main agent commits it (this workflow never pushes). Core-only rows keep
+      # their entries and are shown as "not built in".
+      - name: Sync AOJITImage.catalog from the recording
+        run: |
+          set -e
+          python3 scripts/r10_sync_aojit_catalog.py deps/aot/catalog_fragment.json
+          git --no-pager diff -- src/ios/Views/Rootfs/AOJITSettingsView.swift | head -120
+
+      - name: Verify recorded images against this runtime
+        run: |
+          python3 scripts/r10_verify_aojit_images.py --require-images --strict-catalog
+          cat deps/aot/abi.txt
+
+      # Assemble the archive the app force-loads, so this job also proves the
+      # .S files compile for the iOS target (a broken image fails here, cheaply,
+      # instead of in the 300-minute app build).
+      - name: Assemble libish_aot.a (device + simulator)
+        run: |
+          set -e
+          for platform in iphoneos iphonesimulator; do
+            PLATFORM="$platform" IOS_DEPLOYMENT_TARGET=14.0 bash deps/build_aot.sh
+          done
+          ls -lh deps/libs/libish_aot.a deps/libs/iphonesimulator/libish_aot.a
+          # The archive must register real modules, not the empty stub.
+          xcrun nm -gU deps/libs/libish_aot.a | grep -q '_ish_aot_module_' \
+            && echo "archive carries registered images" \
+            || { echo "::error::libish_aot.a has no image symbols (stub only)"; exit 1; }
+
+      - name: Upload AOJIT images
+        uses: actions/upload-artifact@v4
+        with:
+          name: aojit-images
+          # Everything build-r4 needs to drop into deps/aot: the .S images, the
+          # abi manifest and the catalog fragment (new versions for the Swift
+          # catalog + README).
+          path: |
+            deps/aot/aot_*.S
+            deps/aot/abi.txt
+            deps/aot/catalog_fragment.json
+          if-no-files-found: error
+          retention-days: 30
+
+      # The exact source the main agent must commit so the catalog names the
+      # recorded builds (file name, build-id, package, apkSpec).
+      - name: Upload patched catalog
+        uses: actions/upload-artifact@v4
+        with:
+          name: aojit-catalog-patch
+          path: src/ios/Views/Rootfs/AOJITSettingsView.swift
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Summary
+        run: |
+          {
+            echo "### AOJIT images recorded"
+            echo '```'
+            python3 deps/aot/tools/image_info.py deps/aot/aot_*.S
+            echo '```'
+            echo "abi: $(cat deps/aot/abi.txt | tr '\n' ' ')"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # Optional: chain into the real app build so the images land in the IPA/TIPA.
+  # Needs a repo secret BUILD_DISPATCH_TOKEN (a PAT with actions:write) because
+  # GITHUB_TOKEN cannot dispatch another workflow. Without it, run build-r4 by
+  # hand and pass aojit_run_id = this run's id.
+  dispatch-build:
+    needs: record
+    if: ${{ inputs.build_app }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dispatch build-r4 with this run's artifacts
+        env:
+          GH_TOKEN: ${{ secrets.BUILD_DISPATCH_TOKEN }}
+        run: |
+          set -e
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::build_app=true needs the BUILD_DISPATCH_TOKEN secret (actions:write PAT)."; exit 1
+          fi
+          gh workflow run build-r4.yml \
+            --repo "${{ github.repository }}" \
+            --ref "${{ github.ref_name }}" \
+            -f aojit_run_id="${{ github.run_id }}"
+          echo "dispatched build-r4 with aojit_run_id=${{ github.run_id }}"

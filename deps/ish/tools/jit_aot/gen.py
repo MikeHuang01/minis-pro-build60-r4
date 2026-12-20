@@ -7,9 +7,13 @@ lays them out as assembly that links into ish:
 
 - code in __TEXT,__ish_aot: each host symbol (movz + 3 movk in the recording)
   becomes adrp/add + 2 nops, each branch to one of the JIT's shared stubs (the
-  exit stub, the block-end slow paths) a branch to the image's own copy of it,
+  exit stub, the block-end slow paths) a branch to the image's own copy of it
+  (a recorded far-branch trampoline becomes adrp/add + br x11 + nop for its
+  own copy, staying 4 words so the recording's relative branch offsets hold),
   and each direct link the JIT had made a static branch
-  whose literal holds the assemble-time offset target - branch;
+  whose literal holds the assemble-time offset target - branch (a link that
+  would exceed the +-128 MiB range is left as an unlinked slot for the
+  runtime's generic dispatch instead);
 - tables in __DATA,__const, described by `struct aot_module` (asbestos/guest-
   arm64/aot.h): module identity (path, size, sha256), translations sorted by
   file offset with their validation key, gadget per unit, segments, links and
@@ -87,8 +91,15 @@ def seg_label(t, s):
     return f'Lt{t}s{s}'
 
 
+def link_fits(site_off, dest_off):
+    """Whether an ARM64 `b` at site_off reaches dest_off (signed imm26 words)."""
+    d = dest_off - site_off
+    return d % 4 == 0 and -(1 << 27) <= d <= (1 << 27) - 4
+
+
 def emit_segment(out, syms, t, s, seg, stats, label=None):
     words = seg['words']
+    far_links = seg.get('_far_links', ())
     special = {}
     for rel in seg['rel']:
         at, kind = rel[0], rel[1]
@@ -97,6 +108,12 @@ def emit_segment(out, syms, t, s, seg, stats, label=None):
             continue
         if kind == 'stub':
             special[at] = ('stub', f'Laot_stub_{rel[2]}')
+            continue
+        if kind == 'far_exit':
+            special[at] = ('far_stub', 'Laot_exit_stub')
+            continue
+        if kind == 'far_stub':
+            special[at] = ('far_stub', f'Laot_stub_{rel[2]}')
             continue
         target = link_name(syms, rel[2])
         if target is None:
@@ -119,6 +136,18 @@ def emit_segment(out, syms, t, s, seg, stats, label=None):
             stats['exit'] += 1
             i += 1
             continue
+        if sp[0] == 'far_stub':
+            # JIT trampolines are `ldr x11, literal; br x11; .quad stub` (4
+            # words). Keep the same width, but address the image's own stub
+            # copy PC-relatively so no relocated host literal enters the image.
+            out.append(f'    adrp x11, {sp[1]}@PAGE')
+            out.append(f'    add x11, x11, {sp[1]}@PAGEOFF')
+            out.append('    br x11')
+            out.append('    nop')
+            stats['exit'] += 1
+            stats['far'] += 1
+            i += 4
+            continue
         if sp[0] == 'sym':
             _, target, rd = sp
             out.append(f'    adrp x{rd}, {target}@PAGE')
@@ -130,7 +159,7 @@ def emit_segment(out, syms, t, s, seg, stats, label=None):
             continue
         _, slot, tt, ts, tw = sp
         site = f'{seg_label(t, s)}_l{slot}'
-        if tt >= 0 and (tt, ts) in stats['labels'] and not NO_LINKS:
+        if tt >= 0 and (tt, ts) in stats['labels'] and not NO_LINKS and slot not in far_links:
             dest = f'{seg_label(tt, ts)} + {4 * tw}'
             out.append(f'{site}:')
             out.append(f'    b {dest}')
@@ -284,10 +313,35 @@ def main():
             # a link into a translation left out stays unlinked
             seg['links'] = [[slot, at, new_id.get(tt, -1), ts, tw] for slot, at, tt, ts, tw in seg['links']]
 
-    stats = {'sym': 0, 'exit': 0, 'linked': 0, 'unlinked': 0, 'dropped': 0, 'labels': set()}
+    stats = {'sym': 0, 'exit': 0, 'far': 0, 'linked': 0, 'unlinked': 0, 'dropped': 0, 'labels': set()}
     for ti, t in enumerate(trans):
         for si in range(len(t['segs'])):
             stats['labels'].add((ti, si))
+
+    # Layout mirrors emit_segment()/the .p2align directives: every relocation
+    # form keeps the recorded word count, so segment lengths are known before
+    # assembly. A static direct link beyond ARM64's +-128 MiB `b` range is left
+    # unlinked instead of making the assembler/link fail; the runtime still
+    # chains that slot through its generic dispatch path.
+    exit_stub = header['exit_stub']
+    starts, pos = {}, len(exit_stub) * 4
+    for stub in header.get('stubs', []):
+        pos = (pos + 15) & ~15
+        pos += len(stub['words']) * 4
+    for ti, t in enumerate(trans):
+        for si, seg in enumerate(t['segs']):
+            pos = (pos + 15) & ~15
+            starts[(ti, si)] = pos
+            pos += len(seg['words']) * 4
+    for ti, t in enumerate(trans):
+        for si, seg in enumerate(t['segs']):
+            far = set()
+            site_base = starts[(ti, si)]
+            for slot, at, tt, ts, tw in seg['links']:
+                if tt >= 0 and (tt, ts) in stats['labels']:
+                    if not link_fits(site_base + 4 * at, starts[(tt, ts)] + 4 * tw):
+                        far.add(slot)
+            seg['_far_links'] = far
 
     code, keep = [], []
     for ti, t in enumerate(tqdm(trans, desc='🛠  code', unit='tr')):
@@ -305,7 +359,6 @@ def main():
     if dropped:
         sys.exit(f"❌ {len(dropped)} translations reference unnamed host addresses (first: {trans[min(dropped)]['off']:#x})")
 
-    exit_stub = header['exit_stub']
     data = []
     for ti, t in enumerate(tqdm(trans, desc='📋 tables', unit='tr')):
         key = list(t['key'])
@@ -411,7 +464,7 @@ def main():
     out, _ = compact_lines('\n'.join(lines).split('\n'), abi)
     with open(args.out, 'w') as f:
         f.write('\n'.join(out) + '\n')
-    print(f"✅ {args.out}: {stats['sym']} symbols, {stats['exit']} exits, "
+    print(f"✅ {args.out}: {stats['sym']} symbols, {stats['exit']} exits ({stats['far']} far), "
           f"{stats['linked']} static links ({stats['unlinked']} unlinked), family {family or '-'}, "
           f"sha256 {digest.hex()[:16]}…")
 

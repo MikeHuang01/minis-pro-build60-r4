@@ -48,12 +48,21 @@ if [ "$1" = update ]; then
   printf '\n' >> "$db"
   exit 0
 fi
-if [ "$1" = cache ]; then
+# `apk fetch --recursive` populates a FLAT package cache (all .apk in one dir)
+# and, because of --recursive, brings every DEPENDENCY the plan needs too.
+# This models the real fix for 图4: the old `apk cache ... download` filled the
+# cache but not the dependency tree, so the offline `--no-network` pass failed
+# with "masked in: --no-network". state=nodeps keeps that old (wrong) behavior
+# so a regression to `apk cache download` fails loudly against the offline gate.
+if [ "$1" = fetch ]; then
   shift; cache=""; while [ $# -gt 0 ]; do if [ "$1" = --cache-dir ]; then shift; cache=$1; fi; shift; done
   mkdir -p "$cache"
-  for item in "$package-$version" "$dependency-$depVersion"; do
-    printf 'signed-package\n' > "$cache/$item.deadbeef.apk"
-  done
+  printf 'signed-package\n' > "$cache/$package-$version.deadbeef.apk"
+  # --recursive always brings the dependency; state=nodeps omits it to model
+  # the old broken `apk cache download` so the offline gate proves the fix.
+  if [ "$state" != nodeps ]; then
+    printf 'signed-package\n' > "$cache/$dependency-$depVersion.deadbeef.apk"
+  fi
   if [ "$state" = index-change ]; then printf 'rewritten-index\n' > "$cache/APKINDEX.fake.tar.gz"; fi
   if [ "$state" = plan-drift ]; then : > "$cache/PLAN-DRIFT"; fi
   if [ "$state" = world-drift ]; then printf 'concurrent=1\n' >> "$world"; fi
@@ -81,6 +90,16 @@ if [ "$1" = add ]; then
     if [ "$last_arg" = "$package=$pinned" ]; then
       printf 'ERROR: unable to select packages:\n  %s-%s:\n    breaks: world[%s=%s]\n' "$package" "$version" "$package" "$pinned"; exit 1
     fi
+    # A missing dependency fails the OFFLINE simulate that runs AFTER the
+    # download step (real apk: "masked in: --no-network") — 图4. Before the
+    # download the index alone resolves the plan, so only fail once DOWNLOADED
+    # exists (i.e. the staging step has already run).
+    if [ "$state" = nodeps ]; then
+      c=$(cache_path "$@" || true)
+      if [ -f "$c/DOWNLOADED" ]; then
+        printf 'ERROR: unable to select packages:\n  %s (no such package):\n    required by: masked in: --no-network\n' "$dependency"; exit 1
+      fi
+    fi
     if [ "$state" = dependency ]; then
       printf '(1/2) Installing %s (%s)\r\n(2/2) Installing %s (%s)\r\nOK: 2 packages\r\n' "$dependency" "$depVersion" "$package" "$version"; exit 0
     fi
@@ -96,6 +115,10 @@ case "$args" in
     cache=""; while [ $# -gt 0 ]; do if [ "$1" = --cache-dir ]; then shift; cache=$1; fi; shift; done
     if ! printf '%s' "$args" | grep -q -- '--simulate'; then
       test -f "$cache/$package-$version.deadbeef.apk" || exit 3
+      # The dependency is required only when the plan pulls one in. If the
+      # cache lacks it (the old `apk cache download` bug, state=nodeps), the
+      # real offline apk reports "masked in: --no-network"; model that as a
+      # nonzero exit so the fix (fetch --recursive) is proven by the tests.
       if [ "$state" = dependency ]; then test -f "$cache/$dependency-$depVersion.deadbeef.apk" || exit 3; fi
        if [ "$state" = dependency ]; then printf '\nP:%s\nV:%s\n' "$dependency" "$depVersion" >> "$db"; fi
       printf '\nP:%s\nV:%s\n' "$package" "$version" >> "$db"
@@ -225,6 +248,17 @@ check("dependency plan installs the same-series package and its new dependency i
         && dependencyOutput.contains("AOJIT-INSTALLED python3=3.12.16-r0")
         && dependencyDB.contains("P:ca-certificates")
         && dependencyDB.contains("P:python3"))
+// [T-r10-aojit-offline] The cache/download step must bring the DEPENDENCY too.
+// state=nodeps models the old `apk cache download` (package present, dependency
+// missing): the offline pass fails "masked in: --no-network" and the script
+// exits 30 without installing anything. This is the direct 图4 regression.
+let nodepsRoot = try freshRoot("nodeps-root")
+let (nodepsCode, nodepsOutput) = try run(root: nodepsRoot, state: "nodeps", spec: "python3=3.12.15-r0")
+let nodepsDB = try String(contentsOf: nodepsRoot.appendingPathComponent("lib/apk/db/installed"), encoding: .utf8)
+check("missing dependency in the offline cache refuses (masked in: --no-network) without installing",
+      nodepsCode == 30
+        && nodepsOutput.contains("masked in: --no-network")
+        && !nodepsDB.contains("P:python3"))
 // 索引字节重写不改变计划时应成功；计划或 world/db 漂移必须先于安装被拒绝。
 let indexChangeRoot = try freshRoot("index-change-root")
 let (indexChangeCode, indexChangeOutput) = try run(root: indexChangeRoot, state: "index-change", spec: "python3=3.12.15-r0")
@@ -301,6 +335,14 @@ check("index byte equality is removed while final offline plan and world/databas
        script.contains("simulate() { apk add --simulate --cache-dir \"$cache\" --no-network")
          && script.contains("live_parsed") && script.contains("unchanged || exit 27")
          && !script.contains("indexes=") && !script.contains("index_fingerprint"))
+// [T-r10-aojit-offline] `apk cache download` never fetched the dependency graph,
+// so the offline `--no-network` simulate failed with "masked in: --no-network"
+// (图4). The fix stages the whole plan with `apk fetch --recursive`; the
+// regression test below (state=nodeps) fails if anyone reverts to `apk cache`.
+check("offline install stages the whole plan with apk fetch --recursive, not apk cache download",
+       script.contains("apk fetch --recursive --cache-dir \"$cache\"")
+         && !script.contains("apk cache --cache-dir")
+         && !script.contains("--add-dependencies"))
 check("runtime report parses image count and tracks a missing report",
        source.contains("var imageCount: Int?") && source.contains("var hasReport = false")
          && source.contains("parts.first == \"images:\"") && source.contains("imageCount = count")

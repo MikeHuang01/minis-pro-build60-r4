@@ -140,8 +140,9 @@ check("/proc/ish/jit reports real region_capacity",
 check("self-map route passes agent.jit.regionMB to libish before first translation",
       'integerForKey:@"agent.jit.regionMB"' in kernel
       and "ish_jit_set_region_size((size_t) mb << 20)" in kernel)
-check("UI still clamps 16...112 and says the size applies at next launch",
-      "Stepper(value: $jitRegionMB, in: 16...112, step: 16)" in tools
+check("UI exposes 16...256, defaults to 192 and says the size applies at next launch",
+      'private var jitRegionMB: Int = 192' in tools
+      and "Stepper(value: $jitRegionMB, in: 16...256, step: 16)" in tools
       and "Applied when Minis next launches: the region is allocated once and does not grow." in tools)
 
 print()

@@ -64,6 +64,8 @@ struct SettingsSheet: View {
     /// is created, `onAppear` once its body has been built and laid out, so the
     /// delta is the cost the watchdog was measuring. Logged only when slow.
     nonisolated(unsafe) private static var presentStart: CFAbsoluteTime = 0
+    @State private var pendingRouteName: String?
+    @State private var pendingRouteStartedAt: CFAbsoluteTime = 0
     /// [T-settings-represent-guard] While true, a second "open Settings" request
     /// is dropped instead of cycling the sheet.
     ///
@@ -114,7 +116,8 @@ struct SettingsSheet: View {
     }
 
     var body: some View {
-        Compat14PathStack(path: $navPath) {
+        let bodyStartedAt = CFAbsoluteTimeGetCurrent()
+        let root = Compat14PathStack(path: $navPath) {
             List {
                 providersSection
                 appearanceSection
@@ -134,9 +137,14 @@ struct SettingsSheet: View {
             }
             .onAppear {
                 if Self.presentStart > 0 {
-                    let ms = (CFAbsoluteTimeGetCurrent() - Self.presentStart) * 1000
+                    let now = CFAbsoluteTimeGetCurrent()
+                    let ms = (now - Self.presentStart) * 1000
+                    let bodyToAppearMS = (now - bodyStartedAt) * 1000
                     Self.presentStart = 0
-                    if ms > 150 { NSLog("[SettingsSheet] present took %.0f ms", ms) }
+                    if ms > 150 {
+                        NSLog("[SettingsSheet] present took %.0f ms (initToAppear=%.0f bodyToAppear=%.0f)",
+                              ms, ms, bodyToAppearMS)
+                    }
                 }
                 applyPendingDeepLink()
                 // Legacy flags — kept so older call sites keep working.
@@ -176,8 +184,18 @@ struct SettingsSheet: View {
         } destination: { dest in
             settingsDestination(dest)
         }
+        let decoratedRoot = root
         .preferredColorScheme(appearanceMode == 1 ? .light : appearanceMode == 2 ? .dark : nil)
         .appFontScale()
+        let bodyBuildMS = (CFAbsoluteTimeGetCurrent() - bodyStartedAt) * 1000
+        Self.logBodyBuildIfSlow(bodyBuildMS)
+        decoratedRoot
+    }
+
+    private static func logBodyBuildIfSlow(_ elapsedMS: Double) {
+        if elapsedMS > 100 {
+            NSLog("[SettingsSheet] body build took %.0f ms", elapsedMS)
+        }
     }
 
 
@@ -189,6 +207,7 @@ struct SettingsSheet: View {
     /// inside `Compat14PathStack`.
     @ViewBuilder
     fileprivate func settingsDestination(_ dest: SettingsDestination) -> some View {
+        Group {
             switch dest {
             case .providers:
                 ProviderInstancesView()
@@ -253,12 +272,27 @@ struct SettingsSheet: View {
             case .mcpServerDetail(let serverId):
                 MCPIntegrationsView(initialEditServerId: serverId)
             }
+        }
+        .onAppear { recordDestinationAppearance(dest) }
+    }
+
+    private func recordDestinationAppearance(_ destination: SettingsDestination) {
+        let routeName = String(describing: destination)
+        guard pendingRouteName == routeName, pendingRouteStartedAt > 0 else { return }
+        let elapsedMS = (CFAbsoluteTimeGetCurrent() - pendingRouteStartedAt) * 1000
+        pendingRouteName = nil
+        pendingRouteStartedAt = 0
+        if elapsedMS > 150 {
+            NSLog("[SettingsSheet] route %@ tapToAppear=%.0f ms", routeName, elapsedMS)
+        }
     }
 
     /// Every root settings row drives the same typed path used by the native
     /// NavigationStack and the iOS 14/15 compatibility stack. Keeping the
     /// append in one place avoids mixing path-driven and closure-driven pushes.
     private func pushSettings(_ destination: SettingsDestination) {
+        pendingRouteName = String(describing: destination)
+        pendingRouteStartedAt = CFAbsoluteTimeGetCurrent()
         appendSettingsDestination(destination)
     }
 

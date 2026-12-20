@@ -461,6 +461,7 @@
 		E5SRS0001 /* SessionRefreshScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5SRS0011 /* SessionRefreshScheduler.swift */; };
 		E5STD0001 /* ScheduledTargetDelivery.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5STD0011 /* ScheduledTargetDelivery.swift */; };
 		E5STD0002 /* ScheduledTaskDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5STD0012 /* ScheduledTaskDetailView.swift */; };
+		E5STD0003 /* ScheduledTasksSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5STD0013 /* ScheduledTasksSettingsView.swift */; };
 		E5SUB0002 /* SubAgentDefinition.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5SUB0001 /* SubAgentDefinition.swift */; };
 		E5SUB0011 /* SubAgentStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5SUB0010 /* SubAgentStore.swift */; };
 		E5SVP0021 /* ShadowVoiceProviderDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5SVP0031 /* ShadowVoiceProviderDetailView.swift */; };
@@ -1303,6 +1304,7 @@
 		E5SRS0011 /* SessionRefreshScheduler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionRefreshScheduler.swift; sourceTree = "<group>"; };
 		E5STD0011 /* ScheduledTargetDelivery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScheduledTargetDelivery.swift; sourceTree = "<group>"; };
 		E5STD0012 /* ScheduledTaskDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScheduledTaskDetailView.swift; sourceTree = "<group>"; };
+		E5STD0013 /* ScheduledTasksSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScheduledTasksSettingsView.swift; sourceTree = "<group>"; };
 		E5SUB0001 /* SubAgentDefinition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubAgentDefinition.swift; sourceTree = "<group>"; };
 		E5SUB0010 /* SubAgentStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubAgentStore.swift; sourceTree = "<group>"; };
 		E5SVP0031 /* ShadowVoiceProviderDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShadowVoiceProviderDetailView.swift; sourceTree = "<group>"; };
@@ -2698,6 +2700,7 @@
 				E5CVSET0000000000000A012 /* AppearanceSettingsView.swift */,
 				E5SCH0014 /* HelperSettingsView.swift */,
 				E5TLS0011 /* ToolsSettingsView.swift */,
+				E5STD0013 /* ScheduledTasksSettingsView.swift */,
 				E5LOCK102 /* FaceIDProtectionSettingsView.swift */,
 				E5LOCK103 /* AppLockOverlay.swift */,
 			);
@@ -3293,6 +3296,7 @@
 				E5SCH0003 /* ScheduledOffloadBridge.swift in Sources */,
 				E5SCH0004 /* HelperSettingsView.swift in Sources */,
 				E5TLS0001 /* ToolsSettingsView.swift in Sources */,
+				E5STD0003 /* ScheduledTasksSettingsView.swift in Sources */,
 				E5VMB0002 /* AIChatViewModel+Fallback.swift in Sources */,
 				E5VMB0003 /* AIChatViewModel+Misc.swift in Sources */,
 				E5VMB0004 /* AIChatViewModel+RequestBudget.swift in Sources */,

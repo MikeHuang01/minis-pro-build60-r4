@@ -163,7 +163,10 @@ struct OffloadPermissionSettingsView: View {
             }
         }
         .onAppear {
-            device.probe()
+            // PermissionDeviceCapabilities starts its first probe in its
+            // singleton initializer. Repeating this here re-runs synchronous
+            // filesystem marker checks on the navigation appearance path;
+            // users can still explicitly refresh with "Probe Again" below.
             // [T-r9-background-hang] Warm the system TTS catalog AFTER the
             // first frame. This is a fire-and-forget detached build (never
             // gates navigation), but it is still kicked from a Task so the

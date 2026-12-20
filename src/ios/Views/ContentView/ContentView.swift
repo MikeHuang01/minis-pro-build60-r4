@@ -80,6 +80,7 @@ enum ToolSheet: String, Identifiable {
     case rootfsManagement
     case browser
     case browserManagement
+    case scheduledTasks
     case syncMigrationDetail
     /// [T-artifacts]
     case artifacts
@@ -678,6 +679,10 @@ struct ContentView: View {
         case .browserManagement:
             CompatNavigationStack {
                 BrowserManagementView(pool: browserPool)
+            }
+        case .scheduledTasks:
+            CompatNavigationStack {
+                ScheduledTasksSettingsView()
             }
         case .syncMigrationDetail:
             CompatNavigationStack {

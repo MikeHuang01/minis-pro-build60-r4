@@ -127,6 +127,10 @@ final class AgentJob: Identifiable {
     private(set) var firedCount = 0
     /// Remaining fires for `.loop(count:)`; nil = unbounded / not a loop.
     var remaining: Int?
+    /// The timer deadline retained while the whole Scheduled Tasks feature is
+    /// off. The registry is intentionally in-memory; this prevents toggling
+    /// the setting from losing the remaining delay during this app lifetime.
+    var pausedFireDelay: TimeInterval?
     /// [T-sched-pill-count] Runs dropped with "Skip next run". They count
     /// against a loop's `remaining`, so the pill's "2/30" counts them too.
     var skippedCount = 0
@@ -487,10 +491,20 @@ final class AgentJobRegistry: ObservableObject {
     /// `minis-scheduled enable|disable` — re-arms or disarms the trigger.
     func setEnabled(jobId: String, enabled: Bool) {
         guard let job = jobs[jobId] else { return }
-        job.isEnabled = enabled
+        if !enabled, job.isEnabled {
+            job.pausedFireDelay = job.nextFireAt.map { max(0, $0.timeIntervalSinceNow) }
+        }
+        job.isEnabled = enabled && AgentToolSwitch.scheduled.isEnabled
         if enabled {
-            ScheduledJobRunner.arm(job)
+            if AgentToolSwitch.scheduled.isEnabled {
+                let firstFireAt = job.pausedFireDelay.map { Date().addingTimeInterval($0) }
+                job.pausedFireDelay = nil
+                ScheduledJobRunner.arm(job, firstFireAt: firstFireAt)
+            } else {
+                ScheduledTaskGate.remember(jobId: jobId)
+            }
         } else {
+            ScheduledTaskGate.forget(jobId: jobId)
             job.task?.cancel()
             job.task = nil
             job.nextFireAt = nil
@@ -920,6 +934,29 @@ final class AgentJobRegistry: ObservableObject {
         }
     }
 
+    /// Called when the global Tools switch changes. Existing jobs remain in
+    /// the registry; only their timer/insurance notification is suspended.
+    func applyScheduledTaskGate(_ enabled: Bool) {
+        for job in jobs.values where job.origin == .cli && (job.state == .pending || job.state == .running) {
+            if enabled {
+                guard ScheduledTaskGate.consumeRemembered(jobId: job.id) else { continue }
+                job.isEnabled = true
+                let firstFireAt = job.pausedFireDelay.map { Date().addingTimeInterval($0) }
+                job.pausedFireDelay = nil
+                if job.state == .pending { ScheduledJobRunner.arm(job, firstFireAt: firstFireAt) }
+            } else if job.isEnabled {
+                ScheduledTaskGate.remember(jobId: job.id)
+                job.pausedFireDelay = job.nextFireAt.map { max(0, $0.timeIntervalSinceNow) }
+                job.isEnabled = false
+                job.task?.cancel()
+                job.task = nil
+                job.nextFireAt = nil
+                JobInsuranceNotification.cancel(jobId: job.id)
+            }
+        }
+        jobsDidChange()
+    }
+
     /// [T-scheduled-banner] The jobs keeping each conversation active
     /// (`sessionKeptActive(by:)` — the very jobs behind `scheduledSessions`),
     /// grouped by that conversation. Published from `jobsDidChange()` only
@@ -1317,6 +1354,37 @@ final class AgentJobRegistry: ObservableObject {
         return s >= 60 ? "\(s / 60)m\(String(format: "%02d", s % 60))s" : "\(s)s"
     }
 
+}
+
+/// Process-wide switch helper. Remember only jobs that were enabled when the
+/// feature was turned off, so reopening the feature does not override a user's
+/// per-job pause choice. The IDs are transient, matching the job registry.
+enum ScheduledTaskGate {
+    private static let rememberedKey = "agent.scheduledTasks.pausedByGlobalGate"
+
+    static func remember(jobId: String) {
+        var ids = Set(UserDefaults.standard.stringArray(forKey: rememberedKey) ?? [])
+        ids.insert(jobId)
+        UserDefaults.standard.set(Array(ids), forKey: rememberedKey)
+    }
+
+    static func forget(jobId: String) {
+        var ids = Set(UserDefaults.standard.stringArray(forKey: rememberedKey) ?? [])
+        ids.remove(jobId)
+        UserDefaults.standard.set(Array(ids), forKey: rememberedKey)
+    }
+
+    static func consumeRemembered(jobId: String) -> Bool {
+        var ids = Set(UserDefaults.standard.stringArray(forKey: rememberedKey) ?? [])
+        let had = ids.remove(jobId) != nil
+        UserDefaults.standard.set(Array(ids), forKey: rememberedKey)
+        return had
+    }
+
+    @MainActor
+    static func apply(enabled: Bool) {
+        AgentJobRegistry.shared.applyScheduledTaskGate(enabled)
+    }
 }
 
 extension AgentJobRegistry {

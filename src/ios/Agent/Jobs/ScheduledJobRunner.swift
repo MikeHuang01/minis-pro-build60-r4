@@ -29,6 +29,11 @@ enum ScheduledJobRunner {
     /// at once through this same timer loop, and the schedule then continues
     /// exactly as after a timer fire.
     static func arm(_ job: AgentJob, firstFireAt: Date? = nil, runNowSlot: Date? = nil) {
+        guard AgentToolSwitch.scheduled.isEnabled || job.origin != .cli else {
+            logger.info("[Sched] global Scheduled Tasks switch is off — leaving job paused")
+            AgentJobRegistry.shared.applyScheduledTaskGate(false)
+            return
+        }
         guard !RootfsMaintenanceState.shared.isActive else {
             logger.info("[Sched] maintenance mode active — leaving schedule dormant until next launch")
             if runNowSlot != nil { job.fireInFlight = false }
@@ -51,7 +56,7 @@ enum ScheduledJobRunner {
             }
 
         case .once(let after):
-            let at = preclaimed ? Date() : Date().addingTimeInterval(after)
+            let at = preclaimed ? Date() : (firstFireAt ?? Date().addingTimeInterval(after))
             job.nextFireAt = at
             scheduleInsurance(job, at: at)
             job.task = Task { @MainActor in
@@ -301,6 +306,11 @@ enum ScheduledJobRunner {
     /// claim is released when this returns.
     @discardableResult
     private static func fire(_ job: AgentJob, upstreamJobId: String? = nil, claimed: Bool = false) async -> String? {
+        guard AgentToolSwitch.scheduled.isEnabled || job.origin != .cli else {
+            if claimed { job.fireInFlight = false }
+            AgentJobRegistry.shared.applyScheduledTaskGate(false)
+            return nil
+        }
         guard !RootfsMaintenanceState.shared.isActive else {
             logger.info("[Sched] maintenance mode active — refusing scheduled fire \(job.logLabel)")
             if claimed { job.fireInFlight = false }

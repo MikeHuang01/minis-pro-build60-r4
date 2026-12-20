@@ -305241,6 +305241,98 @@
         }
       }
     },
+    "Code region: %.1f of %d MB used" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Code region: %.1f of %d MB used"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "代码区：已用 %.1f / %d MB"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "程式碼區：已用 %.1f / %d MB"
+          }
+        }
+      }
+    },
+    "Full: only blocks compiled from now on fall back to the gadget engine; restart Minis to get a fresh region." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Full: only blocks compiled from now on fall back to the gadget engine; restart Minis to get a fresh region."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已满：只有之后新编译的代码块会退回 gadget 引擎；重新启动 Minis 可获得新的代码区。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已滿：只有之後新編譯的程式碼塊會退回 gadget 引擎；重新啟動 Minis 可取得新的程式碼區。"
+          }
+        }
+      }
+    },
+    "The code region is reserved once per Minis launch and is never reclaimed or enlarged. A changed size applies after Minis restarts; live usage is available in Linux with `cat /proc/ish/jit`." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The code region is reserved once per Minis launch and is never reclaimed or enlarged. A changed size applies after Minis restarts; live usage is available in Linux with `cat /proc/ish/jit`."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "代码区每次启动 Minis 只保留一次，不会回收或扩容。修改大小后需重新启动 Minis 生效；可在 Linux 中运行 `cat /proc/ish/jit` 查看实时用量。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "程式碼區每次啟動 Minis 只保留一次，不會回收或擴容。修改大小後需重新啟動 Minis 生效；可在 Linux 中執行 `cat /proc/ish/jit` 查看即時用量。"
+          }
+        }
+      }
+    },
+    "For heavy Python, Node and package builds: 192 MB default, 256 MB maximum. Physical memory grows only as translated code is written." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "For heavy Python, Node and package builds: 192 MB default, 256 MB maximum. Physical memory grows only as translated code is written."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "面向 Python、Node 和软件包构建等重负载：默认 192 MB，最大 256 MB。物理内存仅随已写入的翻译代码增长。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "面向 Python、Node 與軟體包建置等重負載：預設 192 MB，最大 256 MB。實體記憶體僅隨已寫入的翻譯程式碼增長。"
+          }
+        }
+      }
+    },
     "This build has no AOJIT images; installing packages will not enable AOJIT acceleration." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -305444,6 +305536,581 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "側載"
+          }
+        }
+      }
+    },
+    "Add Existing Model" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add Existing Model"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加已有模型"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新增已有模型"
+          }
+        }
+      }
+    },
+    "No models shown. Add an existing model below." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No models shown. Add an existing model below."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前没有显示的模型。请在下方添加已有模型。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前沒有顯示的模型。請在下方新增已有模型。"
+          }
+        }
+      }
+    },
+    "All configured DeepSeek and Claude models are already shown." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All configured DeepSeek and Claude models are already shown."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已配置的 DeepSeek 和 Claude 模型都已显示。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已設定的 DeepSeek 和 Claude 模型都已顯示。"
+          }
+        }
+      }
+    },
+    "Restored models follow the global default until you choose a per-model mode." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restored models follow the global default until you choose a per-model mode."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新添加的模型在选择单独模式前跟随全局默认。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新新增的模型在選擇單獨模式前跟隨全域預設。"
+          }
+        }
+      }
+    },
+    "Retry this step" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retry this step"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重试此步骤"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重試此步驟"
+          }
+        }
+      }
+    },
+    "Retry this step?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retry this step?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重试这个步骤？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重試這個步驟？"
+          }
+        }
+      }
+    },
+    "Ask the assistant to retry only this failed step using the failure reason. All earlier steps and history stay intact." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ask the assistant to retry only this failed step using the failure reason. All earlier steps and history stay intact."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "让助手参考失败原因只重试这个失败步骤。之前的步骤与历史都会保留。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "讓助手參考失敗原因只重試這個失敗步驟。之前的步驟與歷史都會保留。"
+          }
+        }
+      }
+    },
+    "Retry this failed step: %@\n\nFailure: %@\n\nPlease retry only this step, using the failure to improve the approach. Keep all earlier steps and history; do not restart the task." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retry this failed step: %@\n\nFailure: %@\n\nPlease retry only this step, using the failure to improve the approach. Keep all earlier steps and history; do not restart the task."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重试这个失败的步骤：%@\n\n失败原因：%@\n\n请只重试这一步，参考失败原因改进做法；保留之前的所有步骤和历史，不要重做整个任务。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重試這個失敗的步驟：%@\n\n失敗原因：%@\n\n請只重試這一步，參考失敗原因改進做法；保留之前的所有步驟和歷史，不要重做整個任務。"
+          }
+        }
+      }
+    },
+    "Scheduled Tasks" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scheduled Tasks"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "定时任务"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "定時任務"
+          }
+        }
+      }
+    },
+    "All Scheduled Tasks" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All Scheduled Tasks"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全部定时任务"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所有定時任務"
+          }
+        }
+      }
+    },
+    "No scheduled tasks. Ask Minis to schedule one, or use minis-scheduled in the shell." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No scheduled tasks. Ask Minis to schedule one, or use minis-scheduled in the shell."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂无定时任务。请让 Minis 安排任务，或在 Shell 中使用 minis-scheduled。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前沒有定時任務。請讓 Minis 安排任務，或在 Shell 中使用 minis-scheduled。"
+          }
+        }
+      }
+    },
+    "Lets the assistant schedule prompts to run later or on a schedule (minis-scheduled). When off, the assistant is not told about it, existing tasks pause (they are kept), and the Scheduled Tasks button on the chat list is hidden." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lets the assistant schedule prompts to run later or on a schedule (minis-scheduled). When off, the assistant is not told about it, existing tasks pause (they are kept), and the Scheduled Tasks button on the chat list is hidden."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允许助手安排稍后或定期运行的提示词（minis-scheduled）。关闭后，助手不会获知此功能，现有任务会暂停并保留，聊天列表中的定时任务按钮也会隐藏。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允許助理安排稍後或定期執行的提示詞（minis-scheduled）。關閉後，助理不會得知此功能，現有任務會暫停並保留，聊天列表中的定時任務按鈕也會隱藏。"
+          }
+        }
+      }
+    },
+    "Delete this scheduled task?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete this scheduled task?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除此定时任务？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪除此定時任務？"
+          }
+        }
+      }
+    },
+    "Next: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Next: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下次运行：%@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下次執行：%@"
+          }
+        }
+      }
+    },
+    "Paused; next run in %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Paused; next run in %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已暂停；原定 %@ 后运行"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已暫停；原定 %@ 後執行"
+          }
+        }
+      }
+    },
+    "Pause" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pause"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂停"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暫停"
+          }
+        }
+      }
+    },
+    "Delete scheduled task" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete scheduled task"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除定时任务"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪除定時任務"
+          }
+        }
+      }
+    },
+    "Cancel running task" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancel running task"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消正在运行的任务"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消正在執行的任務"
+          }
+        }
+      }
+    },
+    "Paused: Scheduled Tasks is off" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Paused: Scheduled Tasks is off"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已暂停：定时任务功能已关闭"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已暫停：定時任務功能已關閉"
+          }
+        }
+      }
+    },
+    "Task started." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Task started."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "任务已开始。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "任務已開始。"
+          }
+        }
+      }
+    },
+    "Task could not be started." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Task could not be started."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法启动任务。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法啟動任務。"
+          }
+        }
+      }
+    },
+    "AOJIT runs translations recorded ahead of time and compiled into the app. It is not a download source, and installing tools below does not turn it on." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AOJIT runs translations recorded ahead of time and compiled into the app. It is not a download source, and installing tools below does not turn it on."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AOJIT 运行的是提前录制并编译进 App 的翻译代码。它不是可下载的软件源，安装下面的工具也不会启用 AOJIT。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AOJIT 執行的是提前錄製並編譯進 App 的翻譯程式碼。它不是可下載的軟體來源，安裝下面的工具也不會啟用 AOJIT。"
+          }
+        }
+      }
+    },
+    "Installed version: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installed version: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已安装版本：%@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已安裝版本：%@"
+          }
+        }
+      }
+    },
+    "Installed %@. AOJIT stays off: this build does not include its image." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installed %@. AOJIT stays off: this build does not include its image."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已安装 %@。AOJIT 仍保持关闭：此构建不包含它的镜像。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已安裝 %@。AOJIT 仍保持關閉：此建置不包含它的鏡像。"
+          }
+        }
+      }
+    },
+    "Installing %@ failed. Nothing else was changed.\n%@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installing %@ failed. Nothing else was changed.\n%@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安装 %@ 失败，其他内容未改动。\n%@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安裝 %@ 失敗，其他內容未變更。\n%@"
           }
         }
       }

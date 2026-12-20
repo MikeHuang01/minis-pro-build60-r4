@@ -39,6 +39,10 @@ enum ProgrammaticPromptOrigin: Equatable {
     /// sent as their next message. The user is there: with the app in the
     /// foreground the run that answers it can ask again normally.
     case userAskAnswer
+    /// The user tapped Retry on one failed tool step. Unlike the old rewind
+    /// route, this is an ordinary appended user turn: it keeps every earlier
+    /// block and asks the model to improve just that step from the failure.
+    case userRetry
 
     var logLabel: String {
         switch self {
@@ -46,6 +50,7 @@ enum ProgrammaticPromptOrigin: Equatable {
         case .shortcut: return "shortcut"
         case .job(let id): return "job:\(id.prefix(8))"
         case .userAskAnswer: return "user_ask_answer"
+        case .userRetry: return "user_retry"
         }
     }
 }

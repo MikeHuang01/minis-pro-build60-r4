@@ -413,6 +413,9 @@ struct ToolCapsuleView: View {
     @State private var showRevokeMemoryAlert = false
     @State private var revokeMemoryResult: String?
     @State private var showRevokeMemoryResultAlert = false
+    /// [T-rerun-append-only] Confirmation before asking the model to retry a
+    /// failed step; nothing is rewound, the retry is a new appended turn.
+    @State private var showRetryConfirmation = false
     @ObservedObject private var keepAlive = BackgroundKeepAliveManager.shared
 
     /// Show the yellow ⓘ hint only when this tool was flagged as background-
@@ -860,6 +863,18 @@ struct ToolCapsuleView: View {
 
             }
         }
+        .compatAlert(
+            AppLocalized("Retry this step?"),
+            isPresented: $showRetryConfirmation,
+            message: AppLocalized("Ask the assistant to retry only this failed step using the failure reason. All earlier steps and history stay intact.")) {
+
+            CompatAlertAction(AppLocalized("Cancel"), role: .cancel) {
+
+            }
+            CompatAlertAction(AppLocalized("Retry")) {
+                retryToolCall()
+            }
+        }
         .onChange(of: isStreaming) { streaming in
             dotsActive = streaming
         }
@@ -1002,25 +1017,20 @@ struct ToolCapsuleView: View {
         isFailedTool && !vm.isProcessing && (block.toolUseId?.isEmpty == false)
     }
 
-    /// [T-tool-failure-surface] Retry this ONE call: the existing
-    /// `.rerunFromToolBlock` route (RerunFromToolBlockListener →
-    /// `retryFromToolBlock`), which keeps the blocks before this call, drops it
-    /// and everything after it, and lets the model issue the call again.
-    ///
-    /// Deliberately not a new request-level retry: the tool result belongs to
-    /// a turn, so replaying it out of order would contradict the transcript
-    /// the model reads.
+    /// [T-rerun-append-only] Ask the model to retry only this failed step.
+    /// This is append-only — the previous transcript, including the failed
+    /// step and anything after it, is kept intact. The destructive
+    /// "Re-run From Here" long-press action keeps its explicit rewind.
     private func retryToolCall() {
         guard retryToolEnabled else { return }
-        NotificationCenter.default.post(name: .rerunFromToolBlock, object: nil,
-                                        userInfo: ["blockId": block.id])
+        _ = vm.retryFailedToolStepAppended(blockId: block.id)
     }
 
     /// The refresh circle a failed call carries, matching the sub agent card's
     /// retry affordance (HelperBlockView) so "this broke, press to retry"
     /// reads the same everywhere.
     private var retryToolButton: some View {
-        Button { retryToolCall() } label: {
+        Button { showRetryConfirmation = true } label: {
             ZStack {
                 Circle()
                     .fill(Color.red.opacity(retryToolEnabled ? 0.15 : 0.07))
@@ -1036,8 +1046,7 @@ struct ToolCapsuleView: View {
         // Inside the pill now: a small leading gap, never extra side padding
         // that would make the capsule wider than its 36 pt row.
         .padding(.leading, 2)
-        // Same wording as the long-press item that performs the same re-run.
-        .accessibilityLabel(LKey("Re-run From Here"))
+        .accessibilityLabel(LKey("Retry this step"))
         .accessibilityIdentifier("toolRetryButton")
     }
 
@@ -2728,24 +2737,22 @@ struct ThinkingLevelSheetView: View {
     }
 
     private func thinkingRow(level: ThinkingLevel, isSelected: Bool) -> some View {
-        // [T-thinking-sheet-native-icons] One icon language for the whole list.
-        // Every row used to draw the `ThinkingIcon` PNG; that asset renders
-        // heavier and warmer than native system glyphs. Every row now uses the
-        // same outlined `lightbulb`, body text, and primary color; the label
-        // itself communicates that reasoning is off, while the selected blue
-        // checkmark remains the only state accent.
+        // [T-thinking-sheet-native-icons] Native SF Symbol throughout. The
+        // unselected rows use regular weight and secondary gray so the list
+        // reads like a stock settings sheet; only the selected tier becomes
+        // darker and semibold. The blue checkmark stays the state accent.
         return Button {
             onSelect(level)
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: CompatSymbol.resolve("lightbulb"))
                     .font(.system(size: 16, weight: .regular))
-                    .foregroundColor(.primary)
+                    .foregroundColor(isSelected ? .primary : .secondary)
                     .frame(width: 20, alignment: .center)
                     .accessibilityHidden(true)
                 Text(level.displayName)
-                    .font(.body)
-                    .foregroundColor(.primary)
+                    .font(.body.weight(isSelected ? .semibold : .regular))
+                    .foregroundColor(isSelected ? .primary : .secondary)
                 Spacer(minLength: 8)
                 if isSelected {
                     Image(systemName: CompatSymbol.resolve("checkmark"))

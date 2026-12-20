@@ -17,9 +17,8 @@
 int jit_control(const char *cmd, size_t len);
 size_t jit_describe(char *buf, size_t size);
 // [T-jit-region-size] Self-map route: set the code-region capacity before the
-// first translation so `agent.jit.regionMB` is honoured instead of the fixed
-// 120 MB default. Weak so an older libish still links (then the size is only
-// cosmetic); see +installJITRegionIfEnabled.
+// first translation so `agent.jit.regionMB` is honoured. Weak so an older
+// libish still links; see +installJITRegionIfEnabled.
 void ish_jit_set_region_size(size_t bytes) __attribute__((weak_import));
 static NSString *const AOJITEnabledDefaultsKey = @"aojitEnabled";
 // [GH#175] For sizeof(sockaddr_un.sun_path) — the Darwin HOST limit that
@@ -1180,7 +1179,7 @@ static BOOL ish_ios_install_jit_region(size_t bytes, NSString **reason) {
         return NO;
     }
     if (bytes < (16u << 20)) bytes = 16u << 20;
-    if (bytes > (120u << 20)) bytes = 120u << 20;
+    if (bytes > (256u << 20)) bytes = 256u << 20;
 
     // [T-jit-husk-parity] Never trap without a debugger that runs the script.
     if (!ish_cs_debugged()) {
@@ -1454,7 +1453,7 @@ static void handle_process_exit(struct task *task, int code) {
     NSLog(@"ISHKernel: [AOJIT] %s (rc=%d)", cmd, rc);
 }
 
-+ (NSString *)aojitStatusReport {
++ (NSString *)jitRuntimeStatusReport {
     size_t size = 16384;
     char *buf = malloc(size);
     if (buf == NULL) return @"";
@@ -1462,6 +1461,10 @@ static void handle_process_exit(struct task *task, int code) {
     NSString *text = [NSString stringWithUTF8String:buf] ?: @"";
     free(buf);
     return text;
+}
+
++ (NSString *)aojitStatusReport {
+    return [self jitRuntimeStatusReport];
 }
 
 + (ISHKernel *)shared {
@@ -3291,15 +3294,15 @@ void ish_cpu_top_start(void) {
     // [T-jit-husk-parity] Idempotent: called at launch, on every return to the
     // foreground and at boot. A second debugger region would leak the first.
     if (atomic_load(&g_jit_region_claimed)) return YES;
-    // [T-jit-region-size] Read `agent.jit.regionMB` (UI range 16...112, step 16,
-    // default 64) ONCE here, before either route is taken. Both routes must
+    // [T-jit-region-size] Read `agent.jit.regionMB` (UI range 16...256, step 16,
+    // default 192) ONCE here, before either route is taken. Both routes must
     // honour it: the debugger route passes it to the allocator, and the
-    // self-map route passes it to libish's map_dual() — previously that route
-    // never read the key and mapped a fixed 120 MB, so every size looked
-    // "ignored". Do not exceed libish's 120 MB ceiling; the clamps below and
-    // ish_jit_set_region_size()/ish_jit_install_region() both enforce it.
+    // self-map route passes it to libish's map_dual(). Existing stored values
+    // in the old 16...112 range stay valid unchanged; only missing/invalid
+    // values use the new default. ish_jit_set_region_size() and
+    // ish_jit_install_region() both enforce libish's 256 MB ceiling.
     NSInteger mb = [[NSUserDefaults standardUserDefaults] integerForKey:@"agent.jit.regionMB"];
-    if (mb < 16 || mb > 112) mb = 64;
+    if (mb < 16 || mb > 256) mb = 192;
     // Below iOS 26 a TrollStore / jailbroken process makes its own region
     // (libish's map_dual at first translation) and must not trap at all.
     if (!ish_os_enforces_txm() && [self jitSelfMapAvailable]) {
@@ -3313,8 +3316,7 @@ void ish_cpu_top_start(void) {
     }
     // The region is a bump allocator that is never reclaimed: once full, every
     // block compiled afterwards runs on the slow gadget path until the app
-    // restarts. 32 MB filled within minutes of a compiler-heavy workload
-    // (clang / theos), which is why JIT looked like it did nothing there.
+    // restarts.
     NSString *reason = nil;
     BOOL ok = ish_ios_install_jit_region((size_t)mb << 20, &reason);
     if (ok) {

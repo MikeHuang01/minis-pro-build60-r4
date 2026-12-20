@@ -23,6 +23,7 @@
 //
 
 import SwiftUI
+import Foundation
 
 struct RuntimeJITSettingsSection: View {
     /// The stored engine mode. Writing it here is the same write the Linux
@@ -37,6 +38,8 @@ struct RuntimeJITSettingsSection: View {
     @State private var isProbing = true
     /// `JITSetupSheet`'s binding: whether a debugger is attached right now.
     @State private var debuggerAttached: Bool?
+    /// Real mapped capacity/use parsed from libish, not the preference value.
+    @State private var regionUsage: RuntimeJITCapability.RegionUsage?
     @State private var showSetup = false
 
     var body: some View {
@@ -72,6 +75,30 @@ struct RuntimeJITSettingsSection: View {
 
                 if let detail = statusDetail {
                     Text(detail)
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if mode == LinuxAcceleration.jit {
+                    if let usage = regionUsage {
+                        Text(String(format: AppLocalized("Code region: %.1f of %d MB used"),
+                                    usage.usedMB, usage.capacityMB))
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if usage.isFull {
+                            Text(AppLocalized("Full: only blocks compiled from now on fall back to the gadget engine; restart Minis to get a fresh region."))
+                                .font(.caption2)
+                                .foregroundColor(.orange)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    Text(AppLocalized("The code region is reserved once per Minis launch and is never reclaimed or enlarged. A changed size applies after Minis restarts; live usage is available in Linux with `cat /proc/ish/jit`."))
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(AppLocalized("For heavy Python, Node and package builds: 192 MB default, 256 MB maximum. Physical memory grows only as translated code is written."))
                         .font(.caption2)
                         .foregroundColor(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -138,6 +165,13 @@ struct RuntimeJITSettingsSection: View {
         // memo at the AVFoundation boundary. Skip the work when we already hold
         // a result for the current mode.
         if facts != nil, lastProbedMode == mode {
+            // The expensive route/self-map probe stays memoised, but the live
+            // region figures are cheap to refresh when the card reappears
+            // after a heavy task.
+            let report = await Task.detached(priority: .userInitiated) {
+                ISHKernel.jitRuntimeStatusReport()
+            }.value
+            regionUsage = RuntimeJITCapability.RegionUsage.parse(report)
             isProbing = false
             return
         }
@@ -152,7 +186,8 @@ struct RuntimeJITSettingsSection: View {
                 platformApplication: SigningEntitlements.platformApplication,
                 noSandbox: SigningEntitlements.noSandbox,
                 isTrollStore: env.isTrollStore,
-                isJailbroken: env.isJailbroken)
+                isJailbroken: env.isJailbroken,
+                runtimeReport: ISHKernel.jitRuntimeStatusReport())
         }.value
         // StikDebug availability asks UIApplication whether the scheme is
         // registered, so it stays on the main actor.
@@ -171,6 +206,7 @@ struct RuntimeJITSettingsSection: View {
             isJailbroken: snapshot.isJailbroken,
             mode: mode
         )
+        regionUsage = RuntimeJITCapability.RegionUsage.parse(snapshot.runtimeReport)
         isProbing = false
         lastProbedMode = mode
     }
@@ -292,6 +328,7 @@ private struct RuntimeJITProbeSnapshot: Sendable {
     let noSandbox: Bool
     let isTrollStore: Bool
     let isJailbroken: Bool
+    let runtimeReport: String
 }
 
 // MARK: - Where this section is used

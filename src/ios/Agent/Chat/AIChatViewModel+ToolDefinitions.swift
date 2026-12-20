@@ -269,7 +269,8 @@ extension AIChatViewModel {
             tools = tools.map { $0.isCoreTool ? $0 : $0.slimmed() }
             var documentIDs = tools.map(\.name)
             documentIDs.append(contentsOf: ToolDocCatalog.availableCLIIDs(
-                browserEnabled: Self.toolEnabled(.browser)))
+                browserEnabled: Self.toolEnabled(.browser),
+                scheduledEnabled: Self.toolEnabled(.scheduled)))
             // Sorted + de-duplicated: the enum in the schema is part of the
             // cached prefix, so its order must not depend on dictionary or
             // roster iteration.

@@ -138,9 +138,9 @@ check("the card's button continues the child transcript, with no second retry ch
       && !view.contains("createSession("))
 check("the detail sheet offers the same states, from the same rule",
       sheet.contains("HelperBlockInfo.canRetryManually(HelperBlockInfo.parse(b), hasChildSession: hasChild)"))
-check("a failed tool call is retried through the existing re-run route",
-      capsule.contains("NotificationCenter.default.post(name: .rerunFromToolBlock, object: nil,")
-      && sheet.contains("NotificationCenter.default.post(name: .rerunFromToolBlock, object: nil,"))
+check("a failed tool call is retried through the append-only AI retry turn",
+      capsule.contains("vm.retryFailedToolStepAppended(blockId: block.id)")
+      && sheet.contains("vm.retryFailedToolStepAppended(blockId: block.id)"))
 check("a failed call names itself beside the capsule and in the fold summary",
       capsule.contains("static func failureReason(_ block: AssistantBlock) -> String?")
       && planner.contains("static func failedCallName(in blocks: ArraySlice<AssistantBlock>) -> String?"))

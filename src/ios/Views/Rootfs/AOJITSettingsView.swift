@@ -644,7 +644,15 @@ private enum AOJITPackageRepair {
     cp "$world" "$backup/world" && cp "$db" "$backup/installed" && printf '%s\n' "$parsed" > "$backup/plan" || exit 20
     echo "Backup: $backup"
     umask 022
-    apk cache --cache-dir "$cache" --no-progress --add-dependencies download "$requested" || exit 30
+    # [T-r10-aojit-offline] `apk cache download` only fills the package cache
+    # and, in the bundled apk-tools 2.x, does NOT resolve the dependency graph
+    # the plan needs — the following `--no-network` simulate then fails with
+    # "masked in: --no-network" because the dependencies were never downloaded
+    # (图4). `apk fetch --recursive` downloads exactly the plan's packages
+    # including every dependency into --cache-dir (a flat /packages layout,
+    # not the per-repo tree that `apk cache` builds), so the offline
+    # simulate/verify/install below read them straight from the same cache.
+    apk fetch --recursive --cache-dir "$cache" --no-progress "$requested" || exit 30
     # apk cache download 可能重写索引压缩字节，不能以字节指纹代表解算计划。
     # 先检查 world/db 未变，再用离线模拟比对准确包名和版本；计划漂移则 exit 27。
     unchanged || exit 27
@@ -710,6 +718,10 @@ final class AOJITSettingsModel: ObservableObject {
     @Published private(set) var didRefresh = false
     @Published var installedPackageVersions: [String: String] = [:]
     @Published var fixing: String?
+    /// [T-r10-aojit-tools] Package being installed from the plain tools
+    /// checklist (only shown when this build carries no AOJIT images, so there
+    /// is no recorded build to fix/match — the install just adds the tool).
+    @Published var installingTool: String?
     @Published var fixError: String?
     @Published var fixNotice: String?
     @Published var resultModule: String?
@@ -718,6 +730,13 @@ final class AOJITSettingsModel: ObservableObject {
         ISHKernel.setAOJITEnabled(on)
         enabled = on
         if on { refresh() }
+    }
+
+    /// [T-r10-aojit-tools] This build carries no built-in AOT image at all, so
+    /// the AOJIT screen must not present per-module "no image"/"Fix" rows: it
+    /// shows one explanation and a plain tools checklist instead.
+    var hasNoBuiltInImages: Bool {
+        didRefresh && runtime.imageCount == 0
     }
 
     func refresh() {
@@ -732,6 +751,32 @@ final class AOJITSettingsModel: ObservableObject {
                 self.installedPackageVersions = installedPackages
                 self.runtime = AOJITRuntimeStatus(report: report)
                 self.didRefresh = true
+            }
+        }
+    }
+
+    /// [T-r10-aojit-tools] Plain `apk add` of a tool when this build has no
+    /// AOJIT images. This is NOT a Fix: there is no recorded build to match, so
+    /// it only installs the package (the existing offline-plan script still
+    /// guards it). On success it refreshes the checklist; it never claims AOJIT
+    /// was enabled or a build-id matched.
+    func installTool(_ image: AOJITImage, spec: String) {
+        guard installingTool == nil else { return }
+        resultModule = image.id
+        fixError = nil
+        fixNotice = nil
+        installingTool = image.id
+        Task.detached(priority: .userInitiated) {
+            let (code, output) = AOJITPackageRepair.run(spec: spec)
+            let detail = String(output.suffix(1000))
+            await MainActor.run {
+                self.installingTool = nil
+                if code == 0 {
+                    self.fixNotice = AppLocalized("Installed \(image.build.package). AOJIT stays off: this build does not include its image.")
+                } else {
+                    self.fixError = AppLocalized("Installing \(image.build.package) failed. Nothing else was changed.\n\(detail)")
+                }
+                self.refresh()
             }
         }
     }
@@ -956,8 +1001,16 @@ struct AOJITSettingsSection: View {
                 Label("AOJIT Optimization", systemImage: CompatSymbol.resolve("bolt.horizontal.circle"))
             }
             if model.enabled {
-                ForEach(AOJITImage.catalog) { image in
-                    row(image)
+                if model.hasNoBuiltInImages {
+                    // [T-r10-aojit-tools] No built-in image: one card, then a
+                    // plain tools checklist. No per-module "no image" rows and
+                    // no Fix buttons (there is nothing to match or repair).
+                    noImagesCard
+                    toolsChecklist
+                } else {
+                    ForEach(AOJITImage.catalog) { image in
+                        row(image)
+                    }
                 }
             }
         } header: {
@@ -967,23 +1020,78 @@ struct AOJITSettingsSection: View {
         }
     }
 
+    /// One clear explanation when the build carries no AOJIT images.
+    private var noImagesCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("No AOJIT images in this build", systemImage: CompatSymbol.resolve("info.circle"))
+                .font(.subheadline.weight(.semibold)).foregroundColor(.orange)
+            Text(AppLocalized("This build has no AOJIT images; installing packages will not enable AOJIT acceleration."))
+                .font(.caption).foregroundColor(.secondary)
+            Text(AppLocalized("AOJIT runs translations recorded ahead of time and compiled into the app. It is not a download source, and installing tools below does not turn it on."))
+                .font(.caption2).foregroundColor(Color(UIColor.tertiaryLabel))
+        }
+        .padding(.vertical, 4)
+    }
+
+    /// [T-r10-aojit-tools] Plain "install the tool" list: shows installed or
+    /// not, with an install button, and says plainly it does NOT enable AOJIT.
+    @ViewBuilder
+    private var toolsChecklist: some View {
+        ForEach(AOJITImage.catalog) { image in
+            if let spec = image.apkSpec {
+                toolRow(image, spec: spec)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func toolRow(_ image: AOJITImage, spec: String) -> some View {
+        let packageName = AOJITPackageProbe.packageName(from: spec)
+        let installed = model.installedPackageVersions[packageName]
+        HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: image.name).font(.subheadline)
+                if let installed {
+                    Text(String(format: AppLocalized("Installed version: %@"), installed))
+                        .font(.caption2).foregroundColor(.secondary)
+                } else {
+                    Text("Not Installed").font(.caption2).foregroundColor(.secondary)
+                }
+            }
+            Spacer()
+            if installed == nil {
+                Button {
+                    model.installTool(image, spec: spec)
+                } label: {
+                    if model.installingTool == image.id {
+                        ProgressView().compatControlSize(.mini)
+                    } else {
+                        Text("Install \(image.name)")
+                    }
+                }
+                .buttonStyle(Compat14BorderedButtonStyle())
+                .compatControlSize(.small)
+                .disabled(model.installingTool != nil)
+            }
+        }
+    }
+
     @ViewBuilder
     private var footerContent: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if model.didRefresh, model.runtime.imageCount == 0 {
-                Text(AppLocalized("This build has no AOJIT images; installing packages will not enable AOJIT acceleration."))
-                    .font(.caption.weight(.semibold)).foregroundColor(.orange)
-            } else if model.didRefresh, (model.runtime.imageCount ?? 0) > 0 {
+            if model.didRefresh, (model.runtime.imageCount ?? 0) > 0 {
                 Text(AppLocalized("Runs JIT code recorded and compiled ahead of time for the libraries below, instead of emulating them instruction by instruction. Shell pipelines typically run 2–4× faster. Applies to commands started after switching."))
                 // [T-aojit-family]
                 Text(AppLocalized("Each library has one image, recorded from the build listed: that build runs at full speed. Other versions of the same library still run the code that did not change from the image and emulate the rest, so they get part of the gain."))
-            } else if model.didRefresh {
+            } else if model.didRefresh, model.runtime.imageCount != 0 {
                 Text(AppLocalized("AOJIT image availability could not be read."))
                     .font(.caption2).foregroundColor(.secondary)
-            } else {
+            } else if !model.didRefresh {
                 Text(AppLocalized("Checking AOJIT image availability…"))
                     .font(.caption2).foregroundColor(.secondary)
             }
+            // images == 0: the noImagesCard inside the section already explains
+            // it, so the footer stays silent here (no duplicate warning).
             // 没有镜像时不再列出“覆盖”的模块，避免让用户误以为这些模块有加速。
             if !model.enabled, (model.runtime.imageCount ?? 0) > 0 {
                 // Joined outside the interpolation: the nested string literal

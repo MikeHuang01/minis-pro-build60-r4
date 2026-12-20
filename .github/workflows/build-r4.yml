@@ -23,6 +23,19 @@ on:
         required: false
         default: 'MinisPro'
         type: string
+      aojit_run_id:
+        description: >-
+          Optional. A run id of the `r10-record-aot` workflow; its `aojit-images`
+          artifact (.S images + abi.txt + catalog_fragment.json) is downloaded
+          into deps/aot and linked as libish_aot.a. Leave empty to build with no
+          AOJIT images (empty archive).
+        required: false
+        default: ''
+      expect_aojit:
+        description: 'Fail the build if no AOJIT images are present (real R10 release)'
+        required: false
+        default: false
+        type: boolean
 
 jobs:
   build:
@@ -140,7 +153,10 @@ jobs:
             deps/resources
             deps/lame-build
             deps/build
-          key: minis-r4-deps-${{ runner.os }}-${{ hashFiles('deps/build_*.sh', 'deps/prepare_alpine_rootfs.sh', 'deps/ish/asbestos/guest-arm64/jit.c', 'deps/lame-3.100/configure', 'deps/rclone-mobile/go.sum') }}
+          # `aot` is in the key so a recording's images invalidate the cached
+          # deps/libs and libish_aot.a is rebuilt (the .S are not in the cache
+          # path itself, so a hit never silently ships the previous archive).
+          key: minis-r4-deps-${{ runner.os }}-${{ hashFiles('deps/build_*.sh', 'deps/prepare_alpine_rootfs.sh', 'deps/ish/asbestos/guest-arm64/jit.c', 'deps/aot/**', 'deps/lame-3.100/configure', 'deps/rclone-mobile/go.sum') }}
 
       - name: Verify cached deps
         if: steps.cache-deps.outputs.cache-hit == 'true'
@@ -220,6 +236,70 @@ jobs:
         run: |
           ./deps/build_rclone_ios.sh
           ls -d deps/frameworks/Rclone.xcframework
+
+      # --- AOJIT images [T-r10-aojit] ---------------------------------------
+      # An AOT image is tied to the runtime abi. The recording happens in
+      # `r10-record-aot` (see its header); here we drop its artifact into
+      # deps/aot and let build_ish.sh assemble deps/libs/libish_aot.a from it.
+      - name: Download AOJIT images
+        if: ${{ inputs.aojit_run_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: aojit-images
+          run-id: ${{ inputs.aojit_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: deps/aot
+
+      # The recorded images carry today's versions (python3 3.12.16 …), but the
+      # committed catalog pins the old ones. Rewrite the catalog IN THE RUNNER
+      # from catalog_fragment.json so both the compiled app and the verify step
+      # name the actual recorded builds. (The same patch is uploaded by
+      # r10-record-aot as `aojit-catalog-patch` so it can be committed for
+      # hygiene; this keeps the build correct even before that commit lands.)
+      - name: Sync AOJITImage.catalog from the recording
+        if: ${{ inputs.aojit_run_id != '' }}
+        run: |
+          set -e
+          python3 scripts/r10_sync_aojit_catalog.py deps/aot/catalog_fragment.json
+          git --no-pager diff --stat -- src/ios/Views/Rootfs/AOJITSettingsView.swift
+
+      # Verify BEFORE the expensive iSH build: an image recorded by another abi
+      # is rejected at run time (images: 0 in use), which is exactly the R9
+      # failure this round fixes. --require-images turns "no images" into a hard
+      # error when the release is meant to carry them.
+      - name: Verify AOJIT images match this runtime
+        run: |
+          set -e
+          if [ ! -d deps/aot ] || ! ls deps/aot/aot_*.S >/dev/null 2>&1; then
+            if [ "${{ inputs.expect_aojit }}" = "true" ]; then
+              echo "::error::expect_aojit=true but no deps/aot/aot_*.S were provided (pass aojit_run_id of r10-record-aot)."
+              exit 1
+            fi
+            echo "::warning::building without AOJIT images (empty libish_aot.a)"
+            python3 scripts/r10_verify_aojit_images.py --quiet-when-empty || true
+          else
+            # --strict-catalog: the committed catalog must name the exact
+            # recorded builds (the r10-record-aot `aojit-catalog-patch` was
+            # committed). Core rows without an image stay listed, not failed.
+            python3 scripts/r10_verify_aojit_images.py --require-images --strict-catalog
+            cat deps/aot/abi.txt 2>/dev/null || true
+          fi
+
+      # build_ish.sh runs before this artifact is available (a cache hit skips
+      # it entirely), so its libish_aot.a is empty. Assemble the archive from the
+      # downloaded images here — build_aot.sh reads deps/aot/*.S directly and is
+      # idempotent, so it is safe on both a cache hit and a miss.
+      - name: Assemble libish_aot.a from AOJIT images
+        if: ${{ inputs.aojit_run_id != '' }}
+        run: |
+          set -e
+          for platform in iphoneos iphonesimulator; do
+            PLATFORM="$platform" IOS_DEPLOYMENT_TARGET=14.0 bash deps/build_aot.sh
+          done
+          ls -lh deps/libs/libish_aot.a deps/libs/iphonesimulator/libish_aot.a
+          xcrun nm -gU deps/libs/libish_aot.a | grep -q '_ish_aot_module_' \
+            && echo "images linked" \
+            || { echo "::error::libish_aot.a has no image symbols"; exit 1; }
 
       - name: Provide provider customization config
         run: |

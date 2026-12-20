@@ -34,6 +34,40 @@ import Foundation
 /// [T-runtime-jit-gating] Whether this process can run JIT-compiled guest code,
 /// by which route, and — when it cannot — what exactly is missing.
 struct RuntimeJITCapability: Equatable {
+    /// Bounds shared by the Settings stepper and the kernel clamp. The kernel
+    /// (ObjC) keeps matching literals because it cannot import this Swift type.
+    static let minRegionMB = 16
+    static let maxRegionMB = 256
+    static let defaultRegionMB = 192
+    static let regionStepMB = 16
+
+    /// The live code-region numbers libish prints in `/proc/ish/jit` and
+    /// `ISHKernel.jitRuntimeStatusReport()`. Used to show the real mapped
+    /// capacity and used/full state, never the configured preference alone.
+    struct RegionUsage: Equatable {
+        let usedMB: Double
+        let capacityMB: Int
+        let isFull: Bool
+
+        /// Parse the first `code region: 2.7 of 64 MB used` line (optionally
+        /// followed by the full marker). Returns nil for off / AOT-only mode.
+        static func parse(_ report: String) -> RegionUsage? {
+            for line in report.components(separatedBy: .newlines) {
+                let prefix = "code region: "
+                guard line.hasPrefix(prefix) else { continue }
+                let body = String(line.dropFirst(prefix.count))
+                let parts = body.components(separatedBy: " ").filter { !$0.isEmpty }
+                guard parts.count >= 4, parts[1] == "of", parts[3] == "MB",
+                      let used = Double(parts[0]), let capacity = Int(parts[2]), capacity > 0 else {
+                    continue
+                }
+                return RegionUsage(usedMB: used, capacityMB: capacity,
+                                   isFull: body.contains("(full:"))
+            }
+            return nil
+        }
+    }
+
     /// How executable memory is obtained. Mirrors the two branches of
     /// `ISHKernel.installJITRegionIfEnabled`.
     enum Route: Equatable {

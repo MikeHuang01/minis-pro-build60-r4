@@ -960,6 +960,9 @@ struct ToolLiveSheet: View {
     @State private var browserSnapshot: UIImage?
     @State private var snapshotTimer: Timer?
     @State private var showTerminal = false
+    /// [T-rerun-append-only] Failed-step retry asks first, then appends a fresh
+    /// AI turn; it never rewinds or deletes the existing transcript.
+    @State private var showRetryConfirmation = false
 
     @State private var navCopyDone = false
     /// Incremented when the current block publishes changes, forcing SwiftUI to re-render.
@@ -1132,6 +1135,18 @@ struct ToolLiveSheet: View {
             blockUpdateTick += 1
         }
         .compatDragIndicator(.hidden)
+        .compatAlert(
+            AppLocalized("Retry this step?"),
+            isPresented: $showRetryConfirmation,
+            message: AppLocalized("Ask the assistant to retry only this failed step using the failure reason. All earlier steps and history stay intact.")) {
+
+            CompatAlertAction(AppLocalized("Cancel"), role: .cancel) {
+
+            }
+            CompatAlertAction(AppLocalized("Retry")) {
+                retryFailedTool()
+            }
+        }
         // Tapping a URL in shell output (underlined via attributedShellLine)
         // routes through `activeSheet` so it shares one `.sheet(item:)`
         // modifier with the browser takeover below.
@@ -1212,13 +1227,12 @@ struct ToolLiveSheet: View {
     /// mechanism for the whole app — `retryFromToolBlock` also refuses while a
     /// turn is in flight, so a press during a stream cannot corrupt it.
     private func retryFailedTool() {
-        guard canRetryFailedTool else { return }
-        // Post synchronously while the owning AIChatView/listener is still
-        // mounted. toolBlocks contains the REAL blocks supplied by the
-        // presenter (not reconstructed IDs); canRetryFailedTool requires the
-        // stable toolUseId, so callback-only synthetic blocks cannot enter.
-        NotificationCenter.default.post(name: .rerunFromToolBlock, object: nil,
-                                        userInfo: ["blockId": block.id])
+        guard canRetryFailedTool, let sid = sessionId,
+              let vm = ViewModelCache.shared.get(for: sid) else { return }
+        // [T-rerun-append-only] The presenter's block is the real transcript
+        // block. The view model appends a user retry turn and keeps every
+        // existing block/message/history row.
+        if case .rejected = vm.retryFailedToolStepAppended(blockId: block.id) { return }
         presentationMode.wrappedValue.dismiss()
     }
 
@@ -1258,7 +1272,7 @@ struct ToolLiveSheet: View {
                 // it, the sheet was a dead end — read why the call broke, then
                 // close it and go hunt for the capsule.
                 if canRetryFailedTool {
-                    Button { retryFailedTool() } label: {
+                    Button { showRetryConfirmation = true } label: {
                         Image(systemName: CompatSymbol.resolve("arrow.clockwise"))
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundColor(.red)
@@ -1267,7 +1281,7 @@ struct ToolLiveSheet: View {
                             .clipShape(Circle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(LKey("Re-run From Here"))
+                    .accessibilityLabel(LKey("Retry this step"))
                     .accessibilityIdentifier("toolSheetRetryButton")
                 }
 
@@ -3866,6 +3880,7 @@ struct ClaudeToolDetailSheet: View {
     let onOpenComputer: () -> Void
     @Environment(\.presentationMode) private var presentationMode
     @Environment(\.chatSessionId) private var sessionId
+    @State private var showRetryConfirmation = false
 
     /// Only a real failed tool_use in an idle turn can be retried here.
     private var canRetryFailedTool: Bool {
@@ -3879,11 +3894,11 @@ struct ClaudeToolDetailSheet: View {
     }
 
     private func retryFailedTool() {
-        guard canRetryFailedTool else { return }
-        // The presenter supplied this real transcript block. Post while the
-        // owning chat listener remains mounted, then dismiss the detail.
-        NotificationCenter.default.post(name: .rerunFromToolBlock, object: nil,
-                                        userInfo: ["blockId": block.id])
+        guard canRetryFailedTool, let sid = sessionId,
+              let vm = ViewModelCache.shared.get(for: sid) else { return }
+        // [T-rerun-append-only] Same append-only AI retry as the capsule and
+        // the Minis Computer sheet; no rewind of the transcript.
+        if case .rejected = vm.retryFailedToolStepAppended(blockId: block.id) { return }
         presentationMode.wrappedValue.dismiss()
     }
 
@@ -4047,6 +4062,18 @@ struct ClaudeToolDetailSheet: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(UIColor.systemBackground))
+        .compatAlert(
+            AppLocalized("Retry this step?"),
+            isPresented: $showRetryConfirmation,
+            message: AppLocalized("Ask the assistant to retry only this failed step using the failure reason. All earlier steps and history stay intact.")) {
+
+            CompatAlertAction(AppLocalized("Cancel"), role: .cancel) {
+
+            }
+            CompatAlertAction(AppLocalized("Retry")) {
+                retryFailedTool()
+            }
+        }
     }
 
     private var header: some View {
@@ -4068,7 +4095,7 @@ struct ClaudeToolDetailSheet: View {
                 .accessibilityLabel(AppLocalized("Close"))
                 Spacer()
                 if canRetryFailedTool {
-                    Button { retryFailedTool() } label: {
+                    Button { showRetryConfirmation = true } label: {
                         Image(systemName: CompatSymbol.resolve("arrow.clockwise"))
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundColor(.red)
@@ -4076,7 +4103,7 @@ struct ClaudeToolDetailSheet: View {
                             .background(Circle().fill(Color(UIColor.secondarySystemBackground)))
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(LKey("Re-run From Here"))
+                    .accessibilityLabel(LKey("Retry this step"))
                     .accessibilityIdentifier("toolDetailRetryButton")
                 }
                 Button(action: onOpenComputer) {

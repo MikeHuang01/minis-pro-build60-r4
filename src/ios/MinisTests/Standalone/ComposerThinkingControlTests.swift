@@ -67,21 +67,22 @@ check("picker uses composer-only native inset grouped list", sheet.contains("Thi
 check("existing model picker keeps default appearance", sheet.contains("usesComposerStyle: Bool = false") && source("Views/Providers/SessionModelPicker.swift").contains("ThinkingLevelSheetView("))
 check("legacy picker row retains its original default button style", sheet.contains("ThinkingLevelRowInteraction(composerStyle: usesComposerStyle") && sheet.contains("if composerStyle") && sheet.contains("content\n        }"))
 check("Off and enabled tiers are separate groups", sheet.contains("thinkingRow(level: .off") && sheet.contains("if !enabledLevels.isEmpty") && sheet.contains("ForEach(enabledLevels"))
-// [T-thinking-sheet-native-icons] Every row draws the same native outlined
-// bulb and primary text; the selected blue checkmark is the only state accent.
+// [T-thinking-sheet-native-icons] Every row draws the native outlined bulb.
+// Unselected rows use regular secondary text/icon; only the selection turns
+// primary + semibold, with the blue checkmark as the accent.
 let thinkingSheet = between(sheet, "struct ThinkingLevelSheetView: View {", "// MARK: - Tool Copy Button")
 check("the picker body was extracted for the icon assertions", !thinkingSheet.isEmpty)
 check("every level row draws the native outlined bulb, not the PNG asset",
        thinkingSheet.contains("Image(systemName: CompatSymbol.resolve(\"lightbulb\"))")
        && thinkingSheet.contains(".font(.system(size: 16, weight: .regular))")
        && !thinkingSheet.contains("Image(\"ThinkingIcon\")"))
-check("all level rows use the same primary text and icon color",
-       thinkingSheet.components(separatedBy: ".foregroundColor(.primary)").count == 3
+check("unselected rows use secondary gray and selected rows primary",
+       thinkingSheet.contains(".foregroundColor(isSelected ? .primary : .secondary)")
        && !thinkingSheet.contains("let ink:")
        && !thinkingSheet.contains(".foregroundColor(ink)"))
-check("every level keeps the same body text style and primary icon",
-       thinkingSheet.contains("Text(level.displayName)\n                    .font(.body)\n                    .foregroundColor(.primary)")
-       && thinkingSheet.contains("Image(systemName: CompatSymbol.resolve(\"lightbulb\"))\n                    .font(.system(size: 16, weight: .regular))\n                    .foregroundColor(.primary)"))
+check("only the selected row becomes semibold",
+       thinkingSheet.contains("Text(level.displayName)\n                    .font(.body.weight(isSelected ? .semibold : .regular))\n                    .foregroundColor(isSelected ? .primary : .secondary)")
+       && thinkingSheet.contains("Image(systemName: CompatSymbol.resolve(\"lightbulb\"))\n                    .font(.system(size: 16, weight: .regular))\n                    .foregroundColor(isSelected ? .primary : .secondary)"))
 check("each level keeps its text and the selected blue check",
       thinkingSheet.contains("Text(level.displayName)")
       && thinkingSheet.contains("CompatSymbol.resolve(\"checkmark\")")

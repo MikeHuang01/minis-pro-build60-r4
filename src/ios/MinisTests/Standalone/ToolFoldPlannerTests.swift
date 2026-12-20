@@ -459,10 +459,10 @@ check("expanded Claude rows identify failed tool and one-line cause",
       sheet.contains("Text(ToolFoldPlanner.wireName(block))")
       && sheet.contains("ToolCapsuleView.failureReason(block)")
       && sheet.contains("Button { onSelect(block) } label:"))
-check("tool details keep complete failure output and retry uses existing route",
+check("tool details keep complete failure output and retry asks the model to redo that step",
       toolSheet.contains("else if let output = failedToolOutput")
       && toolSheet.contains("return message + \"\\n\\n\" + block.content")
-      && toolSheet.contains("NotificationCenter.default.post(name: .rerunFromToolBlock, object: nil,")
+      && toolSheet.contains("vm.retryFailedToolStepAppended(blockId: block.id)")
       && toolSheet.contains("toolDetailRetryButton"))
 check("the setting is read with a default of OFF",
       plannerSrc.contains("(UserDefaults.standard.object(forKey: settingsKey) as? Bool) ?? false")

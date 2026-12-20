@@ -6,6 +6,9 @@ jitC = rd('deps/ish/asbestos/guest-arm64/jit.c')
 jitH = rd('deps/ish/asbestos/guest-arm64/jit.h')
 kernel = rd('src/ios/iSH/ISHKernel.m')
 settings = rd('src/ios/Views/Settings/ToolsSettingsView.swift')
+runtime_section = rd('src/ios/Views/Settings/RuntimeJITSettingsSection.swift')
+capability = rd('src/ios/Views/Settings/RuntimeJITCapability.swift')
+jit_aot = rd('deps/ish/tools/jit_aot/gen.py')
 fails = 0
 def chk(lbl, v):
     global fails
@@ -23,7 +26,34 @@ chk("jit.c maps at region_capacity", 'map_dual(region_capacity)' in jitC and 'ma
 chk("setter declared both", 'void ish_jit_set_region_size(size_t bytes)' in jitC and 'void ish_jit_set_region_size(size_t bytes)' in jitH)
 chk("setter band", 'bytes < (1u << 20) || bytes > REGION_SIZE' in jitC)
 chk("describe real capacity", '(region_full ? region_capacity : (size_t) region_used) / 1048576.0' in jitC and '(unsigned) (region_capacity >> 20)' in jitC)
-chk("kernel clamp", 'if (mb < 16 || mb > 112) mb = 64;' in kernel)
+chk("kernel clamp", 'if (mb < 16 || mb > 256) mb = 192;' in kernel)
+chk("kernel debugger clamp", 'if (bytes > (256u << 20)) bytes = 256u << 20;' in kernel)
+chk("region ceiling", '#define REGION_SIZE (256u << 20)' in jitC
+    and '_Static_assert(REGION_SIZE <= (256u << 20)' in jitC)
+chk("dispatch range covers 256 MiB", 'put(e, 0xD35CFD4Au);' in jitC and 'lsr x10, x10, #28' in jitC)
+chk("far stub trampoline fits code+tail in one reservation",
+    'extra_words = 4 * nfar + pad_words' in jitC
+    and 'off > region_capacity - code_rounded - extra_bytes' in jitC
+    and '0x5800004Bu' in jitC and '0xD61F0160u' in jitC)
+chk("recorded far trampolines are exported safely",
+    'REL_EXIT_FAR' in jitC and 'far_exit' in jitC and 'far_stub' in jitC
+    and "kind == 'far_exit'" in jit_aot and "kind == 'far_stub'" in jit_aot
+    and 'adrp x11, {sp[1]}@PAGE' in jit_aot and 'i += 4' in jit_aot
+    and '#define JIT_CODE_VERSION 11' in jitC)
+chk("AOT direct links beyond b range are left unlinked",
+    'def link_fits(site_off, dest_off)' in jit_aot
+    and 'slot not in far_links' in jit_aot
+    and "seg['_far_links'] = far" in jit_aot)
+chk("picker exposes 16...256, default 192",
+    '@AppStorage("agent.jit.regionMB") private var jitRegionMB: Int = 192' in settings
+    and 'Stepper(value: $jitRegionMB, in: 16...256, step: 16)' in settings)
+chk("runtime JIT card reports real use and full fallback",
+    'ISHKernel.jitRuntimeStatusReport()' in runtime_section
+    and 'RuntimeJITCapability.RegionUsage.parse(snapshot.runtimeReport)' in runtime_section
+    and 'only blocks compiled from now on fall back to the gadget engine' in runtime_section
+    and 'never reclaimed or enlarged' in runtime_section
+    and 'static let defaultRegionMB = 192' in capability
+    and 'static let maxRegionMB = 256' in capability)
 b = between(kernel, 'if (!ish_os_enforces_txm() && [self jitSelfMapAvailable]) {', 'return YES;')
 chk("selfmap passes size", 'ish_jit_set_region_size((size_t) mb << 20)' in b)
 chk("weak import", 'ish_jit_set_region_size(size_t bytes) __attribute__((weak_import))' in kernel)

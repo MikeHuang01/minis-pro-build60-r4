@@ -33,6 +33,9 @@ private let logger = AppLogger(category: "ScheduledOffload")
     /// `args` carries the raw CLI strings (nil when absent). Returns either
     /// `{created: <job>}` or `{ok:false, error, message}`.
     @objc public static func create(args: NSDictionary) -> NSDictionary {
+        guard AgentToolSwitch.scheduled.isEnabled else {
+            return error("Scheduled Tasks are turned off in Settings › Agent Tools")
+        }
         func str(_ k: String) -> String? {
             guard let v = args[k] as? String, !v.isEmpty else { return nil }
             return v
@@ -199,7 +202,7 @@ private let logger = AppLogger(category: "ScheduledOffload")
                                      presetToolCall: ScheduledPresetToolCall?,
                                      targetDefaulted: Bool,
                                      creatorSessionId: String?, disabled: Bool) -> NSDictionary {
-        onMain {
+        return onMain {
             let registry = AgentJobRegistry.shared
             // [T-scheduled-default-follow-up] Resolve where the fires land NOW,
             // so a bad session id fails at create time instead of on every fire,
@@ -256,7 +259,10 @@ private let logger = AppLogger(category: "ScheduledOffload")
     // MARK: - list / delete / enable / run
 
     @objc public static func list() -> NSDictionary {
-        onMain {
+        guard AgentToolSwitch.scheduled.isEnabled else {
+            return error("Scheduled Tasks are turned off in Settings › Agent Tools")
+        }
+        return onMain {
             let registry = AgentJobRegistry.shared
             let jobs = registry.list().map { registry.jobDict($0) }
             return ["tasks": jobs, "count": jobs.count] as NSDictionary
@@ -264,7 +270,8 @@ private let logger = AppLogger(category: "ScheduledOffload")
     }
 
     @objc public static func delete(id: String) -> NSDictionary {
-        onMain {
+        guard AgentToolSwitch.scheduled.isEnabled else { return error("Scheduled Tasks are turned off in Settings › Agent Tools") }
+        return onMain {
             let registry = AgentJobRegistry.shared
             guard let job = registry.job(id: id) ?? registry.job(label: id) else {
                 return ["ok": false, "error": "not_found", "message": "no task with id=\(id)"] as NSDictionary
@@ -276,7 +283,8 @@ private let logger = AppLogger(category: "ScheduledOffload")
     }
 
     @objc public static func setEnabled(id: String, enabled: Bool) -> NSDictionary {
-        onMain {
+        guard AgentToolSwitch.scheduled.isEnabled || !enabled else { return error("Scheduled Tasks are turned off in Settings › Agent Tools") }
+        return onMain {
             let registry = AgentJobRegistry.shared
             guard let job = registry.job(id: id) ?? registry.job(label: id) else {
                 return ["ok": false, "error": "not_found", "message": "no task with id=\(id)"] as NSDictionary
@@ -287,7 +295,8 @@ private let logger = AppLogger(category: "ScheduledOffload")
     }
 
     @objc public static func run(id: String) -> NSDictionary {
-        onMain {
+        guard AgentToolSwitch.scheduled.isEnabled else { return error("Scheduled Tasks are turned off in Settings › Agent Tools") }
+        return onMain {
             let registry = AgentJobRegistry.shared
             guard let job = registry.job(id: id) ?? registry.job(label: id) else {
                 return ["ok": false, "error": "not_found", "message": "no task with id=\(id)"] as NSDictionary

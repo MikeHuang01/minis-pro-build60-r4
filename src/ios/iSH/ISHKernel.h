@@ -59,7 +59,7 @@ typedef void (^ISHCommandCompletionCallback)(NSString *output, NSError * _Nullab
 /// Install a prepared executable region into libish, if the user enabled JIT
 /// (`agent.linux.acceleration.mode == "jit"`) and a route exists. On the
 /// self-map route (pre-iOS 26) it sets libish's code-region size from
-/// `agent.jit.regionMB` (16...112 MB, default 64) before the first translation;
+/// `agent.jit.regionMB` (16...256 MB, default 192) before the first translation;
 /// on the debugger route it passes the same size to the allocator. Called from
 /// boot, before the first translated block. NO means "run gadgets", never an
 /// error state.
@@ -74,6 +74,9 @@ typedef void (^ISHCommandCompletionCallback)(NSString *output, NSError * _Nullab
 /// The runtime's own report (same text as /proc/ish/jit in the guest): mode,
 /// abi, each image (ok / rejected) and blocks / AOT hits per module.
 + (NSString *)aojitStatusReport;
+/// Runtime JIT report (same text as /proc/ish/jit): mode, real code-region
+/// used/capacity (and the full marker), and AOT image state. Safe off-main.
++ (NSString *)jitRuntimeStatusReport;
 
 /// Execute a command (starts interactive shell)
 /// @param command Command and arguments array, e.g. @[@"/bin/sh", @"-l"]

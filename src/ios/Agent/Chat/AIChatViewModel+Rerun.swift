@@ -549,6 +549,67 @@ extension AIChatViewModel {
         launchRerunAgentLoop(label: "retryFromToolBlock", resumeAt: asstMsgIdx, resumeBlocks: blockIdx)
     }
 
+    // MARK: - Append-only AI retry of one failed step [T-rerun-append-only]
+
+    /// Retry the failed tool step the user tapped without rewinding anything.
+    ///
+    /// The old `retryFromToolBlock` route was a destructive re-run: it dropped
+    /// the failed block, every later block and all later messages. That is not
+    /// what the failed-step refresh button should mean. Here the whole
+    /// transcript stays intact (messages, agentHistory and DB rows) and we
+    /// append one ordinary user turn carrying the failed step's name, what went
+    /// wrong, and an instruction to improve only that step. The model sees all
+    /// prior work — including the failure — and issues a fresh attempt as a new
+    /// step, so it can correct arguments or choose a better tool without losing
+    /// anything the user already has. The long-press "Re-run From Here" route
+    /// remains the explicit destructive rewind.
+    @discardableResult
+    func retryFailedToolStepAppended(blockId: UUID) -> ProgrammaticSubmitOutcome {
+        guard !isProcessing else { return .rejected(reason: "processing") }
+        let blocks = messages.filter { $0.role == .assistant }.flatMap(\.blocks)
+        guard let block = blocks.first(where: { $0.id == blockId }),
+              case .failed = block.toolStatus,
+              block.toolUseId?.isEmpty == false else {
+            return .rejected(reason: "not_failed_tool")
+        }
+        let toolName = Self.appendedRetryToolName(block)
+        let summary = (block.toolSummary ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let label = summary.isEmpty ? toolName : "\(toolName) — \(summary)"
+        let failure = Self.appendedRetryFailureSummary(block)
+        let prompt = String(
+            format: AppLocalized("Retry this failed step: %@\n\nFailure: %@\n\nPlease retry only this step, using the failure to improve the approach. Keep all earlier steps and history; do not restart the task."),
+            label, failure)
+        logger.info("[RetryDiag] append-only retry tool=\(toolName) failedStep=\(blockId.uuidString.prefix(8)) history=\(self.agentHistory.count) messages=\(self.messages.count)")
+        return submitProgrammaticPrompt(prompt, origin: .userRetry, silent: false, bypassContextPrompt: true)
+    }
+
+    private static func appendedRetryToolName(_ block: AssistantBlock) -> String {
+        switch block.kind {
+        case .shellTool: return "shell_execute"
+        case .fileReadTool: return "file_read"
+        case .fileWriteTool: return "file_write"
+        case .fileEditTool: return "file_edit"
+        case .browserTool: return "browser_use"
+        case .readImageTool: return "read_image"
+        case .memoryTool: return "memory"
+        case .delegateTool: return SubAgentDefinition.toolName
+        case .userAskTool: return UserAskTool.name
+        case .text, .thinking, .info: return "tool"
+        }
+    }
+
+    private static func appendedRetryFailureSummary(_ block: AssistantBlock) -> String {
+        var raw = block.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        if raw.isEmpty, case .failed(let message) = block.toolStatus {
+            raw = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if raw.isEmpty { return AppLocalized("Tool Failed") }
+        let first = raw.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .first(where: { !$0.isEmpty }) ?? raw
+        return first.count > 600 ? String(first.prefix(600)) + "…" : first
+    }
+
     /// Fallback ContentPart serialization if buildRawMessage returns nil
     /// (e.g. empty session id). Encodes only text/toolUse/toolResult parts —
     /// imageData parts are dropped (they're re-fetchable and not part of the

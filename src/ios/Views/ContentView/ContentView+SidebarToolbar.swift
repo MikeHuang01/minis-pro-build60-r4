@@ -395,6 +395,17 @@ extension ContentView {
             }
         }
         ToolbarItem(placement: .compatTopBarTrailing) {
+            if !isSelecting && AgentToolSwitch.scheduled.isEnabled {
+                Button {
+                    activeToolSheet = .scheduledTasks
+                } label: {
+                    Image(systemName: CompatSymbol.resolve("clock"))
+                        .font(.system(size: 15, weight: .medium))
+                }
+                .accessibilityLabel(Text(AppLocalized("Scheduled Tasks")))
+            }
+        }
+        ToolbarItem(placement: .compatTopBarTrailing) {
             if !isSelecting {
                 Menu {
                     Button {

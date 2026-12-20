@@ -339,6 +339,7 @@ check("iOS 26+ TXM threshold in the capability model matches the kernel's",
 // itself read as source text by the checks below.)
 let jitC = repoSource("deps/ish/asbestos/guest-arm64/jit.c")
 let jitH = repoSource("deps/ish/asbestos/guest-arm64/jit.h")
+let jitAOT = repoSource("deps/ish/tools/jit_aot/gen.py")
 
 check("jit.c maps the self-mapped region at the configured capacity, not the fixed REGION_SIZE",
       jitC.contains("map_dual(region_capacity)")
@@ -351,8 +352,45 @@ check("the setter refuses sizes outside the safe [1 MiB, REGION_SIZE] band",
 check("/proc/ish/jit reports the real region_capacity, not the compile-time REGION_SIZE",
       jitC.contains("(region_full ? region_capacity : (size_t) region_used) / 1048576.0")
       && jitC.contains("(unsigned) (region_capacity >> 20)"))
-check("the kernel clamps agent.jit.regionMB to 16...112 before either route",
-      kernel.contains("if (mb < 16 || mb > 112) mb = 64;"))
+check("the hard region ceiling is 256 MiB and the dispatch range test covers it",
+      jitC.contains("#define REGION_SIZE (256u << 20)")
+      && jitC.contains("_Static_assert(REGION_SIZE <= (256u << 20)")
+      && jitC.contains("put(e, 0xD35CFD4Au);")
+      && jitC.contains("lsr x10, x10, #28"))
+check("shared-stub branches beyond b range get a same-reservation x11 trampoline",
+      jitC.contains("extra_words = 4 * nfar + pad_words")
+      && jitC.contains("put(e, 0x5800004Bu);")
+      && jitC.contains("put(e, 0xD61F0160u);")
+      && jitC.contains("REL_EXIT_FAR")
+      && jitC.contains("far_exit")
+      && jitC.contains("far_stub")
+      && jitC.contains("#define JIT_CODE_VERSION 11"))
+check("the AOT exporter keeps 4-word far trampolines and targets the image's own stub",
+      jitAOT.contains("kind == 'far_exit'")
+      && jitAOT.contains("kind == 'far_stub'")
+      && jitAOT.contains("adrp x11, {sp[1]}@PAGE")
+      && jitAOT.contains("add x11, x11, {sp[1]}@PAGEOFF")
+      && jitAOT.contains("br x11")
+      && jitAOT.contains("i += 4"))
+check("AOT static direct links beyond b range fall back to unlinked slots",
+      jitAOT.contains("def link_fits(site_off, dest_off)")
+      && jitAOT.contains("slot not in far_links")
+      && jitAOT.contains("seg['_far_links'] = far"))
+check("a region allocation reserves code and trampolines together and cannot overflow",
+      jitC.contains("pthread_mutex_lock(&region_lock);")
+      && jitC.contains("off > region_capacity - code_rounded - extra_bytes")
+      && jitC.contains("extra_bytes > region_capacity - code_rounded"))
+check("the kernel clamps agent.jit.regionMB to 16...256, default 192, before either route",
+      kernel.contains("if (mb < 16 || mb > 256) mb = 192;")
+      && kernel.contains("if (bytes > (256u << 20)) bytes = 256u << 20;"))
+check("capability constants mirror the 16...256 range, 192 default and 16 step",
+      capability.contains("static let minRegionMB = 16")
+      && capability.contains("static let maxRegionMB = 256")
+      && capability.contains("static let defaultRegionMB = 192")
+      && capability.contains("static let regionStepMB = 16"))
+check("settings stepper exposes 16...256 in 16 MB steps and defaults to 192",
+      settingsTools.contains("Stepper(value: $jitRegionMB, in: 16...256, step: 16)")
+      && settingsTools.contains("@AppStorage(\"agent.jit.regionMB\") private var jitRegionMB: Int = 192"))
 let selfMapBranch = between(kernel,
                             "if (!ish_os_enforces_txm() && [self jitSelfMapAvailable]) {",
                             "return YES;")
@@ -365,6 +403,29 @@ check("the acceleration footer no longer promises a fixed 32 MB",
       && settingsTools.contains("The code region uses the size set above"))
 check("the picker states the size applies at the next launch",
       settingsTools.contains("Applied when Minis next launches"))
+check("the runtime JIT card reads real libish usage off-main and parses it",
+      section.contains("ISHKernel.jitRuntimeStatusReport()")
+      && section.contains("RuntimeJITCapability.RegionUsage.parse(snapshot.runtimeReport)")
+      && kernel.contains("+ (NSString *)jitRuntimeStatusReport")
+      && capability.contains("static func parse(_ report: String) -> RegionUsage?"))
+check("the runtime JIT card discloses one-time reservation, no reclaim, and full fallback",
+      section.contains("never reclaimed or enlarged")
+      && section.contains("only blocks compiled from now on fall back to the gadget engine")
+      && section.contains("192 MB default, 256 MB maximum")
+      && section.contains("cat /proc/ish/jit"))
+let regionCopyKeys = [
+    "Code region: %.1f of %d MB used",
+    "Full: only blocks compiled from now on fall back to the gadget engine; restart Minis to get a fresh region.",
+    "The code region is reserved once per Minis launch and is never reclaimed or enlarged. A changed size applies after Minis restarts; live usage is available in Linux with `cat /proc/ish/jit`.",
+    "For heavy Python, Node and package builds: 192 MB default, 256 MB maximum. Physical memory grows only as translated code is written.",
+]
+check("the new code-region copy is present in all three shipped languages",
+      regionCopyKeys.allSatisfy { key in
+          let en = localized(key, "en")
+          let hans = localized(key, "zh-Hans") ?? ""
+          let hant = localized(key, "zh-Hant") ?? ""
+          return en == key && !hans.isEmpty && !hant.isEmpty && hans != en && hant != en
+      })
 
 print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

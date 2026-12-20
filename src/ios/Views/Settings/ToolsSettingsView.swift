@@ -33,6 +33,7 @@ import UserNotifications
 enum AgentToolSwitch: String, CaseIterable {
     case browser = "agent.tools.browser.enabled"
     case agents = "agent.tools.agents.enabled"
+    case scheduled = "agent.tools.scheduledTasks.enabled"
     /// [T-user-ask] Default ON. Exposure also needs an interactive run
     /// (AIChatViewModel.computeUserAskExposure).
     case userAsk = "agent.tools.userAsk.enabled"
@@ -61,6 +62,7 @@ enum AgentToolSwitch: String, CaseIterable {
         case .browser: return true
         case .agents: return true
         case .userAsk: return UserAskSettings.defaultEnabled
+        case .scheduled: return true
         }
     }
 
@@ -81,12 +83,21 @@ enum AgentToolSwitch: String, CaseIterable {
         case "browser_use": return .browser
         case SubAgentDefinition.toolName: return .agents
         case UserAskTool.name: return .userAsk
+        case "minis-scheduled": return .scheduled
         default: return nil
         }
     }
 
     nonisolated static func isToolEnabled(_ toolName: String) -> Bool {
         governing(toolName)?.isEnabled ?? true
+    }
+
+    /// Apply the app-wide scheduled-task gate without deleting or rewriting
+    /// jobs. The registry keeps per-job enable/disable state; this gate only
+    /// affects whether any timer can fire and whether scheduling is exposed.
+    @MainActor
+    static func apply(enabled: Bool) {
+        ScheduledTaskGate.apply(enabled: enabled)
     }
 
     // MARK: Migration from the single master switch (cdbfd4f75)
@@ -194,8 +205,9 @@ struct ToolsSettingsView: View {
     /// device-environment probe lands after this page was opened.
     @ObservedObject private var deviceEnvironment = DeviceEnvironmentObserver.shared
     @AppStorage(AgentToolSwitch.browser.key) private var browserEnabled: Bool = AgentToolSwitch.browser.defaultValue
+    @AppStorage(AgentToolSwitch.scheduled.key) private var scheduledEnabled: Bool = AgentToolSwitch.scheduled.defaultValue
     @AppStorage(LinuxAcceleration.modeKey) private var accelMode: String = LinuxAcceleration.optimized
-    @AppStorage("agent.jit.regionMB") private var jitRegionMB: Int = 64
+    @AppStorage("agent.jit.regionMB") private var jitRegionMB: Int = 192
     /// [T-device-shell] `agent.run.environment` — app / device / hybrid.
     @AppStorage(AgentRunEnvironment.key) private var runEnvironment: String = AgentRunEnvironment.app.rawValue
     @AppStorage(QueuedMessageDelivery.key) private var queuedMessageDelivery: String = QueuedMessageDelivery.app.rawValue
@@ -215,6 +227,7 @@ struct ToolsSettingsView: View {
     @AppStorage(UserAskSettings.timeoutMinutesKey) private var userAskTimeout: Int = UserAskSettings.defaultTimeoutMinutes
     @AppStorage(UserAskSettings.notifyInBackgroundKey) private var userAskNotify: Bool = UserAskSettings.defaultNotifyInBackground
     @State private var notificationsDenied = false
+    @State private var showScheduledTasks = false
     // [T-tool-loading-mode] Mirrors ToolLoadingSettings.globalMode. Deliberately
     // @State, not @AppStorage: the value is a rawValue Int and the resolver must
     // stay the single decoder for legacy/Android-written values.
@@ -239,7 +252,7 @@ struct ToolsSettingsView: View {
                 .labelsHidden()
 
                 if accelMode == LinuxAcceleration.jit {
-                    Stepper(value: $jitRegionMB, in: 16...112, step: 16) {
+        Stepper(value: $jitRegionMB, in: 16...256, step: 16) {
                         HStack {
                             Text(AppLocalized("Code Region"))
                             Spacer()
@@ -349,6 +362,22 @@ struct ToolsSettingsView: View {
                 Text(AppLocalized("Browse the web in the in-app browser: open pages, read them, click and type. Stable and on by default. When off, the tool is removed from every conversation — the model does not see it at all."))
             }
 
+            Section {
+                toolRow(AppLocalized("Scheduled Tasks"), tool: "minis-scheduled", icon: "clock", isOn: $scheduledEnabled)
+                    .onChange(of: scheduledEnabled) { enabled in
+                        AgentToolSwitch.apply(enabled: enabled)
+                    }
+                if scheduledEnabled {
+                    Button {
+                        showScheduledTasks = true
+                    } label: {
+                        Label(AppLocalized("All Scheduled Tasks"), systemImage: CompatSymbol.resolve("list.bullet"))
+                    }
+                }
+            } footer: {
+                Text(AppLocalized("Lets the assistant schedule prompts to run later or on a schedule (minis-scheduled). When off, the assistant is not told about it, existing tasks pause (they are kept), and the Scheduled Tasks button on the chat list is hidden."))
+            }
+
             // [T-model-optimization-per-model] Per-model entry point. The
             // switch itself lives in the model picker (where the model is),
             // and this row is the discoverable way to reach every model that
@@ -381,6 +410,9 @@ struct ToolsSettingsView: View {
         .navigationTitle(LKey("Agent Tools"))
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
+            // Enforce the persisted global scheduled-task gate when Settings is
+            // opened after a process launch; default is ON for new installs.
+            AgentToolSwitch.apply(enabled: AgentToolSwitch.scheduled.isEnabled)
             // [T-tool-loading-mode] Re-read the global value: another surface
             // (minis-config, a settings reset) may have changed it while this
             // view was off screen.
@@ -415,6 +447,11 @@ struct ToolsSettingsView: View {
         }
         .sheet(item: $runtimeDestination) { destination in
             RuntimeEnvironmentSheet(destination: destination)
+        }
+        .sheet(isPresented: $showScheduledTasks) {
+            CompatNavigationStack {
+                ScheduledTasksSettingsView()
+            }
         }
         .compatTask {
             let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
@@ -745,12 +782,35 @@ enum ModelOptimizationSettings {
 
     /// Per-model override prefix. Full key: `agent.model.optimization.<modelID>`.
     static let perModelPrefix = "agent.model.optimization."
+    /// Model IDs the user removed from the per-model optimisation list. This
+    /// is a UI list preference only; the model stays configured in its LLM
+    /// Provider. Removing a row also drops its override, so it follows global.
+    static let hiddenModelsKey = "agent.model.optimization.hiddenModelIDs"
     /// Which model the agent is currently bound to, so the request path (which
     /// has no model id in scope at some call sites) can resolve the per-model
     /// key without being rebuilt. Written by the model pickers on selection.
     static let activeModelKey = "agent.model.activeModelID"
 
     static func key(for modelID: String) -> String { perModelPrefix + modelID }
+
+    /// Model IDs currently hidden from the per-model optimisation list.
+    static func hiddenModelIDs() -> Set<String> {
+        Set(UserDefaults.standard.stringArray(forKey: hiddenModelsKey) ?? [])
+    }
+
+    /// Hide or restore a row without touching the configured model itself.
+    /// Hiding clears any per-model override so the model follows the global
+    /// default while it is absent from the list.
+    static func setHidden(_ hidden: Bool, for modelID: String) {
+        var ids = hiddenModelIDs()
+        if hidden {
+            ids.insert(modelID)
+            setMode(inherit, for: modelID)
+        } else {
+            ids.remove(modelID)
+        }
+        UserDefaults.standard.set(ids.sorted(), forKey: hiddenModelsKey)
+    }
 
     /// Only DeepSeek and Claude get the per-model switch — the two families the
     /// optimisations were tuned against.
@@ -1184,13 +1244,42 @@ struct ModelOptimizationSettingsView: View {
     /// Local copy so the menu label refreshes: `UserDefaults` writes do not
     /// invalidate a SwiftUI body on their own.
     @State private var globalMode: String = ModelOptimizationSettings.globalMode
+    @State private var hiddenIDs: Set<String> = ModelOptimizationSettings.hiddenModelIDs()
+    @State private var showAddSheet = false
 
+    /// One row per model ID. The same model can be present under several
+    /// provider instances, but its optimisation setting is keyed by model id
+    /// only; showing every entry duplicated identical controls. Keep a stable
+    /// representative entry for each id.
     private var models: [ModelEntry] {
-        store.config.modelEntries
-            .filter { ModelOptimizationSettings.supportsPerModel($0.model.id) }
-            .sorted {
-                $0.model.displayName.localizedCaseInsensitiveCompare($1.model.displayName) == .orderedAscending
-            }
+        var unique: [String: ModelEntry] = [:]
+        for entry in store.config.modelEntries
+        where ModelOptimizationSettings.supportsPerModel(entry.model.id) && unique[entry.model.id] == nil {
+            unique[entry.model.id] = entry
+        }
+        return unique.values.sorted {
+            let order = $0.model.displayName.localizedCaseInsensitiveCompare($1.model.displayName)
+            if order != .orderedSame { return order == .orderedAscending }
+            return $0.model.id < $1.model.id
+        }
+    }
+
+    private var visibleModels: [ModelEntry] {
+        models.filter { !hiddenIDs.contains($0.model.id) }
+    }
+
+    private var hiddenModels: [ModelEntry] {
+        models.filter { hiddenIDs.contains($0.model.id) }
+    }
+
+    private func hideModel(_ modelID: String) {
+        ModelOptimizationSettings.setHidden(true, for: modelID)
+        hiddenIDs = ModelOptimizationSettings.hiddenModelIDs()
+    }
+
+    private func restoreModel(_ modelID: String) {
+        ModelOptimizationSettings.setHidden(false, for: modelID)
+        hiddenIDs = ModelOptimizationSettings.hiddenModelIDs()
     }
 
     var body: some View {
@@ -1215,11 +1304,13 @@ struct ModelOptimizationSettingsView: View {
             }
 
             Section {
-                if models.isEmpty {
-                    Text(AppLocalized("No DeepSeek or Claude model yet. Add one under LLM Providers first."))
+                if visibleModels.isEmpty {
+                    Text(AppLocalized(models.isEmpty
+                                      ? "No DeepSeek or Claude model yet. Add one under LLM Providers first."
+                                      : "No models shown. Add an existing model below."))
                         .foregroundColor(.secondary)
                 }
-                ForEach(models) { entry in
+                ForEach(visibleModels) { entry in
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(entry.model.displayName)
@@ -1230,6 +1321,18 @@ struct ModelOptimizationSettingsView: View {
                         Spacer()
                         ModelOptimizationModePicker(modelID: entry.model.id)
                     }
+                    .swipeActions(edge: .trailing) {
+                        Button(role: .destructive) {
+                            hideModel(entry.model.id)
+                        } label: {
+                            Label(AppLocalized("Delete"), systemImage: CompatSymbol.resolve("trash"))
+                        }
+                    }
+                }
+                Button {
+                    showAddSheet = true
+                } label: {
+                    Label(AppLocalized("Add Existing Model"), systemImage: CompatSymbol.resolve("plus.circle"))
                 }
             } footer: {
                 Text(AppLocalized("Optimization Logic keeps the prompt prefix byte-stable and extends the tools cache TTL to 1 hour. App Default sends the request the way the app has always sent it — note that stable key ordering (.sortedKeys) still applies under App Default, because it is an unconditional correctness/determinism pass in the JSON encoder, not part of the optimisation set: an A/B comparison therefore measures the optimisation logic itself, not key ordering. A per-model choice wins over the global mode above."))
@@ -1239,6 +1342,48 @@ struct ModelOptimizationSettingsView: View {
         .navigationTitle(LKey("Model Optimization"))
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { globalMode = ModelOptimizationSettings.globalMode }
+        .sheet(isPresented: $showAddSheet) {
+            CompatNavigationStack {
+                List {
+                    if hiddenModels.isEmpty {
+                        Text(AppLocalized("All configured DeepSeek and Claude models are already shown."))
+                            .foregroundColor(.secondary)
+                    } else {
+                        Section {
+                            ForEach(hiddenModels) { entry in
+                                Button {
+                                    restoreModel(entry.model.id)
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(entry.model.displayName)
+                                            Text(entry.model.id)
+                                                .font(.system(.caption, design: .monospaced))
+                                                .foregroundColor(.secondary)
+                                        }
+                                        Spacer()
+                                        Image(systemName: CompatSymbol.resolve("plus.circle.fill"))
+                                            .foregroundColor(.accentColor)
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        } footer: {
+                            Text(AppLocalized("Restored models follow the global default until you choose a per-model mode."))
+                        }
+                    }
+                }
+                .compatInsetGroupedList()
+                .navigationTitle(LKey("Add Existing Model"))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .compatTopBarTrailing) {
+                        Button(AppLocalized("Done")) { showAddSheet = false }
+                    }
+                }
+            }
+        }
     }
 }
 

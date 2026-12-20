@@ -260,7 +260,8 @@ extension AIChatViewModel {
         guard let parts = ToolDocCatalog.splitManualBlock(rawBaseSystemPrompt) else { return [:] }
         var sections: [String: String] = [:]
         for entry in ToolDocCatalog.cliEntries {
-            if let body = ToolDocCatalog.cliSection(id: entry.id, in: parts.block) {
+            if entry.id != "minis-scheduled" || Self.toolEnabled(.scheduled),
+               let body = ToolDocCatalog.cliSection(id: entry.id, in: parts.block) {
                 sections[entry.id] = body
             }
         }
@@ -272,7 +273,8 @@ extension AIChatViewModel {
     func toolLoadingAdjustedPrompt(_ raw: String) -> String {
         guard let parts = ToolDocCatalog.splitManualBlock(raw) else { return raw }
         let body = resolvedToolLoadingMode == .onDemand
-            ? ToolDocCatalog.cliIndexSection(browserEnabled: Self.toolEnabled(.browser))
+            ? ToolDocCatalog.cliIndexSection(browserEnabled: Self.toolEnabled(.browser),
+                                              scheduledEnabled: Self.toolEnabled(.scheduled))
             : parts.block
         return parts.prefix + body + parts.suffix
     }
@@ -436,9 +438,10 @@ enum ToolDocCatalog {
 
     /// Ids that actually exist in this build/run. `minis-browser-use` is only
     /// in the prompt when the Browser Use switch is on.
-    static func availableCLIIDs(browserEnabled: Bool) -> [String] {
+    static func availableCLIIDs(browserEnabled: Bool, scheduledEnabled: Bool = true) -> [String] {
         cliEntries
-            .filter { $0.id != "minis-browser-use" || browserEnabled }
+            .filter { ($0.id != "minis-browser-use" || browserEnabled)
+                && ($0.id != "minis-scheduled" || scheduledEnabled) }
             .map(\.id)
     }
 
@@ -456,7 +459,7 @@ enum ToolDocCatalog {
     }
 
     /// The replacement for the manual block in onDemand mode.
-    static func cliIndexSection(browserEnabled: Bool) -> String {
+    static func cliIndexSection(browserEnabled: Bool, scheduledEnabled: Bool = true) -> String {
         var lines: [String] = [
             "Tool and CLI documentation is loaded on demand in this conversation.",
             "The CLI manuals that are normally inline are replaced by this index. Before using one for the first time, call `load_tool_docs` with its id; the returned text is written to history once and stays valid for the rest of the session.",
@@ -464,7 +467,8 @@ enum ToolDocCatalog {
             "CLI ids:",
         ]
         for entry in cliEntries
-            where entry.id != "minis-browser-use" || browserEnabled {
+            where (entry.id != "minis-browser-use" || browserEnabled)
+                && (entry.id != "minis-scheduled" || scheduledEnabled) {
             lines.append("- `\(entry.id)` — \(entry.title): \(entry.summary).")
         }
         lines.append("")
