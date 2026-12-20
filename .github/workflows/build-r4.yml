@@ -649,16 +649,16 @@ jobs:
           - Model Optimization: duplicate rows for the same model id are
             collapsed into one. Swipe left removes a row from this list (the
             model stays in LLM Providers and its override is cleared so it
-            follows the global default). "Add Existing Model" restores
+            follows the global default). 'Add Existing Model' restores
             configured DeepSeek/Claude models from a sheet.
           - Failed step retry: the refresh button now asks for confirmation and
             uses an append-only AI retry. The complete history (including the
             failed step and anything after it) stays intact; the model receives
             the step name and failure reason and produces a new attempt. The
-            explicit long-press "Re-run From Here" still performs its labelled
+            explicit long-press 'Re-run From Here' still performs its labelled
             destructive rewind.
-          - Scheduled Tasks: new Tools switch (default on) and "All Scheduled
-            Tasks" manager with pause/resume, delete, run now and cancel
+          - Scheduled Tasks: new Tools switch (default on) and 'All Scheduled
+            Tasks' manager with pause/resume, delete, run now and cancel
             running. Turning the switch off pauses existing jobs without
             deleting them, hides the chat-list clock entry and removes
             minis-scheduled from the tool schema, prompt, CLI bridge and docs.
@@ -675,7 +675,7 @@ jobs:
             links them into the app; images are tied to the runtime and tool
             builds, not downloaded at runtime. The offline package installer
             now uses apk fetch --recursive so dependencies are present in the
-            cache (fixes the "masked in: --no-network" error). The AOJIT screen
+            cache (fixes the 'masked in: --no-network' error). The AOJIT screen
             separates built-in images from tool packages and shows a single
             honest explanation when no image is built in.
           - Settings responsiveness: SettingsSheet now logs body-build and
