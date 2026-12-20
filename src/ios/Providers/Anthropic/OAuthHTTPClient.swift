@@ -611,7 +611,7 @@ let anthropicRequestIdleTimeout: TimeInterval = 600
 /// server later answered 200 (the Ark reasoning-model report). Reproduced
 /// off-device with the same outer-600 / inner-.default pair: failed at 61 s
 /// against a server delaying 75 s; with this configuration it returned 200.
-func makeInnerProtocolSession(delegate: URLSessionDataDelegate, tag: String = "default") -> URLSession {
+func makeInnerProtocolSession(delegate: URLSessionDelegate, tag: String = "default") -> URLSession {
     let config = URLSessionConfiguration.default
     config.timeoutIntervalForRequest = anthropicRequestIdleTimeout
     // [T-net-ios-phase3] The inner session does the real network I/O, so it is

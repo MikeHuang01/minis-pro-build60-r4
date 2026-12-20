@@ -117,7 +117,7 @@ struct NetworkSettingsView: View {
             Toggle(isOn: Binding(
                 get: { hub.settings.routingEnabled },
                 set: { hub.setRoutingEnabled($0) })) {
-                NetworkRowLabel("Network Routing", symbol: "network", color: .indigo)
+                NetworkRowLabel("Network Routing", symbol: "network", color: Color(UIColor.systemIndigo))
             }
             NavigationLink {
                 NetworkDiagnoseView()
@@ -221,7 +221,7 @@ struct NetworkSettingsView: View {
                              : (URL(string: hub.settings.controlURL)?.host ?? hub.settings.controlURL))
                             .lineLimit(1)
                     } label: {
-                        NetworkRowLabel("Control Server", symbol: "server.rack", color: .teal)
+                        NetworkRowLabel("Control Server", symbol: "server.rack", color: Color(UIColor.systemTeal))
                     }
                 }
                 HStack {
@@ -262,7 +262,7 @@ struct NetworkSettingsView: View {
                         CompatLabeledContent {
                             Text(verbatim: "\(hub.tailscale.peers.filter(\.online).count)/\(hub.tailscale.peers.count)")
                         } label: {
-                            NetworkRowLabel("Devices", symbol: "desktopcomputer", color: .indigo)
+                            NetworkRowLabel("Devices", symbol: "desktopcomputer", color: Color(UIColor.systemIndigo))
                         }
                     }
                     Button {
@@ -481,8 +481,8 @@ private extension NetworkScope {
         switch self {
         case .shell: return .green
         case .browser: return .blue
-        case .mcp: return .teal
-        case .backup: return .indigo
+        case .mcp: return Color(UIColor.systemTeal)
+        case .backup: return Color(UIColor.systemIndigo)
         }
     }
 }
@@ -557,7 +557,7 @@ private struct AddProviderRoutesView: View {
                             if selected.contains(instance.id) {
                                 Image(systemName: "checkmark")
                                     .foregroundColor(Color.accentColor)
-                                    .fontWeight(.semibold)
+                                    .font(.system(size: 12, weight: .semibold))
                             }
                         }
                         .contentShape(Rectangle())

@@ -156,7 +156,7 @@ jobs:
           # `aot` is in the key so a recording's images invalidate the cached
           # deps/libs and libish_aot.a is rebuilt (the .S are not in the cache
           # path itself, so a hit never silently ships the previous archive).
-          key: minis-r4-deps-${{ runner.os }}-${{ hashFiles('deps/build_*.sh', 'deps/prepare_alpine_rootfs.sh', 'deps/ish/asbestos/guest-arm64/jit.c', 'deps/aot/**', 'deps/lame-3.100/configure', 'deps/rclone-mobile/go.sum') }}
+          key: minis-r4-deps-${{ runner.os }}-${{ hashFiles('deps/build_*.sh', 'deps/prepare_alpine_rootfs.sh', 'deps/ish/asbestos/guest-arm64/jit.c', 'deps/aot/**', 'deps/lame-3.100/configure', 'deps/rclone-mobile/**') }}
           # jit.c changed for R10, so the exact key is new. Restore the previous
           # R9 cache as a fallback: the unchanged FFmpeg/LAME/Rclone/rootfs
           # artifacts are reused (have=*), while Build iSH still runs because
@@ -238,8 +238,13 @@ jobs:
           ls -lh deps/resources
 
       - name: Build Rclone xcframework
-        if: steps.cache-deps.outputs.cache-hit != 'true' && steps.have.outputs.rclone != 'true'
+        # R12 changes Go sources (nethub/tsnet exports). The restored fallback
+        # cache can contain the previous Rclone.xcframework, so on an exact
+        # cache miss rebuild it even when the fallback already has one; the
+        # header must expose MinisTsSetControlURL and the new proxy hooks.
+        if: steps.cache-deps.outputs.cache-hit != 'true'
         run: |
+          rm -rf deps/frameworks/Rclone.xcframework deps/build/rclone
           ./deps/build_rclone_ios.sh
           ls -d deps/frameworks/Rclone.xcframework
 

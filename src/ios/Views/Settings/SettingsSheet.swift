@@ -582,7 +582,7 @@ struct SettingsSheet: View {
                 Label {
                     Text("Shell Container DNS")
                 } icon: {
-                    SettingsRowIcon(symbol: "server.rack", size: 10.5, color: .teal)
+                    SettingsRowIcon(symbol: "server.rack", size: 10.5, color: Color(UIColor.systemTeal))
                 }
             }
             // [FEAT-261019-10] minis-bonjour on/off (default on); independent
@@ -744,6 +744,16 @@ struct SettingsSheet: View {
             appendSettingsDestination(.mcpIntegrations)
         case .mcpServerDetail(let id):
             appendSettingsDestination(.mcpServerDetail(serverId: id))
+        case .network:
+            appendSettingsDestination(.network)
+        case .tailscale:
+            appendSettingsDestination(.tailscale)
+        case .proxies:
+            appendSettingsDestination(.proxies)
+        case .proxyDetail(let proxyId):
+            appendSettingsDestination(.proxyDetail(proxyId: proxyId))
+        case .containerDns:
+            appendSettingsDestination(.containerDns)
         }
         deepLink.pendingSettingsTarget = nil
     }

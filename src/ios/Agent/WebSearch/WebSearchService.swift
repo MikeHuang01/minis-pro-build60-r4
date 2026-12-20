@@ -25,7 +25,7 @@ enum WebSearchSettings {
     }
     @MainActor static var currentModelHasAdapter: Bool {
         ProviderConfigStore.shared.config.instances.contains { instance in
-            instance.isEnabled && automaticAdapter(instance.providerType) != "off"
+            instance.isEnabled && WebSearchService.automaticAdapter(instance.providerType) != "off"
         } || isConfigured
     }
     @MainActor static func isAvailable(currentEntryId: String?) -> Bool {

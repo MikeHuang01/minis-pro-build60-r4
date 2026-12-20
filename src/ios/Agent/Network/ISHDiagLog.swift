@@ -266,7 +266,7 @@ final class ISHDiagLog {
     }
 
     private func writeSnapshot(reason: String) {
-        let now = ISHDiagCProbes.ishCounters().map(ISHDiagFormat.parse) ?? [:]
+        let now = ISHDiagFormat.parse(ISHDiagCProbes.ishCounters())
         let delta = ISHDiagFormat.delta(old: last, new: now)
         last = now
         let pool = ISHDiagFormat.parse(ISHDiagCProbes.netPoolCounters())
@@ -289,7 +289,7 @@ final class ISHDiagLog {
             startedAt: startedAt, lastAt: Date().timeIntervalSince1970, counters: now,
             aot: ISHKernel.isAOJITEnabled(), thermal: thermal)
         if let data = try? JSONEncoder().encode(run) {
-            try? data.write(to: Self.lastRunURL, options: .atomic)
+            try? data.write(to: Self.lastRunURL, options: Data.WritingOptions.atomic)
         }
     }
 

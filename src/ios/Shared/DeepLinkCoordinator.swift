@@ -36,6 +36,12 @@ enum SettingsDeepLinkTarget: Equatable {
     /// edit form (where the Authorize button lives).
     case mcpIntegrations
     case mcpServerDetail(serverId: String)
+    // [R12] Settings › Network rows and the banners/pills that jump to them.
+    case network
+    case tailscale
+    case proxies
+    case proxyDetail(proxyId: String)
+    case containerDns
 }
 
 @MainActor

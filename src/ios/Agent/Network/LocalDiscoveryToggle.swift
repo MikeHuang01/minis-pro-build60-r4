@@ -22,7 +22,7 @@ struct LocalDiscoveryToggle: View {
                         .foregroundColor(.secondary)
                 }
             } icon: {
-                NetworkIcon(symbol: "dot.radiowaves.left.and.right", color: .cyan)
+                NetworkIcon(symbol: "dot.radiowaves.left.and.right", color: Color(UIColor.systemCyan))
             }
         }
     }
