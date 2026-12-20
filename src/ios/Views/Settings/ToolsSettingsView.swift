@@ -701,7 +701,10 @@ struct WebSearchSettingsView: View {
     }
 
     var body: some View {
-        Form {
+        // A plain inset-grouped List (as on the Environment Variables page)
+        // keeps every row native on iOS 14 and avoids Form's style-config
+        // initializer on the 14.0 deployment floor.
+        List {
             Section(header: Text(AppLocalized("Search Source"))) {
                 Picker(AppLocalized("Source"), selection: $sourceRaw) {
                     Text(AppLocalized("Follow Current Model")).tag("follow")
@@ -754,6 +757,7 @@ struct WebSearchSettingsView: View {
                     .foregroundColor(provider != .none && !apiKey.isEmpty ? .green : .secondary)
             }
         }
+        .listStyle(.insetGrouped)
         .navigationTitle(AppLocalized("Search API Settings"))
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { apiKey = WebSearchSettings.apiKey }
