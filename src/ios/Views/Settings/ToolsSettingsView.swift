@@ -716,14 +716,14 @@ struct WebSearchSettingsView: View {
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
-            Section(header: Text(AppLocalized("Search API"))) {
+            Section(header: Text(AppLocalized("Search API")), footer: Text(AppLocalized("Choose Tavily, Brave Search, or Exa. The key is stored in the Keychain and is not included in prompts or logs. Search requests go directly to the selected API."))) {
                 Picker(AppLocalized("Provider"), selection: $providerRaw) {
                     ForEach(WebSearchSettings.Provider.allCases) { item in
                         Text(item.title).tag(item.rawValue)
                     }
                 }
                 if provider != .none {
-                    SecureField(AppLocalized(provider.keyPlaceholder), text: $apiKey)
+                    SecureField(LocalizedStringKey(provider.keyPlaceholder), text: $apiKey)
                         .textContentType(.password)
                         .autocapitalization(.none)
                         .disableAutocorrection(true)
@@ -731,8 +731,6 @@ struct WebSearchSettingsView: View {
                         WebSearchSettings.saveAPIKey(apiKey.trimmingCharacters(in: .whitespacesAndNewlines))
                     }
                 }
-            } footer: {
-                Text(AppLocalized("Choose Tavily, Brave Search, or Exa. The key is stored in the Keychain and is not included in prompts or logs. Search requests go directly to the selected API."))
             }
             Section(header: Text(AppLocalized("Provider Adapter Overrides"))) {
                 ForEach(ProviderConfigStore.shared.config.instances) { instance in
