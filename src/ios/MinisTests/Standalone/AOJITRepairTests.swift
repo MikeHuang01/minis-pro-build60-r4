@@ -240,16 +240,19 @@ let exactRoot = try freshRoot("exact-root")
 let (exactCode, exactOutput) = try run(root: exactRoot, state: "normal", spec: "python3=3.12.16-r0")
 let exactCalls = try String(contentsOf: callLog, encoding: .utf8)
 let exactFetchCalls = exactCalls.split(separator: "\n").map(String.init).filter { $0.hasPrefix("fetch --recursive") }
+// The call log is shared by every scenario and only appended to. Earlier
+// same-series scenarios legitimately fetched python3 by name, so select the
+// python fetch lines rather than assuming this scenario owns the whole log.
+let exactPythonFetches = exactFetchCalls.filter { $0.hasSuffix("--no-progress python3") }
+let exactPinnedFetches = exactFetchCalls.filter { $0.contains("--no-progress python3=") }
 // The call log also contains planning/offline simulate calls that legitimately
 // pin name=version. Only the FETCH call must use the plain package name.
 check("exact available version uses safe offline path with pure-name fetch and no fallback",
       exactCode == 0 && !exactOutput.contains("AOJIT-FALLBACK-USED")
         && exactOutput.contains("AOJIT-INSTALLED python3=3.12.16-r0")
-        && exactFetchCalls.count == 1
-        && exactFetchCalls[0].contains("fetch --recursive --cache-dir")
-        && exactFetchCalls[0].contains("--output ")
-        && exactFetchCalls[0].hasSuffix("--no-progress python3")
-        && !exactFetchCalls[0].hasSuffix("--no-progress python3=3.12.16-r0"))
+        && !exactPythonFetches.isEmpty
+        && exactPythonFetches.allSatisfy { $0.contains("fetch --recursive --cache-dir") && $0.contains("--output ") }
+        && exactPinnedFetches.isEmpty)
 
 print("▶️ Constraint, dependency and concurrent-change protection")
 let installedRoot = try freshRoot("installed-root")
