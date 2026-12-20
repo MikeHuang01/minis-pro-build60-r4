@@ -188,7 +188,7 @@ struct SettingsSheet: View {
         .preferredColorScheme(appearanceMode == 1 ? .light : appearanceMode == 2 ? .dark : nil)
         .appFontScale()
         let bodyBuildMS = (CFAbsoluteTimeGetCurrent() - bodyStartedAt) * 1000
-        Self.logBodyBuildIfSlow(bodyBuildMS)
+        let _ = Self.logBodyBuildIfSlow(bodyBuildMS)
         decoratedRoot
     }
 

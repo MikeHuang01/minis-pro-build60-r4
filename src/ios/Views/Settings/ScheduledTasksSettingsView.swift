@@ -59,7 +59,7 @@ struct ScheduledTasksSettingsView: View {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(job.label ?? job.title).font(.headline).lineLimit(2)
-                    Text(job.trigger.logLabel).font(.caption.monospaced()).foregroundColor(.secondary)
+                    Text(job.trigger.logLabel).font(.system(.caption, design: .monospaced)).foregroundColor(.secondary)
                 }
                 Spacer(minLength: 8)
                 Text(status(job)).font(.caption.weight(.semibold))
@@ -95,14 +95,16 @@ struct ScheduledTasksSettingsView: View {
                 }
                 .disabled(!AgentToolSwitch.scheduled.isEnabled || !job.isEnabled || job.state != .pending || job.fireInFlight)
 
-                Button(role: .destructive) { pendingDelete = job } label: {
-                    Image(systemName: CompatSymbol.resolve("trash"))
+                Button { pendingDelete = job } label: {
+                    Image(systemName: CompatSymbol.resolve("trash")).foregroundColor(.red)
                 }
                 .accessibilityLabel(Text(AppLocalized("Delete scheduled task")))
             }
             if job.state == .running {
-                Button(AppLocalized("Cancel running task"), role: .destructive) {
+                Button {
                     registry.cancel(jobId: job.id, reason: "cancelled in Scheduled Tasks settings", silent: false)
+                } label: {
+                    Text(AppLocalized("Cancel running task")).foregroundColor(.red)
                 }
             }
         }
@@ -112,7 +114,7 @@ struct ScheduledTasksSettingsView: View {
 
     private func status(_ job: AgentJob) -> String {
         if job.state == .running { return AppLocalized("Running") }
-        if job.state != .pending { return AppLocalized(job.state.rawValue.capitalized) }
+        if job.state != .pending { return job.state.rawValue.capitalized }
         if !AgentToolSwitch.scheduled.isEnabled { return AppLocalized("Paused: Scheduled Tasks is off") }
         return job.isEnabled ? AppLocalized("Enabled") : AppLocalized("Paused")
     }

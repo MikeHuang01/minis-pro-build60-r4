@@ -24,7 +24,7 @@ check("model optimisation rows are deduplicated by model id",
       && tools.contains("var unique: [String: ModelEntry] = [:]")
       && tools.contains("ForEach(visibleModels)"))
 check("swipe-left removes a row only from the optimisation list and clears its override",
-      tools.contains(".swipeActions(edge: .trailing)") 
+      tools.contains(".onDelete { offsets in") 
       && tools.contains("ModelOptimizationSettings.setHidden(true, for: modelID)")
       && tools.contains("setMode(inherit, for: modelID)")
       && tools.contains("hiddenModelsKey = \"agent.model.optimization.hiddenModelIDs\""))

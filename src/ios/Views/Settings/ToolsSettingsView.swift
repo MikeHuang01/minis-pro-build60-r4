@@ -1321,12 +1321,12 @@ struct ModelOptimizationSettingsView: View {
                         Spacer()
                         ModelOptimizationModePicker(modelID: entry.model.id)
                     }
-                    .swipeActions(edge: .trailing) {
-                        Button(role: .destructive) {
-                            hideModel(entry.model.id)
-                        } label: {
-                            Label(AppLocalized("Delete"), systemImage: CompatSymbol.resolve("trash"))
-                        }
+                }
+                // Native swipe-to-delete (left swipe) without the iOS 15-only
+                // swipeActions modifier: this project still deploys to iOS 14.
+                .onDelete { offsets in
+                    for index in offsets {
+                        hideModel(visibleModels[index].model.id)
                     }
                 }
                 Button {
