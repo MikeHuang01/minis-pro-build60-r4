@@ -28,13 +28,12 @@
 #define ISHKernel_TransparentNetShim_h
 
 #import <Foundation/Foundation.h>
+// `ISHKernel` is declared in the iSH group. Import the real interface (not a
+// forward declaration) so a category can be defined when this header is
+// included first by the shim's own .m file. Kept outside the nonnull region.
+#import "ISHKernel.h"
 
 NS_ASSUME_NONNULL_BEGIN
-
-/// `ISHKernel` is declared in the iSH group. Import the real interface (not a
-/// forward declaration) so a category can be defined when this header is
-/// included first by the shim's own .m file.
-#import "ISHKernel.h"
 
 @interface ISHKernel (MinisTransparentNetShim)
 
