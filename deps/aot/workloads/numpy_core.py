@@ -15,26 +15,30 @@ out = []
 
 
 def ok(x):
-    out.append(int(np.asarray(x).sum()) if np.asarray(x).size < 1000 else int(np.asarray(x).flat[0]))
+    a = np.asarray(x)
+    try:
+        out.append(int(a.sum()) if a.size < 1000 else int(a.flat[0]))
+    except Exception:
+        out.append(int(a.size))
 
 
 # ---- creation + dtypes / casts ----
-for dt in ("?1", "i1", "u1", "i2", "u2", "i4", "u4", "i8", "u8", "f2", "f4", "f8", "c8", "c16"):
-    a = np.arange(1, 200, dtype=dt) if dt not in ("?1", "f2", "c8", "c16") else np.arange(1, 200).astype(dt)
+for dt in ("?", "i1", "u1", "i2", "u2", "i4", "u4", "i8", "u8", "f2", "f4", "f8", "c8", "c16"):
+    a = np.arange(1, 200, dtype=dt) if dt not in ("?", "f2", "c8", "c16") else np.arange(1, 200).astype(dt)
     ok(a.astype("f8").sum())
     ok(np.array([1, 2, 3], dtype=dt))
     ok(a.reshape(1, -1)[:, ::3])
-for s in ("S8", "U8"):
+for s, sub, rep in (("S8", b"a", b"Z"), ("U8", "a", "Z")):
     a = np.array([b"alpha", b"beta", b"gamma", b"delta"] if s == "S8" else ["alpha", "beta", "gamma", "delta"], dtype=s)
     ok(a == a[0])
     ok(np.char.str_len(a))
     ok(np.char.upper(a))
-    ok(np.char.find(a, "a"))
-    ok(np.char.startswith(a, "b"))
-    ok(np.char.replace(a, "a", "Z"))
+    ok(np.char.find(a, sub))
+    ok(np.char.startswith(a, sub[:1]))
+    ok(np.char.replace(a, sub, rep))
     ok(np.char.add(a, a))
     ok(np.char.multiply(a, 2))
-    ok(np.char.decode(np.char.encode(a)))
+    ok(np.char.encode(np.char.decode(a)) if s == "S8" else np.char.decode(np.char.encode(a)))
 st = np.zeros(100, dtype=[("x", "i4"), ("y", "f8"), ("z", "U3")])
 st["x"] = np.arange(100)
 st["y"] = rng.normal(size=100)
@@ -92,7 +96,9 @@ for uf in (np.sin, np.cos, np.tan, np.arcsin, np.arccos, np.arctan, np.sinh, np.
         pass
 for uf in (np.bitwise_not, np.invert, np.signbit):
     ok(uf(ints))
-for uf in (np.positive, np.negative, np.absolute, np.sign, np.square, np.floor_divide, np.remainder):
+for uf in (np.positive, np.negative, np.absolute, np.sign, np.square):
+    ok(uf(ints))
+for uf in (np.floor_divide, np.remainder):
     ok(uf(ints, 7))
 for uf in (np.add, np.subtract, np.multiply, np.divide, np.true_divide, np.power, np.float_power,
            np.mod, np.remainder, np.fmod, np.arctan2, np.hypot, np.copysign, np.maximum,
@@ -134,7 +140,7 @@ ok(np.quantile(m, np.linspace(0, 1, 21), axis=1)[:, :5])
 ok(np.median(m, axis=0))
 ok(np.average(m[0], weights=np.arange(1, 201), returned=True)[0])
 ok(np.histogram(m[np.isfinite(m)], bins=80, range=(-4, 4))[0])
-ok(np.histogram2d(m[:100].ravel(), m[100:].ravel(), bins=20)[0])
+d2 = rng.normal(size=(4000, 2)); ok(np.histogram2d(d2[:, 0], d2[:, 1], bins=20)[0])
 ok(np.histogramdd(rng.normal(size=(4000, 3)), bins=(5, 6, 7))[0])
 ok(np.bincount(rng.integers(0, 50, 10000), minlength=60))
 ok(np.digitize(y[:500], np.linspace(-2, 2, 21)))
@@ -151,7 +157,7 @@ ok(np.expand_dims(a[:5, :6], (0, 2))); ok(np.squeeze(a[None, :3, None, :4]))
 ok(np.broadcast_to(y[:5], (7, 5))); ok(np.broadcast_arrays(y[:5], a[:5, :5].T)[0])
 ok(np.atleast_1d(3.0)); ok(np.atleast_2d(y[:5])); ok(np.atleast_3d(a[:5, :5]))
 ok(np.concatenate([a[:20], a[30:50].reshape(20, 80)], axis=0))
-ok(np.concatenate([b[:30], b[50:70]], axis=1))
+ok(np.concatenate([b[:30], b[40:70]], axis=1))
 ok(np.stack([y[:100], y[100:200]], axis=0)); ok(np.vstack([y[:50], y[50:100]]))
 ok(np.hstack([y[:50], y[50:100]])); ok(np.dstack([a[:10, :10], a[10:20, :10]]))
 ok(np.column_stack([y[:100], y[100:200]])); ok(np.row_stack([y[:30], y[30:60]]))
@@ -193,7 +199,7 @@ ok(np.take(y[:100], [0, 5, 9, 50, 99])); ok(np.take_along_axis(a[:10, :10], rng.
 c = a[:30, :20].copy(); np.put(c, [0, 5, 9], [1.0, 2.0, 3.0]); ok(c)
 np.putmask(c, c > 0.5, -c); ok(c)
 ok(np.put_along_axis(c, rng.integers(0, 20, (30, 1)), 0.0, axis=1))
-ok(np.take(a[:20, :20], np.ix_([0, 3, 7], [1, 4, 9])))
+ok(a[:20, :20][np.ix_([0, 3, 7], [1, 4, 9])])
 ok(np.ix_(np.arange(3), np.arange(4))[1]); ok(np.ravel_multi_index(([1, 2, 3], [4, 5, 6]), (10, 10)))
 ok(np.unravel_index(np.array([12, 34, 56]), (10, 10)))
 ok(np.argmax(a[:20, :20], axis=1)); ok(np.argsort(y[:500])); ok(np.argpartition(y[:500], 50)[:20])
@@ -218,7 +224,7 @@ ok(np.kron(a[:6, :6], np.eye(3))); ok(np.einsum("ij,jk->ik", u, v))
 ok(np.einsum("ij,ij->i", u, u)); ok(np.einsum("ij,jk,kl->il", u, v, rng.normal(size=(30, 25)), optimize=True))
 ok(np.einsum("...ij,...ij->...i", a[:10, :10], a[10:20, :10]))
 ok(np.einsum_path("ij,jk,kl->il", u, v, rng.normal(size=(30, 25)), optimize="optimal")[1])
-ok(np.trace(a[:20, :20])); ok(np.einsum("ii->", a[:30, :30])); ok(np.cross(y[:30], y[30:60]))
+ok(np.trace(a[:20, :20])); ok(np.einsum("ii->", a[:30, :30])); cv = rng.normal(size=(50, 3)); ok(np.cross(cv[:25], cv[25:]))
 ok(np.linalg.multi_dot([u, v, rng.normal(size=(30, 20))]))
 A = rng.normal(size=(120, 120)) + np.eye(120) * 6
 B = rng.normal(size=(120, 80))
@@ -246,7 +252,7 @@ ok(np.roots(coef)); ok(np.polyadd(coef, [1, 2, 3])); ok(np.polymul(coef, [2, 1])
 ok(np.polyval(np.polynomial.Polynomial.fit(xs, np.cos(xs), 6).convert().coef, xs)[:10])
 ok(np.polynomial.chebyshev.chebval(xs[:50], [1, 2, 3, 4]))
 ok(rng.integers(0, 100, size=(30, 30))); ok(rng.random(500)); ok(rng.normal(size=500)); ok(rng.uniform(-1, 1, 500))
-ok(rng.standard_normal(500)); ok(rng.choice(50, 300, replace=False)); ok(rng.permutation(200)); ok(rng.beta(2, 5, 300))
+ok(rng.standard_normal(500)); ok(rng.choice(500, 300, replace=False)); ok(rng.permutation(200)); ok(rng.beta(2, 5, 300))
 ok(rng.gamma(2.0, 1.5, 300)); ok(rng.binomial(20, 0.3, 300)); ok(rng.poisson(4.0, 300)); ok(rng.multivariate_normal(np.zeros(5), np.eye(5), 100))
 ok(rng.exponential(1.5, 300)); ok(rng.laplace(size=300)); ok(rng.logistic(size=300)); ok(rng.chisquare(5, 300))
 ok(rng.f(5, 9, 300)); ok(rng.triangular(0, 0.5, 1, 300)); ok(np.random.RandomState(7).randn(200))
@@ -254,7 +260,7 @@ ok(rng.f(5, 9, 300)); ok(rng.triangular(0, 0.5, 1, 300)); ok(np.random.RandomSta
 # ---- datetime / timedelta / complex / strings / masked ----
 d = np.arange("2026-01-01", "2026-12-31", dtype="datetime64[D]")
 td = rng.integers(1, 1000, 300).astype("timedelta64[D]")
-ok((d[:300] + td).astype("datetime64[M]").astype(int)); ok((d[300:600] - d[:300]).astype(int))
+ok((d[:300] + td).astype("datetime64[M]").astype(int)); ok((d[300:364] - d[:64]).astype(int))
 ok(np.datetime_as_string(d[:50], unit="D") == np.datetime_as_string(d[:50]))
 ok(np.is_busday(d[:100])); ok(np.busday_count("2026-01-01", "2026-12-01"))
 z = rng.normal(size=400) + 1j * rng.normal(size=400)
@@ -274,7 +280,7 @@ ok(np.load(os.path.join(tdir, "a.npy"))[0, 0])
 txt = os.path.join(tdir, "t.csv")
 with open(txt, "w") as f:
     np.savetxt(f, a[:30, :20], delimiter=",", fmt="%.4f", header="c1,c2", comments="# ")
-ok(np.loadtxt(txt, delimiter=",", skiprows=1)[0, 0]); ok(np.genfromtxt(txt, delimiter=",", names=True).dtype.names is not None)
+ok(np.loadtxt(txt, delimiter=",", skiprows=1)[0, 0]); ok(np.genfromtxt(txt, delimiter=",", skip_header=1)[0, 0])
 try:
     ok(np.fromregex(io.StringIO("3.14 abc 12\n2.5 xyz 7\n"), r"(\d+\.\d+) (\w+) (\d+)", [("v", "f8"), ("w", "U4"), ("n", "i4")])["n"])
 except Exception:
