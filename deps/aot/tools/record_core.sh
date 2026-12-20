@@ -102,10 +102,10 @@ step "🔧 recorder: CLI ish from deps/ish $(git -C "$ISH" rev-parse --short HEA
 if [ ! -f "$REC/build.ninja" ]; then
     meson setup "$REC" "$ISH" -Dguest_arch=arm64 -Dengine=asbestos -Dkernel=ish \
         -Djit=true -Db_ndebug=true --buildtype=release > "$WORK/meson.log" 2>&1 \
-        || fail "meson setup ($WORK/meson.log)"
+        || { echo '--- meson.log ---'; tail -80 "$WORK/meson.log"; fail "meson setup ($WORK/meson.log)"; }
 fi
 ninja -C "$REC" > "$WORK/ninja.log" 2>&1 || ninja -C "$REC" >> "$WORK/ninja.log" 2>&1 \
-    || fail "recorder build ($WORK/ninja.log)"
+    || { echo '--- ninja.log ---'; tail -120 "$WORK/ninja.log"; fail "recorder build ($WORK/ninja.log)"; }
 [ -x "$I" ] || fail "recorder binary missing: $I"
 
 step "📦 rootfs A (deps/resources/alpine-rootfs.zip) + training packages"
