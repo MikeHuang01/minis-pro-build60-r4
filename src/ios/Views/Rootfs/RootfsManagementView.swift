@@ -2092,10 +2092,14 @@ class RootfsManagementViewModel: ObservableObject {
             DispatchQueue.main.async {
                 self.isProcessing = false
                 switch outcome {
-case .success(let message):
+                case .success(let message):
                     self.lastOperationSuccess = true
                     // [T-r15-no-install-banner] Install success needs no green row.
-                    self.resultMessage = suppressInstallBanner ? nil : "✅ " + message
+                    if suppressInstallBanner {
+                        self.resultMessage = nil
+                    } else {
+                        self.resultMessage = "✅ " + message
+                    }
                     // A reset/restore invalidates every cached RootFS-derived
                     // answer, so re-establish both the install state and the
                     // MinisDev scan.

@@ -85,7 +85,8 @@ check("RootFS install success no longer sets a green resultMessage",
 check("Queued maintenance install also suppresses the green success row",
       rootfs.contains("var quietInstall = false")
       && rootfs.contains("suppressInstallBanner")
-      && rootfs.contains("self.resultMessage = suppressInstallBanner ? nil : \"✅ \" + message"))
+      && rootfs.contains("if suppressInstallBanner {")
+      && rootfs.contains("self.resultMessage = \"✅ \" + message"))
 check("RootFS install/reset error rows still render",
       rootfs.contains("self.resultMessage = \"❌ \" + String(format: AppLocalized(\"Installation failed: %@\"), error.localizedDescription)")
       && rootfs.contains("self.resultMessage = \"❌ \" + error.localizedDescription"))
