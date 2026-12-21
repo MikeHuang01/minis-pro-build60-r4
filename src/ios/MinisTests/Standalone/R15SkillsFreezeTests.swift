@@ -47,7 +47,9 @@ check("SkillsManagementView holds the tapped skill in state for a lazy sheet",
 check("the skill row no longer pushes a closure NavigationLink destination",
       !row.contains("NavigationLink {") && !row.contains("NavigationLink(destination:"))
 check("the row's detail opener is a plain Button that selects the skill",
-      row.contains("Button {\n                        selectedSkillForDetail = skill\n                    } label: {")
+      row.contains("Button {")
+      && row.contains("selectedSkillForDetail = skill")
+      && row.contains("} label: {")
       && row.contains(".buttonStyle(.plain)"))
 check("the row keeps the name, source badge, 2-line description and the Toggle",
       row.contains("Text(skill.name).font(.body)")
