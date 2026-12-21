@@ -57,7 +57,7 @@ var failures = 0
 func check(_ label: String, _ ok: Bool) {
     if ok { print("PASS \(label)") } else { print("FAIL \(label)"); failures += 1 }
 }
-"""# + "\n" + detector + "\n" + reminderFunction + #"""
+"""# + "\n" + detector + "\n" + reminderFunction + "\n" + #"""
 let fixtures = [
     "[Background task bg-0138a8ef — 完成, 58s]\nBackground task bg-0138a8ef has finished. Its output follows.\n[ran on: linux]\nouter setup and restore syntax OK",
     "[Background task bg-1 — failed]\noutput body",

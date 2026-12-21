@@ -59,7 +59,8 @@ check("Token Usage Agent Loop section shows Compactions from the session counter
       && tokenSheet.contains("Section(header: Text(LKey(\"Agent Loop\")))"))
 
 let catalogData = (try? Data(contentsOf: ios.appendingPathComponent("Localizable.xcstrings"))) ?? Data()
-let catalog = ((try? JSONSerialization.jsonObject(with: catalogData)) as? [String: Any])?["strings"] as? [String: Any]
+let catalogRoot = (try? JSONSerialization.jsonObject(with: catalogData)) as? [String: Any]
+let catalog = catalogRoot?["strings"] as? [String: Any]
 let compactionEntry = catalog?["Compactions"] as? [String: Any]
 let compactionLocs = compactionEntry?["localizations"] as? [String: Any]
 func loc(_ lang: String) -> String {
