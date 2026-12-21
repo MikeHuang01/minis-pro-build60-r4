@@ -1,39 +1,60 @@
 //
-//  ISHKernel+TransparentNetShim.m
+//  ISHKernel+TransparentNetShim.m  (filename retained for project history)
 //
-//  See ISHKernel+TransparentNetShim.h. The five selectors ShellTransparentNet
-//  calls, answered for a fork whose iSH has no xnet probes: nothing is hooked
-//  and nothing is reported, but the calls are safe from any thread and before
-//  or after the kernel boots (upstream's are too).
+//  [FEAT-261020-07] Real transparent forwarding bridge. Ported from
+//  OpenMinis/ish-arm64 8a61cd5d3a6e226d6a56cfd556123b8658225f69 via
+//  OpenMinis/OpenMinis tag ios-v1.17-beta-build16 (ISHKernel.m). This replaces
+//  R12's no-op shim: guest TCP/UDP/DNS are now forwarded by deps/ish/fs/xnet.c
+//  through the app's local entry (proxies and the embedded Tailscale node).
 //
 
-#import "ISHKernel+TransparentNetShim.h"
+#import <Foundation/Foundation.h>
 #import "ISHKernel.h"
+#include "ish/fs/xnet.h"
 
-@implementation ISHKernel (MinisTransparentNetShim)
-
-/// Configured with port 0 / no password = unconfigured: nothing is hooked, so
-/// there is nothing to fail either. Returns 0 (success) so the caller's
-/// `state.configured` reflects "no entry" rather than an error.
-+ (int)xnetConfigureEntryPort:(uint16_t)port
-                     username:(NSString *)username
-                     password:(nullable NSString *)password
-                 appendConnID:(BOOL)appendConnID {
-    (void)port; (void)username; (void)password; (void)appendConnID;
-    return 0;
+// Copies an NSArray of strings into a C array that lives as long as `keep`;
+// ish_xnet_* copies the strings before returning.
+static const char **xnet_c_strings(NSArray<NSString *> *list, NSMutableArray *keep) {
+    if (list.count == 0)
+        return NULL;
+    const char **out = calloc(list.count, sizeof(char *));
+    for (NSUInteger i = 0; i < list.count; i++) {
+        NSData *d = [list[i] dataUsingEncoding:NSUTF8StringEncoding];
+        NSMutableData *z = [d mutableCopy];
+        [z appendBytes:"" length:1];
+        [keep addObject:z];
+        out[i] = z.bytes;
+    }
+    return out;
 }
 
-/// The 5-argument snapshot. No hook list is installed: an empty route set.
+@implementation ISHKernel (TransparentNet)
+
++ (int)xnetConfigureEntryPort:(uint16_t)port
+                     username:(NSString *)username
+                     password:(NSString *)password
+                 appendConnID:(BOOL)appendConnID {
+    return ish_xnet_configure(port, username.UTF8String, password.UTF8String, appendConnID);
+}
+
 + (int)xnetSetRoutesGeneration:(uint64_t)generation
                           hook:(NSArray<NSString *> *)hook
                         exempt:(NSArray<NSString *> *)exempt
                      selfAddrs:(NSArray<NSString *> *)selfAddrs
                     failClosed:(BOOL)failClosed {
-    (void)generation; (void)hook; (void)exempt; (void)selfAddrs; (void)failClosed;
-    return 0;
+    NSMutableArray *keep = [NSMutableArray array];
+    const char **h = xnet_c_strings(hook, keep);
+    const char **e = xnet_c_strings(exempt, keep);
+    const char **s = xnet_c_strings(selfAddrs, keep);
+    // dns_intercept is reserved for UDP (stage 2) and ignored by the kernel.
+    int err = ish_xnet_set_routes(generation, h, hook.count, e, exempt.count, false,
+                                  s, selfAddrs.count, failClosed);
+    free(h);
+    free(e);
+    free(s);
+    return err;
 }
 
-/// [T-xnet-stage2] The 8-argument snapshot (udp + DNS). Same answer.
 + (int)xnetSetRoutesGeneration:(uint64_t)generation
                           hook:(NSArray<NSString *> *)hook
                         exempt:(NSArray<NSString *> *)exempt
@@ -42,74 +63,90 @@
                   dnsIntercept:(BOOL)dnsIntercept
                      selfAddrs:(NSArray<NSString *> *)selfAddrs
                     failClosed:(BOOL)failClosed {
-    (void)generation; (void)hook; (void)exempt; (void)udpHook;
-    (void)resolvers; (void)dnsIntercept; (void)selfAddrs; (void)failClosed;
-    return 0;
+    NSMutableArray *keep = [NSMutableArray array];
+    struct ish_xnet_routes r = {
+        .generation = generation,
+        .hook = xnet_c_strings(hook, keep), .hook_count = hook.count,
+        .exempt = xnet_c_strings(exempt, keep), .exempt_count = exempt.count,
+        .udp_hook = xnet_c_strings(udpHook, keep), .udp_hook_count = udpHook.count,
+        .resolvers = xnet_c_strings(resolvers, keep), .resolver_count = resolvers.count,
+        .self_addrs = xnet_c_strings(selfAddrs, keep), .self_count = selfAddrs.count,
+        .dns_intercept = dnsIntercept,
+        .fail_closed = failClosed,
+    };
+    int err = ish_xnet_set_routes2(&r);
+    free((void *) r.hook);
+    free((void *) r.exempt);
+    free((void *) r.udp_hook);
+    free((void *) r.resolvers);
+    free((void *) r.self_addrs);
+    return err;
 }
 
-/// No guest resolv.conf reader here: the caller falls back to its own list
-/// (ShellTransparentNet passes this to nethub's HookRoutes2, which treats an
-/// empty list as "no name is DNS-intercepted").
 + (NSArray<NSString *> *)xnetGuestResolvers {
-    return @[];
+    // Fork adaptation: MinisLibraryDirectory() is not present in this older
+    // Objective-C core; resolve the same Library directory directly.
+    NSString *library = [NSSearchPathForDirectoriesInDomains(NSLibraryDirectory, NSUserDomainMask, YES) firstObject];
+    if (library == nil) return @[];
+    NSString *path = [library stringByAppendingPathComponent:@"MinisChat/dns/resolv.conf"];
+    NSString *text = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+    NSMutableArray<NSString *> *out = [NSMutableArray array];
+    for (NSString *raw in [text componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
+        NSArray<NSString *> *f = [[raw stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet]
+                                  componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        if (f.count < 2 || ![f[0] isEqualToString:@"nameserver"])
+            continue;
+        NSString *addr = [f[1] componentsSeparatedByString:@"%"].firstObject;
+        if (addr.length > 0 && ![out containsObject:addr])
+            [out addObject:addr];
+    }
+    return out;
 }
-
-/// Nothing is hooked in this build; the switch is remembered only so the
-/// caller's state machine does not flap. `+xnetEnabled` reports it back.
-static BOOL gMinisXnetShimEnabled = NO;
 
 + (void)xnetSetEnabled:(BOOL)enabled {
-    gMinisXnetShimEnabled = enabled;
+    ish_xnet_set_enabled(enabled);
 }
 
 + (BOOL)xnetEnabled {
-    return gMinisXnetShimEnabled;
+    return ish_xnet_enabled();
 }
 
-/// Present, so the Diagnose page's "shell hook" row says why it is off rather
-/// than claiming forwarding is active. `supported: 0` is the key
-/// ShellTransparentNet.diagnoseItems() reads for exactly that message ("this
-/// iSH build cannot hook connections"), so the page is honest by construction.
 + (NSDictionary<NSString *, NSNumber *> *)xnetStats {
-    return @{ @"supported": @0,
-              @"enabled": @(gMinisXnetShimEnabled ? 1 : 0),
-              @"configured": @0,
-              @"generation": @0,
-              @"hook_prefixes": @0,
-              @"exempt_prefixes": @0,
-              @"udp_hook_prefixes": @0,
-              @"dns_intercept": @0,
-              @"hooked": @0,
-              @"connected": @0,
-              @"cancelled": @0,
-              @"pending": @0,
-              @"entry_down_events": @0,
-              @"pass_entry_down": @0,
-              @"refused_closed": @0,
-              @"pass_no_match": @0,
-              @"pass_exempt": @0,
-              @"pass_local": @0,
-              @"pass_bound": @0,
-              @"pass_resolver": @0,
-              @"fail_refused": @0,
-              @"fail_host_unreach": @0,
-              @"fail_net_unreach": @0,
-              @"fail_timeout": @0,
-              @"fail_denied": @0,
-              @"fail_entry": @0,
-              @"fail_other": @0,
-              @"udp_sent": @0,
-              @"udp_received": @0,
-              @"udp_dropped": @0,
-              @"udp_too_big": @0,
-              @"udp_assoc_active": @0,
-              @"udp_assoc_opened": @0,
-              @"udp_assoc_failed": @0,
-              @"udp_assoc_renewed": @0 };
+    struct ish_xnet_stats st;
+    memset(&st, 0, sizeof(st));
+    ish_xnet_stats(&st);
+    return @{
+        @"enabled": @(st.enabled), @"configured": @(st.configured), @"supported": @(st.supported),
+        @"generation": @(st.generation), @"hook_prefixes": @(st.hook_prefixes),
+        @"exempt_prefixes": @(st.exempt_prefixes),
+        @"hooked": @(st.hooked), @"pass_no_match": @(st.pass_no_match), @"pass_exempt": @(st.pass_exempt),
+        @"pass_local": @(st.pass_local), @"pass_bound": @(st.pass_bound),
+        @"pass_entry_down": @(st.pass_entry_down), @"pass_unconfigured": @(st.pass_unconfigured),
+        @"refused_closed": @(st.refused_closed),
+        @"connected": @(st.connected), @"fail_refused": @(st.fail_refused),
+        @"fail_host_unreach": @(st.fail_host_unreach), @"fail_net_unreach": @(st.fail_net_unreach),
+        @"fail_timeout": @(st.fail_timeout), @"fail_denied": @(st.fail_denied),
+        @"fail_other": @(st.fail_other), @"fail_entry": @(st.fail_entry),
+        @"cancelled": @(st.cancelled), @"entry_down_events": @(st.entry_down_events),
+        @"pending": @(st.pending),
+        @"dns_intercept": @(st.dns_intercept), @"udp_hook_prefixes": @(st.udp_hook_prefixes),
+        @"resolvers": @(st.resolvers), @"pass_resolver": @(st.pass_resolver),
+        @"dns_tcp_hooked": @(st.dns_tcp_hooked), @"udp_sent": @(st.udp_sent),
+        @"udp_dns_sent": @(st.udp_dns_sent), @"udp_received": @(st.udp_received),
+        @"udp_dropped": @(st.udp_dropped), @"udp_pass_no_match": @(st.udp_pass_no_match),
+        @"udp_pass_exempt": @(st.udp_pass_exempt), @"udp_pass_local": @(st.udp_pass_local),
+        @"udp_pass_bound": @(st.udp_pass_bound), @"udp_pass_proxy_route": @(st.udp_pass_proxy_route),
+        @"udp_pass_v6only": @(st.udp_pass_v6only), @"udp_pass_entry_down": @(st.udp_pass_entry_down),
+        @"udp_refused_closed": @(st.udp_refused_closed), @"udp_too_big": @(st.udp_too_big),
+        @"udp_assoc_opened": @(st.udp_assoc_opened), @"udp_assoc_failed": @(st.udp_assoc_failed),
+        @"udp_assoc_renewed": @(st.udp_assoc_renewed), @"udp_assoc_active": @(st.udp_assoc_active),
+    };
 }
 
 + (NSString *)xnetDescribe {
-    return @"supported 0\nenabled 0\nnote this build has no transparent forwarding (deps/ish fs/xnet.c absent)";
+    char buf[4096];
+    ish_xnet_describe(buf, sizeof(buf));
+    return [NSString stringWithUTF8String:buf] ?: @"";
 }
 
 @end

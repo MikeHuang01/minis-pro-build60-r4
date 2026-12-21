@@ -238,4 +238,35 @@ typedef NSString * _Nullable (^ISHPathReverseHandler)(NSString *hostPath);
 
 @end
 
+/// [FEAT-261020-07] Transparent forwarding of guest TCP/UDP connections and
+/// DNS through the app's local network entry (deps/ish fs/xnet.h). Guest
+/// connect()/sendto() destinations in the hook list are handed to the entry's
+/// SOCKS5/HTTP relay so programs that ignore proxy variables (ssh, nc, static
+/// binaries) follow Settings › Network too. State is global to the kernel and
+/// safe to call from any thread before or after boot. Off until enabled.
+@interface ISHKernel (TransparentNet)
++ (int)xnetConfigureEntryPort:(uint16_t)port
+                     username:(NSString *)username
+                     password:(nullable NSString *)password
+                 appendConnID:(BOOL)appendConnID;
++ (int)xnetSetRoutesGeneration:(uint64_t)generation
+                          hook:(NSArray<NSString *> *)hook
+                        exempt:(NSArray<NSString *> *)exempt
+                     selfAddrs:(NSArray<NSString *> *)selfAddrs
+                    failClosed:(BOOL)failClosed;
++ (int)xnetSetRoutesGeneration:(uint64_t)generation
+                          hook:(NSArray<NSString *> *)hook
+                        exempt:(NSArray<NSString *> *)exempt
+                       udpHook:(NSArray<NSString *> *)udpHook
+                     resolvers:(NSArray<NSString *> *)resolvers
+                  dnsIntercept:(BOOL)dnsIntercept
+                     selfAddrs:(NSArray<NSString *> *)selfAddrs
+                    failClosed:(BOOL)failClosed;
++ (NSArray<NSString *> *)xnetGuestResolvers;
++ (void)xnetSetEnabled:(BOOL)enabled;
++ (BOOL)xnetEnabled;
++ (NSDictionary<NSString *, NSNumber *> *)xnetStats;
++ (NSString *)xnetDescribe;
+@end
+
 NS_ASSUME_NONNULL_END
