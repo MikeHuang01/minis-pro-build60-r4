@@ -177,6 +177,21 @@ int realfs_fstat(struct fd *fd, struct statbuf *fake_stat) {
     return 0;
 }
 
+// [FEAT-261020-07 / upstream iSH 8a61cd5] A host read cut short by EINTR with
+// a pending guest signal: return bytes (or EOF) that are already available
+// without blocking, as Linux does; otherwise leave errno EINTR. Used by
+// fs/sock.c for sockets whose host read was interrupted.
+ssize_t realfs_read_ready(int real_fd, void *buf, size_t bufsize) {
+    int avail = 0;
+    if (ioctl(real_fd, FIONREAD, &avail) == 0 && avail > 0)
+        return read(real_fd, buf, bufsize < (size_t) avail ? bufsize : (size_t) avail);
+    struct pollfd p = {.fd = real_fd, .events = POLLIN};
+    if (avail == 0 && poll(&p, 1, 0) == 1 && (p.revents & POLLHUP))
+        return 0;
+    errno = EINTR;
+    return -1;
+}
+
 ssize_t realfs_read(struct fd *fd, void *buf, size_t bufsize) {
     ssize_t res;
     do {
