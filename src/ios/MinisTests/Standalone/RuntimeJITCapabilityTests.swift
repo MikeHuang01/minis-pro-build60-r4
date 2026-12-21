@@ -268,11 +268,12 @@ check("diagnostics are visible captions, not folded behind a DisclosureGroup",
 check("the card explains what JIT is and does, in the footer",
       section.contains("Runtime JIT gives iSH") // the plain-language line
       && section.contains("executable memory so it can translate Linux code as it runs."))
-check("the status badge is short, never a sentence",
-      section.contains("RuntimeJITCapability.badge(for:")
-      && section.contains(".lineLimit(1)"))
-check("status summary covers active, pending, unavailable and disabled modes",
-      section.contains("case .active")
+check("the separate status badge row is removed, leaving only the footer detail",
+      !section.contains("RuntimeJITCapability.badge(for:")
+      && !section.contains("Text(statusSummary)"))
+check("the footer status detail covers active, pending, unavailable and disabled modes",
+      section.contains("private var statusDetail: String?")
+      && section.contains("case .active")
       && section.contains("case .pendingLaunch")
       && section.contains("case .requestedUnavailable")
       && section.contains("case .off"))
