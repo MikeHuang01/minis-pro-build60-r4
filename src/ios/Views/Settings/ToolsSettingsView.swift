@@ -295,15 +295,6 @@ struct ToolsSettingsView: View {
                 Text(accelFooter)
             }
 
-            // [T-runtime-jit-gating] Runtime JIT status for THIS device, with the
-            // reason when it is unavailable and the one action that changes it.
-            // Self-contained (Views/Settings/RuntimeJITSettingsSection.swift): it
-            // probes on appear, renders its own header/footer and writes the same
-            // `agent.linux.acceleration.mode` key the picker above stores, so no
-            // state is added to this page. It is deliberately separate from AOJIT
-            // (the AOT-image switch), which keeps its own page.
-            RuntimeJITSettingsSection()
-
             // [T-device-shell] Where shell_execute runs. The device options are
             // offered ONLY when a jailbreak / TrollStore marker was detected;
             // otherwise the row states plainly that the app environment is the
@@ -736,6 +727,21 @@ struct WebSearchSettingsView: View {
         return AppLocalized("Enter an API key to enable web_search.")
     }
 
+    /// Re-reads the provider store and Keychain-backed credential snapshots.
+    /// Called on appearance and after a successful credential save — never
+    /// from `body`, so a render does not hit the Keychain.
+    private func refreshSnapshot() {
+        let store = ProviderConfigStore.shared
+        groups = store.config.modelGroups
+        instances = store.config.instances
+        refreshCredentialSnapshot()
+    }
+
+    private func refreshCredentialSnapshot() {
+        apiKey = WebSearchSettings.apiKey
+        nativeAdapterAvailable = WebSearchSettings.anyNativeAdapterAvailable
+    }
+
     var body: some View {
         // A plain inset-grouped List (as on the Environment Variables page)
         // keeps every row native on iOS 14 and avoids Form's style-config
@@ -764,7 +770,9 @@ struct WebSearchSettingsView: View {
                         .autocapitalization(.none)
                         .disableAutocorrection(true)
                     Button(AppLocalized("Save API Key")) {
-                        WebSearchSettings.saveAPIKey(apiKey.trimmingCharacters(in: .whitespacesAndNewlines))
+                        let trimmed = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                        WebSearchSettings.saveAPIKey(trimmed)
+                        refreshCredentialSnapshot()
                     }
                 }
             }
@@ -772,7 +780,14 @@ struct WebSearchSettingsView: View {
                 ForEach(instances) { instance in
                     Picker(instance.label, selection: Binding(
                         get: { WebSearchSettings.adapterOverride(providerId: instance.id) },
-                        set: { UserDefaults.standard.set($0, forKey: WebSearchSettings.overridePrefix + instance.id) }
+                        set: { newValue in
+                            UserDefaults.standard.set(newValue, forKey: WebSearchSettings.overridePrefix + instance.id)
+                            // The override changes which adapter is usable for
+                            // this provider, so refresh the snapshot now rather
+                            // than leaving the status row stale. This is still a
+                            // user action, never a read from `body`.
+                            refreshCredentialSnapshot()
+                        }
                     )) {
                         Text(AppLocalized("Automatic")).tag("automatic")
                         Text("Anthropic (web_search_20250305)").tag("anthropic")
@@ -800,11 +815,7 @@ struct WebSearchSettingsView: View {
             }
         }
         .onAppear {
-            apiKey = WebSearchSettings.apiKey
-            let store = ProviderConfigStore.shared
-            groups = store.config.modelGroups
-            instances = store.config.instances
-            nativeAdapterAvailable = WebSearchSettings.currentModelHasAdapter
+            refreshSnapshot()
         }
     }
 }

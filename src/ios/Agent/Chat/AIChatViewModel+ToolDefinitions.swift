@@ -147,7 +147,7 @@ extension AIChatViewModel {
                 description: "Search the public web for current information. Return concise findings with source URLs. Use this for recent or externally verifiable facts.",
                 parameters: [
                     "query": AgentToolParam(type: .string, description: "A focused non-empty web search query"),
-                    "max_results": AgentToolParam(type: .integer, description: "Maximum results to return (1-10; default 5)")
+                    "max_results": AgentToolParam(type: .integer, description: "Maximum results to return (1-10; default 5; provider-native adapters may return fewer)")
                 ],
                 required: ["query"],
                 propertyOrdering: ["query", "max_results"]

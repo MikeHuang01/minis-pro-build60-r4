@@ -184,8 +184,8 @@ check("the reason text is where the signature is mentioned",
       capability.contains("if facts.isTrollStore || facts.isJailbroken || (facts.platformApplication && facts.noSandbox)"))
 check("the section explains its independence from AOJIT in the UI",
       section.contains("Runtime JIT is independent of AOJIT"))
-check("runtime JIT is reachable from Settings › Tools, exactly once",
-      settingsTools.components(separatedBy: "RuntimeJITSettingsSection()").count - 1 == 1
+check("runtime JIT is no longer duplicated in Settings › Tools",
+      settingsTools.components(separatedBy: "RuntimeJITSettingsSection()").count - 1 == 0
       && settingsTools.contains("Text(AppLocalized(\"Linux Acceleration\"))\n            } footer: {\n                Text(accelFooter)\n            }"))
 check("the section reuses the existing attach sheet instead of a second flow",
       section.contains("JITSetupSheet(attached: $debuggerAttached)"))
@@ -218,8 +218,8 @@ check("the Rootfs entry is gated like AOJIT's and owns no state of its own",
       rootfsPage.contains("if viewModel.isInstalled {\n                RuntimeJITSettingsSection()\n            }")
       && !rootfsPage.contains("LinuxAcceleration")
       && !rootfsPage.contains("agent.linux.acceleration.mode"))
-check("both entry points render the same parameterless section, never a second switch",
-      settingsTools.components(separatedBy: "RuntimeJITSettingsSection()").count - 1 == 1
+check("Rootfs remains the sole Runtime JIT section host",
+      settingsTools.components(separatedBy: "RuntimeJITSettingsSection()").count - 1 == 0
       && !rootfsPage.contains("RuntimeJITSettingsSection(mode:")
       && !settingsTools.contains("RuntimeJITSettingsSection(mode:")
       && section.components(separatedBy: "@AppStorage(LinuxAcceleration.modeKey)").count - 1 == 1)
@@ -241,7 +241,7 @@ check("every writer of the mode reads the same key, so the pages cannot disagree
 // 介绍JIT是什么，用来干什么的". The card is now:
 //
 //   row 1: Toggle + "Runtime JIT"          (never a sentence in this row)
-//   row 2: "Status" ........................ short semantic badge
+//   (no duplicate status row; state details remain in the footer)
 //   footer: caption2 — what JIT is, the state's explanation, the
 //           route/signature diagnostics on ONE line, and the debugger caveat
 //
@@ -252,10 +252,9 @@ check("Runtime JIT is presented as a toggle bound to the shared mode",
       section.contains("Toggle(isOn: jitEnabledBinding)")
       && section.contains("get: { mode == LinuxAcceleration.jit }")
       && section.contains("mode = LinuxAcceleration.optimized"))
-check("status has a separate colored status row",
-      section.contains("Text(AppLocalized(\"Status\"))")
-      && section.contains("Text(statusSummary)")
-      && section.contains("statusColor(for: $0)"))
+check("status summary row is removed; details remain in footer",
+      !section.contains("Text(AppLocalized(\"Status\"))")
+      && !section.contains("Text(statusSummary)"))
 check("unavailable JIT remains honest and offers the setup sheet",
       section.contains("RuntimeJITCapability.resolve(facts).isAvailable")
       && section.contains("showSetup = true")

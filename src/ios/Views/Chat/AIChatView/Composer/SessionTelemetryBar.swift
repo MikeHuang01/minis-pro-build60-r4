@@ -27,13 +27,14 @@ private enum TelemetryMetrics {
     /// glyph's natural ascender/descender sits centred inside the box without
     /// clipping; the ring's stroke reaches the box edge, so the two read equal.
     static let symbolPointSize: CGFloat = 15
+    static let ringDiameter: CGFloat = 16
     /// One size and weight for every value/unit/percentage label (was 10 pt).
     static let textSize: CGFloat = 11
     /// Context ring stroke width.
-    static let ringLineWidth: CGFloat = 2
+    static let ringLineWidth: CGFloat = 1.75
     /// Compaction count inside the ring centre (was 7 pt). Clearly larger now
     /// while still fitting the ~14 pt inner diameter of an 18 pt / 2 pt ring.
-    static let compactionTextSize: CGFloat = 9
+    static let compactionTextSize: CGFloat = 10
 }
 
 /// [T-ios-composer-telemetry] A compact, single-row dashboard strip in the DSH
@@ -170,7 +171,7 @@ struct SessionTelemetryBar: View {
     private var segments: [Segment] {
         var parts: [Segment] = [
             Segment(id: "tokens", symbol: "cylinder.split.1x2",
-                    value: SessionTelemetry.compact(telemetry.totalTokens) + " tok",
+                    value: SessionTelemetry.compact(telemetry.totalTokens),
                     tint: ChatColors.secondaryText, separatorBefore: false)
         ]
         if let hit = telemetry.cacheHitPercent {
@@ -276,6 +277,7 @@ private struct ContextUsageRing: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.45)
             }
+            .frame(width: TelemetryMetrics.ringDiameter, height: TelemetryMetrics.ringDiameter)
             .frame(width: TelemetryMetrics.iconSize, height: TelemetryMetrics.iconSize)
             .accessibilityHidden(true)
             Text("\(percent)%")

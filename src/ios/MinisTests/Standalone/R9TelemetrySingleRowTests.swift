@@ -55,9 +55,10 @@ check("First Token is omitted when no latency was measured",
 check("Tokens plus First Token remain available without usage counters",
        bar.contains("Segment(id: \"tokens\"")
        && bar.contains("Segment(id: \"firstToken\", symbol: \"timer\""))
-check("token total uses cylinder database symbol and tok unit",
-      bar.contains("symbol: \"cylinder.split.1x2\"")
-      && bar.contains("SessionTelemetry.compact(telemetry.totalTokens) + \" tok\""))
+check("token total uses cylinder database symbol without tok suffix",
+       bar.contains("symbol: \"cylinder.split.1x2\"")
+       && bar.contains("SessionTelemetry.compact(telemetry.totalTokens)")
+       && !bar.contains("SessionTelemetry.compact(telemetry.totalTokens) + \" tok\""))
 // [2026-12-21 device finding] The ring must not carry an implicit `.animation`:
 // it animated the layout move and made the context gauge drift/ghost against the
 // four neighbouring icons during the keyboard transition. Trim/rotation stay.
@@ -68,8 +69,9 @@ check("context segment uses compact dynamic ring and percent label without impli
       && bar.contains(".rotationEffect(.degrees(-90))")
       && !ringSource.contains(".animation("))
 check("ring center displays compact count in a box matched to the shared icon size",
-      bar.contains("Text(\"\\(max(0, compactionCount))\")")
-      && bar.contains(".frame(width: TelemetryMetrics.iconSize, height: TelemetryMetrics.iconSize)"))
+       bar.contains("Text(\"\\(max(0, compactionCount))\")")
+       && bar.contains(".frame(width: TelemetryMetrics.ringDiameter, height: TelemetryMetrics.ringDiameter)")
+       && bar.contains(".frame(width: TelemetryMetrics.iconSize, height: TelemetryMetrics.iconSize)"))
 
 // Compact visual treatment must scale on constrained widths and never wrap.
 check("the strip and dashboard both limit to one line",

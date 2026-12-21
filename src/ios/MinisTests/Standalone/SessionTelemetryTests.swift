@@ -216,9 +216,10 @@ check("the context figure is the published outbound usage",
        && inputBar.contains("window: usage?.windowTokens ?? 0"))
 check("the context ring receives the VM's session compaction count",
       inputBar.contains("compactionCount: vm.sessionCompactionCount"))
-check("total token segment uses database symbol and tok unit",
+check("total token segment uses database symbol without a tok suffix",
        bar.contains("symbol: \"cylinder.split.1x2\"")
-       && bar.contains("SessionTelemetry.compact(telemetry.totalTokens) + \" tok\"")
+        && bar.contains("SessionTelemetry.compact(telemetry.totalTokens)")
+        && !bar.contains("SessionTelemetry.compact(telemetry.totalTokens) + \" tok\"")
        && source("Shared/Compat14/Compat14UI.swift").contains("\"cylinder.split.1x2\": [\"cylinder\", \"externaldrive\", \"internaldrive\"]"))
 // [2026-12-21 device finding] The composer gauge must move in lock-step with
 // the four neighbouring icons. The old ring carried `.animation(.easeOut(...))`
@@ -240,7 +241,9 @@ check("all five dashboard glyphs share one 18pt icon box (ring no longer 20pt)",
       bar.contains("static let iconSize: CGFloat = 18")
       && bar.contains("static let symbolPointSize: CGFloat = 15")
       && bar.contains("static let textSize: CGFloat = 11")
-      && bar.contains("static let compactionTextSize: CGFloat = 9")
+       && bar.contains("static let compactionTextSize: CGFloat = 10")
+       && bar.contains("static let ringDiameter: CGFloat = 16")
+       && bar.contains("static let ringLineWidth: CGFloat = 1.75")
       && bar.contains(".frame(width: TelemetryMetrics.iconSize,")
       && bar.contains("height: TelemetryMetrics.iconSize)"))
 check("VoiceOver includes successful session compaction count",

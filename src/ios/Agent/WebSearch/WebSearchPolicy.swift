@@ -255,6 +255,140 @@ enum WebSearchPolicy {
         return out
     }
 
+    /// Clamps the `max_results` tool argument to the documented 1...10 range.
+    static func clampedResultCount(_ raw: Int) -> Int {
+        min(10, max(1, raw))
+    }
+
+    // MARK: - Adapter / official host mismatch
+
+    /// Native search adapters accepted by each known official endpoint.
+    ///
+    /// Deliberately conservative: a host is only listed when the repository's
+    /// own automatic-adapter rules or endpoint builders prove the mapping. An
+    /// unknown host (relay, proxy, custom base) is never in this table, so it
+    /// is never rejected up front; an uncertain official pair (for example
+    /// OpenRouter's Responses endpoint) is left allowed as well.
+    private static let officialNativeSearchAdapters: [String: Set<String>] = [
+        "api.anthropic.com": ["anthropic"],
+        "api.openai.com": ["openaiResponses", "openaiChat"],
+        "generativelanguage.googleapis.com": ["gemini"],
+        "openrouter.ai": ["openaiChat", "openaiResponses"],
+        "api.x.ai": ["openaiChat", "openaiResponses"],
+        "api.kimi.com": [],
+        "api.githubcopilot.com": [],
+        "api.deepseek.com": [],
+    ]
+
+    private static let officialHostLabels: [String: String] = [
+        "api.anthropic.com": "Anthropic",
+        "api.openai.com": "OpenAI",
+        "generativelanguage.googleapis.com": "Gemini",
+        "openrouter.ai": "OpenRouter",
+        "api.x.ai": "xAI",
+        "api.kimi.com": "Kimi",
+        "api.githubcopilot.com": "GitHub Copilot",
+        "api.deepseek.com": "DeepSeek",
+    ]
+
+    private static func nativeAdapterLabel(_ adapter: String) -> String {
+        switch adapter {
+        case "anthropic": return "Anthropic"
+        case "openaiResponses": return "OpenAI Responses"
+        case "openaiChat": return "OpenAI Chat"
+        case "gemini": return "Gemini"
+        default: return adapter
+        }
+    }
+
+    /// Returns a precise unsupported-adapter message when an explicit native
+    /// adapter is known not to fit an official endpoint, otherwise nil.
+    ///
+    /// Only the host matters: custom relays (anything not in
+    /// `officialNativeSearchAdapters`) and independent Search API adapters are
+    /// always accepted. `customBase` pointing at one of the known official
+    /// hosts is still treated as that official endpoint.
+    static func nativeAdapterMismatchMessage(adapter: String,
+                                             providerType: String,
+                                             customBase: String?) -> String? {
+        guard nativeAdapters.contains(adapter) else { return nil }
+        let custom = trimSlash(customBase ?? "")
+        let base: String
+        if !custom.isEmpty {
+            base = custom
+        } else {
+            // defaultBase() falls back to api.openai.com for unrecognized
+            // provider types (antigravity/unsupported); only types with an
+            // actual known official host participate in the matrix.
+            switch providerType {
+            case "anthropic", "gemini", "openRouter", "xAI", "kimiCode",
+                 "githubCopilot", "openAI", "openAIResponses":
+                base = defaultBase(providerType: providerType)
+            default:
+                return nil
+            }
+        }
+        let h = host(base)
+        guard let supported = officialNativeSearchAdapters[h],
+              !supported.contains(adapter) else { return nil }
+        let label = officialHostLabels[h] ?? h
+        let chosen = nativeAdapterLabel(adapter)
+        if supported.isEmpty {
+            return "\(chosen) Web Search is not supported on \(label)'s official endpoint (\(h)); use a Search API or a model group, or point this provider at a custom relay."
+        }
+        let alternatives = supported.sorted().map { nativeAdapterLabel($0) }.joined(separator: " or ")
+        return "\(chosen) Web Search is not supported on \(label)'s official endpoint (\(h)); use \(alternatives), a Search API, or a model group."
+    }
+
+    // MARK: - Anthropic beta fallback
+
+    /// Beta flag that gated Anthropic's server-side web search tool before it
+    /// became GA. The normal request never sends it; a single retry may.
+    static let anthropicBetaHeaderName = "anthropic-beta"
+    static let anthropicWebSearchBetaValue = "web-search-2025-03-05"
+
+    /// Merges the web-search beta flag into an existing `anthropic-beta`
+    /// header value without discarding flags supplied by per-model headers.
+    static func anthropicBetaHeaderValue(existing: String?) -> String {
+        let value = anthropicWebSearchBetaValue
+        let raw = (existing ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if raw.isEmpty { return value }
+        let parts: [String] = raw.split(separator: ",").map {
+            String($0).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if parts.contains(where: { $0.lowercased() == value }) { return raw }
+        return raw + "," + value
+    }
+
+    /// Classifies an Anthropic HTTP error as a web-search-tool beta rejection
+    /// that is worth exactly one retry with `anthropic-beta:
+    /// web-search-2025-03-05`.
+    ///
+    /// Only 400/404 responses whose own error text mentions the web search tool
+    /// (or the beta flag) and either the beta header or a tool rejection are
+    /// accepted. Authentication (401/403), rate limits (429), server errors
+    /// (5xx) and ordinary parameter validation errors never retry.
+    static func shouldRetryAnthropicWithWebSearchBeta(statusCode: Int, body: Data) -> Bool {
+        guard statusCode == 400 || statusCode == 404 else { return false }
+        let raw = errorDetail(from: body, secrets: [], limit: 1024).lowercased()
+        guard !raw.isEmpty else { return false }
+        let normalized = raw
+            .replacingOccurrences(of: "_", with: " ")
+            .replacingOccurrences(of: "-", with: " ")
+        let mentionsWebSearch = normalized.contains("web search") || normalized.contains("websearch")
+        guard mentionsWebSearch else { return false }
+        if normalized.contains("beta") { return true }
+        let rejectionMarkers = [
+            "not accepted", "not supported", "does not support", "doesn't support",
+            "unsupported", "unknown tool", "unknown type", "unrecognized tool",
+            "unrecognized type", "not recognized", "invalid tool", "not a valid tool",
+            "invalid tool type", "not enabled", "not available", "no such tool",
+            "tool not found", "not permitted", "does not match", "unexpected value",
+            "unexpected field", "unrecognized beta", "unrecognized request argument",
+        ]
+        return rejectionMarkers.contains(where: { normalized.contains($0) })
+    }
+
     // MARK: - Native response parsing
 
     struct WebSource: Equatable {

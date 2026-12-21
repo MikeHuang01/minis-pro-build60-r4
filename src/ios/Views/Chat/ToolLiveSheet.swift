@@ -1573,6 +1573,10 @@ struct ToolLiveSheet: View {
             // the user came here to read. This existing card reveals all text
             // lazily, including the error/output fields of structured results.
             snapshotTextContent(output)
+        } else if case .shellTool(let cmd) = block.kind,
+                  cmd == "web_search",
+                  let sources = WebSearchSources.parse(block.content) {
+            webSearchSourcesContent(sources)
         } else if let snap = currentSnapshot {
             // Completed with a persisted snapshot — render it
             snapshotContent(snap)
@@ -2668,9 +2672,65 @@ struct ToolLiveSheet: View {
         let allLines = sanitized.components(separatedBy: "\n")
         return stride(from: 0, to: max(allLines.count, 1), by: chunkSize).map { i in
             let end = min(i + chunkSize, allLines.count)
-            let chunk = allLines[i..<end].map { prefix + $0 }.joined(separator: "\n")
+            let chunk = allLines[i..<end].map { line in prefix + line }.joined(separator: "\n")
             return (i, chunk)
         }
+    }
+
+    /// Render completed native-search sources in this existing detail scroll
+    /// view rather than the chat cell. This keeps the message list's row
+    /// measurement/reuse unchanged while preserving source URLs in each card.
+    private func webSearchSourcesContent(_ sources: WebSearchSources.Parsed) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if !sources.body.isEmpty {
+                Text(verbatim: sources.body)
+                    .font(.system(size: 14))
+                    .foregroundColor(.primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
+                    .modifier(ComputerCardSurface())
+            }
+            Text(AppLocalized("Sources"))
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(.secondary)
+                .padding(.top, sources.body.isEmpty ? 0 : 4)
+            ForEach(Array(sources.entries.enumerated()), id: \.offset) { _, source in
+                Link(destination: source.url) {
+                    HStack(spacing: 10) {
+                        Image(systemName: CompatSymbol.resolve("globe"))
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundColor(accentColor)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(verbatim: source.displayTitle)
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundColor(.primary)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                            Text(verbatim: source.domain)
+                                .font(.system(size: 11))
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+                            Text(verbatim: source.url.absoluteString)
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundColor(.secondary.opacity(0.85))
+                                .lineLimit(2)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: CompatSymbol.resolve("arrow.up.right"))
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .modifier(ComputerCardSurface())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+        .padding(.bottom, 16)
     }
 
     private var textContent: some View {

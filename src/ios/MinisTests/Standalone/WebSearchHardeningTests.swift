@@ -128,6 +128,105 @@ eq("reserved headers refused, custom kept", filtered, ["X-Custom": "ok", "User-A
 eq("nil custom headers -> empty", WebSearchPolicy.filteredCustomHeaders(nil), [:])
 check("reserved header set matches LLMProviderFactory", WebSearchPolicy.reservedHeaderNames == ["authorization", "api-key", "x-api-key", "anthropic-version", "content-type", "content-length", "host"])
 
+// MARK: 5b. R16: max_results clamp, official host mismatch, Anthropic beta fallback
+eq("max_results clamp below range", WebSearchPolicy.clampedResultCount(-3), 1)
+eq("max_results clamp zero", WebSearchPolicy.clampedResultCount(0), 1)
+eq("max_results clamp one", WebSearchPolicy.clampedResultCount(1), 1)
+eq("max_results clamp middle", WebSearchPolicy.clampedResultCount(5), 5)
+eq("max_results clamp ten", WebSearchPolicy.clampedResultCount(10), 10)
+eq("max_results clamp above range", WebSearchPolicy.clampedResultCount(99), 10)
+
+func mismatch(_ adapter: String, _ type: String, _ base: String? = nil) -> String? {
+    WebSearchPolicy.nativeAdapterMismatchMessage(adapter: adapter, providerType: type, customBase: base)
+}
+check("mismatch: xAI official accepts openaiChat", mismatch("openaiChat", "xAI") == nil)
+check("mismatch: xAI official rejects gemini", mismatch("gemini", "xAI")?.contains("api.x.ai") == true)
+check("mismatch: xAI official rejects anthropic", mismatch("anthropic", "xAI") != nil)
+check("mismatch: xAI official leaves Responses allowed (uncertain)", mismatch("openaiResponses", "xAI") == nil)
+check("mismatch: Kimi official rejects openaiChat", mismatch("openaiChat", "kimiCode")?.contains("api.kimi.com") == true)
+check("mismatch: Kimi official rejects openaiResponses", mismatch("openaiResponses", "kimiCode") != nil)
+check("mismatch: Copilot official rejects openaiChat", mismatch("openaiChat", "githubCopilot")?.contains("api.githubcopilot.com") == true)
+check("mismatch: Copilot official rejects openaiResponses", mismatch("openaiResponses", "githubCopilot") != nil)
+check("mismatch: DeepSeek official host rejects openaiChat", mismatch("openaiChat", "openAI", "https://api.deepseek.com")?.contains("api.deepseek.com") == true)
+check("mismatch: custom relay host never rejected for Kimi", mismatch("openaiChat", "kimiCode", "https://relay.example") == nil)
+check("mismatch: custom relay host never rejected for Copilot", mismatch("openaiResponses", "githubCopilot", "https://relay.example/v1") == nil)
+check("mismatch: custom relay host never rejected for xAI", mismatch("gemini", "xAI", "https://relay.example/anthropic") == nil)
+check("mismatch: uncertain Moonshot host left allowed", mismatch("openaiChat", "kimiCode", "https://api.moonshot.cn") == nil)
+check("mismatch: unknown provider type with no custom base is not guessed",
+      mismatch("gemini", "antigravity") == nil && mismatch("openaiChat", "unsupported") == nil)
+check("mismatch: official anthropic rejects openaiChat", mismatch("openaiChat", "anthropic") != nil)
+check("mismatch: official anthropic rejects gemini", mismatch("gemini", "anthropic") != nil)
+check("mismatch: official anthropic accepts anthropic", mismatch("anthropic", "anthropic") == nil)
+check("mismatch: official OpenAI rejects anthropic", mismatch("anthropic", "openAI") != nil)
+check("mismatch: official OpenAI rejects gemini", mismatch("gemini", "openAIResponses") != nil)
+check("mismatch: official OpenAI accepts chat and responses",
+      mismatch("openaiChat", "openAI") == nil && mismatch("openaiResponses", "openAIResponses") == nil)
+check("mismatch: official Gemini rejects openaiChat", mismatch("openaiChat", "gemini") != nil)
+check("mismatch: official Gemini accepts gemini", mismatch("gemini", "gemini") == nil)
+check("mismatch: OpenRouter accepts chat and leaves Responses allowed",
+      mismatch("openaiChat", "openRouter") == nil && mismatch("openaiResponses", "openRouter") == nil)
+check("mismatch: OpenRouter rejects anthropic and gemini",
+      mismatch("anthropic", "openRouter") != nil && mismatch("gemini", "openRouter") != nil)
+check("mismatch: independent adapters never rejected",
+      mismatch("tavily", "xAI") == nil && mismatch("brave", "kimiCode") == nil && mismatch("exa", "githubCopilot") == nil)
+check("mismatch: off is never rejected", mismatch("off", "kimiCode") == nil)
+check("mismatch: all automatic native choices pass",
+      auto("anthropic", nil) == "anthropic" && mismatch("anthropic", "anthropic") == nil
+      && auto("gemini", nil) == "gemini" && mismatch("gemini", "gemini") == nil
+      && auto("openAIResponses", nil) == "openaiResponses" && mismatch("openaiResponses", "openAIResponses") == nil
+      && auto("openAI", nil, "apiKey", "gpt-4o-search-preview") == "openaiChat" && mismatch("openaiChat", "openAI") == nil
+      && auto("openRouter", nil, "apiKey", "openai/gpt-4o") == "openaiChat" && mismatch("openaiChat", "openRouter") == nil
+      && auto("xAI", nil) == "openaiChat" && mismatch("openaiChat", "xAI") == nil)
+
+let betaBody: (String) -> Data = { message in
+    jsonData("{\"error\":{\"message\":\"\(message)\"}}")
+}
+check("beta retry: 400 beta rejection",
+      WebSearchPolicy.shouldRetryAnthropicWithWebSearchBeta(statusCode: 400, body: betaBody("web_search_20250305 is not supported without the web-search-2025-03-05 beta header")))
+check("beta retry: 404 beta rejection",
+      WebSearchPolicy.shouldRetryAnthropicWithWebSearchBeta(statusCode: 404, body: betaBody("The web search beta is not enabled for this organization")))
+check("beta retry: unknown web search tool",
+      WebSearchPolicy.shouldRetryAnthropicWithWebSearchBeta(statusCode: 400, body: betaBody("unknown tool type: web_search_20250305")))
+check("beta retry: plain-text web search rejection",
+      WebSearchPolicy.shouldRetryAnthropicWithWebSearchBeta(statusCode: 400, body: jsonData("The web search tool is not accepted by this endpoint; enable its beta.")))
+check("beta retry: web-beta rejection without tool wording",
+      WebSearchPolicy.shouldRetryAnthropicWithWebSearchBeta(statusCode: 400, body: betaBody("web-search-2025-03-05 beta required")))
+check("beta retry: tool type unexpected value",
+      WebSearchPolicy.shouldRetryAnthropicWithWebSearchBeta(statusCode: 400, body: betaBody("tools.0.type: unexpected value 'web_search_20250305'")))
+check("beta retry: tool inputs not permitted",
+      WebSearchPolicy.shouldRetryAnthropicWithWebSearchBeta(statusCode: 400, body: betaBody("tools.0: web_search_20250305 extra inputs are not permitted")))
+check("beta retry: unrecognized request argument for the tool",
+      WebSearchPolicy.shouldRetryAnthropicWithWebSearchBeta(statusCode: 400, body: betaBody("unrecognized request argument supplied: web_search_20250305")))
+check("beta no retry: 401 even if body mentions web search beta",
+      !WebSearchPolicy.shouldRetryAnthropicWithWebSearchBeta(statusCode: 401, body: betaBody("web search beta required")))
+check("beta no retry: 403",
+      !WebSearchPolicy.shouldRetryAnthropicWithWebSearchBeta(statusCode: 403, body: betaBody("web search beta required")))
+check("beta no retry: 429",
+      !WebSearchPolicy.shouldRetryAnthropicWithWebSearchBeta(statusCode: 429, body: betaBody("web search beta rate limited")))
+check("beta no retry: 500",
+      !WebSearchPolicy.shouldRetryAnthropicWithWebSearchBeta(statusCode: 500, body: betaBody("web search beta required")))
+check("beta no retry: 529",
+      !WebSearchPolicy.shouldRetryAnthropicWithWebSearchBeta(statusCode: 529, body: betaBody("web search beta overloaded")))
+check("beta no retry: success status",
+      !WebSearchPolicy.shouldRetryAnthropicWithWebSearchBeta(statusCode: 200, body: betaBody("web search beta required")))
+check("beta no retry: ordinary max_tokens parameter error",
+      !WebSearchPolicy.shouldRetryAnthropicWithWebSearchBeta(statusCode: 400, body: betaBody("max_tokens: Input should be less than or equal to 8192")))
+check("beta no retry: ordinary web_search max_uses parameter error",
+      !WebSearchPolicy.shouldRetryAnthropicWithWebSearchBeta(statusCode: 400, body: betaBody("tools.0.web_search_20250305.max_uses: Input should be less than or equal to 100")))
+check("beta no retry: web search tool parameter wording is not a beta rejection",
+      !WebSearchPolicy.shouldRetryAnthropicWithWebSearchBeta(statusCode: 400, body: betaBody("web search tool max_uses must be greater than 0")))
+check("beta no retry: invalid model",
+      !WebSearchPolicy.shouldRetryAnthropicWithWebSearchBeta(statusCode: 400, body: betaBody("invalid model: claude-unknown")))
+check("beta no retry: empty body",
+      !WebSearchPolicy.shouldRetryAnthropicWithWebSearchBeta(statusCode: 400, body: Data()))
+check("beta no retry: 404 missing model",
+      !WebSearchPolicy.shouldRetryAnthropicWithWebSearchBeta(statusCode: 404, body: betaBody("model: claude-unknown not found")))
+eq("beta header merge: nil", WebSearchPolicy.anthropicBetaHeaderValue(existing: nil), "web-search-2025-03-05")
+eq("beta header merge: empty", WebSearchPolicy.anthropicBetaHeaderValue(existing: "  "), "web-search-2025-03-05")
+eq("beta header merge: preserves other betas", WebSearchPolicy.anthropicBetaHeaderValue(existing: "prompt-caching-2024-07-31"), "prompt-caching-2024-07-31,web-search-2025-03-05")
+eq("beta header merge: no duplicate", WebSearchPolicy.anthropicBetaHeaderValue(existing: "prompt-caching-2024-07-31, web-search-2025-03-05"), "prompt-caching-2024-07-31, web-search-2025-03-05")
+eq("beta header merge: already only flag", WebSearchPolicy.anthropicBetaHeaderValue(existing: "web-search-2025-03-05"), "web-search-2025-03-05")
+
 // MARK: 6. Response parsing + citations
 let anthropicFixture = #"{"content":[{"type":"text","text":"Paris is the capital.","citations":[{"type":"web_search_result_location","url":"https://a.example/paris","title":"Paris guide"}]},{"type":"web_search_tool_result","content":[{"type":"web_search_result","url":"https://b.example/france","title":"France facts"}]},{"type":"text","text":"More details."}]}"#
 let anthropicParsed = WebSearchPolicy.parseAnthropic(jsonData(anthropicFixture))
@@ -235,7 +334,11 @@ check("Claude OAuth gets an explicit unsupported message", service.contains("Ant
 check("Codex OAuth gets an explicit unsupported message", service.contains("OpenAI OAuth (Codex) sign-in does not support native Web Search"))
 check("Gemini OAuth gets an explicit unsupported message", service.contains("Gemini OAuth (Cloud Code Assist) sign-in does not support native Web Search"))
 check("Copilot gets an explicit no-native-tool message", service.contains("GitHub Copilot sign-in does not provide a native Web Search tool"))
-check("bogus anthropic-beta header removed", !service.contains("forHTTPHeaderField: \"anthropic-beta\"") && service.contains("\"type\": \"web_search_20250305\""))
+check("bogus anthropic-beta flag removed; beta header is only a conditional retry",
+      !service.contains("setValue(\"web_search_20250305\", forHTTPHeaderField: \"anthropic-beta\")")
+      && service.contains("\"type\": \"web_search_20250305\"")
+      && service.contains("shouldRetryAnthropicWithWebSearchBeta(")
+      && policy.contains("static let anthropicWebSearchBetaValue = \"web-search-2025-03-05\""))
 check("gemini uses x-goog-api-key header", service.contains("request.setValue(credential.token, forHTTPHeaderField: \"x-goog-api-key\")"))
 check("gemini avoids double v1beta via policy", service.contains("WebSearchPolicy.geminiGenerateURL(") && !service.contains("/v1beta/models/"))
 check("azure api-key header path present", service.contains("request.setValue(credential.token, forHTTPHeaderField: \"api-key\")"))
@@ -250,7 +353,7 @@ check("tool availability uses isAdapterUsable", service.contains("func isAdapter
 check("old type-only automatic adapter removed", !service.contains("automaticAdapter(_ type: ProviderType)"))
 check("UI footer mentions Network routing", settingsView.contains("Search API requests follow Settings › Network (Default Route)."))
 check("UI has automatic adapter footer", settingsView.contains("Automatic only matches official provider endpoints and compatible sign-ins."))
-check("UI status understands native adapters", settingsView.contains("private var statusText: String") && settingsView.contains("WebSearchSettings.currentModelHasAdapter"))
+check("UI status understands native adapters", settingsView.contains("private var statusText: String") && settingsView.contains("WebSearchSettings.anyNativeAdapterAvailable"))
 check("CI runs WebSearchHardeningTests", workflow.contains("swift src/ios/MinisTests/Standalone/WebSearchHardeningTests.swift"))
 check("R14 localization data exists", readRoot("scripts/r14_l10n_data.json").contains("No Search API key is set. Provider-native search adapters can still answer web_search."))
 

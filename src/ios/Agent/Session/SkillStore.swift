@@ -16,7 +16,7 @@ import zlib
 // MARK: - Skill Model
 
 // BEGIN SkillImportSource
-enum SkillImportSource: Codable, Equatable {
+enum SkillImportSource: Codable, Equatable, Sendable {
     case url(String)
     case file       // imported via file picker / paste
     case bundled     // shipped with app
@@ -56,7 +56,10 @@ enum SkillImportSource: Codable, Equatable {
 }
 // END SkillImportSource
 
-struct Skill: Identifiable {
+/// `Equatable` is what lets a list refresh publish only when something really
+/// changed (see `SkillStore.applySnapshot`), and `Sendable` lets an immutable
+/// `[Skill]` cross back from the snapshot worker. [R16-skills-async-snapshot]
+struct Skill: Identifiable, Equatable, Sendable {
     let id: String
     var name: String
     var description: String
@@ -75,6 +78,217 @@ struct Skill: Identifiable {
     var sourceURL: String? {
         if case .url(let u) = importSource { return u }
         return nil
+    }
+}
+
+/// How often a skill has been used, bucketed against the busiest skill.
+///
+/// Hoisted out of `SkillStore` (which is `@MainActor`) so the value can live in
+/// an off-main snapshot value without inheriting actor isolation;
+/// `SkillStore.UsageFrequency` remains as a typealias for source compatibility.
+/// [R16-skills-detail-snapshot]
+enum SkillUsageFrequency: String {
+    case never = "Never Used"
+    case low = "Low Usage"
+    case regular = "Regular Usage"
+    case high = "High Usage"
+}
+
+// MARK: - [R16-skills-async-snapshot] Snapshot values (main actor ⇄ worker)
+
+/// One `skills` row exactly as SQLite returned it. Read on the main actor — the
+/// only owner of the `db` handle — and then handed BY VALUE to
+/// `SkillSnapshotWorker`, which never touches SQLite or the store itself.
+///
+/// This is the seam that keeps the fix safe: SQLite stays single-connection,
+/// main-actor, serialized; the expensive half of a list refresh (one SKILL.md
+/// read per skill, the rootfs fallback, the orphan directory scan) happens on a
+/// background executor over plain values.
+struct SkillRowSnapshot: Sendable, Equatable {
+    let id: String
+    let name: String
+    let description: String
+    let version: String
+    let importSourceRaw: String
+    let isEnabled: Bool
+    let installedAt: Date
+    let updatedAt: Date
+    let useCount: Double
+}
+
+/// A row plus the raw SKILL.md text the worker read for it.
+///
+/// The worker deliberately carries the file *contents* rather than a parsed
+/// result: `SkillStore.parse` and `ParsedSkillMD` live on the main actor, so
+/// parsing happens back on the main actor once per refresh. That split keeps the
+/// slow part (file I/O, directory walks) off the main thread without changing
+/// any parser's isolation — and a SKILL.md is small enough that parsing it is
+/// not measurable next to the read.
+struct SkillRowRead: Sendable {
+    let row: SkillRowSnapshot
+    /// SKILL.md text from the Library copy, else from the rootfs mirror.
+    let content: String?
+    /// Whether `content` came from the Library copy (the only copy whose
+    /// frontmatter may re-resolve stale DB metadata), or nil when neither
+    /// location had a readable SKILL.md.
+    let contentSource: ContentSource?
+
+    enum ContentSource: Sendable { case library, rootfs }
+
+    /// A SKILL.md exists in at least one of the two roots.
+    var fileFound: Bool { contentSource != nil }
+}
+
+/// A skill directory on disk with no DB row yet (created by the shell/agent).
+struct SkillOrphanCandidate: Sendable {
+    let id: String
+    /// Raw SKILL.md; parsed back on the main actor (see `SkillRowRead`).
+    let content: String
+}
+
+/// Immutable result of one prepare: everything a single publish needs.
+struct SkillPreparation: Sendable {
+    let reads: [SkillRowRead]
+    let orphans: [SkillOrphanCandidate]
+    /// `<skillsDir>` existed when the snapshot was taken. Gates the mass-prune
+    /// circuit breaker so an unready container can never empty the library.
+    let storageReady: Bool
+    /// Wall time the background half took (for the breadcrumb + logs).
+    let elapsedMS: Int
+}
+
+/// Disk half of a skill-detail snapshot: newest file mtime and the merged
+/// Library+rootfs file list, produced off the main actor.
+struct SkillDiskDetail: Equatable, Sendable {
+    let latestModDate: Date?
+    /// Relative paths, "SKILL.md" first, the rest sorted — the same shape
+    /// `listSkillFiles` has always returned.
+    let files: [String]
+    /// The bounded walk hit a depth/file-count cap (or a non-regular entry the
+    /// enumerator could not stat). Purely diagnostic.
+    let truncated: Bool
+}
+
+/// Everything a skill-detail screen shows that is not already in the `Skill`
+/// row: the disk half above plus the store-derived usage/body-preview values.
+/// Held in ONE `@State`, so a refresh is a single publish and can never be
+/// observed half-applied. [R16-skills-detail-snapshot]
+struct SkillDetailSnapshot: Equatable {
+    let disk: SkillDiskDetail
+    let usageFrequency: SkillUsageFrequency
+    let bodyPreview: String
+
+    static let empty = SkillDetailSnapshot(
+        disk: SkillDiskDetail(latestModDate: nil, files: [], truncated: false),
+        usageFrequency: .never,
+        bodyPreview: "")
+}
+
+/// The worker that does the slow half of a skill-list refresh. It holds no
+/// `SkillStore`/`@MainActor` state on purpose: value in, value out. Every DB
+/// write and every `skills` mutation stays on the main actor.
+enum SkillSnapshotWorker {
+
+    /// Cap on how many orphan directories one scan will parse. A pathological
+    /// skills root must not turn a list refresh into a multi-second walk; a
+    /// real library holds a handful, and anything beyond the cap is picked up
+    /// by a later pass (the `SyncDirtyScanner` backstop also ingests orphans).
+    static let maxOrphanScan = 200
+
+    static func prepare(rows: [SkillRowSnapshot], skillsDir: URL, rootfsSkillsDir: URL) -> SkillPreparation {
+        let started = CFAbsoluteTimeGetCurrent()
+        let fm = FileManager.default
+
+        var reads: [SkillRowRead] = []
+        reads.reserveCapacity(rows.count)
+        var knownIds = Set<String>()
+        knownIds.reserveCapacity(rows.count)
+        for row in rows {
+            reads.append(read(row: row, skillsDir: skillsDir, rootfsSkillsDir: rootfsSkillsDir))
+            knownIds.insert(row.id)
+        }
+
+        var orphans: [SkillOrphanCandidate] = []
+        if let entries = try? fm.contentsOfDirectory(
+            at: skillsDir, includingPropertiesForKeys: [.isDirectoryKey]
+        ) {
+            for entry in entries.prefix(maxOrphanScan) {
+                guard (try? entry.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true else { continue }
+                let id = entry.lastPathComponent
+                if knownIds.contains(id) { continue }
+                guard let content = SkillStore.readSkillContent(in: entry), !content.isEmpty else { continue }
+                orphans.append(SkillOrphanCandidate(id: id, content: content))
+            }
+        }
+
+        var isDir: ObjCBool = false
+        let storageReady = fm.fileExists(atPath: skillsDir.path, isDirectory: &isDir) && isDir.boolValue
+        let ms = Int(((CFAbsoluteTimeGetCurrent() - started) * 1000).rounded())
+        return SkillPreparation(reads: reads, orphans: orphans, storageReady: storageReady, elapsedMS: ms)
+    }
+
+    /// Defensive caps on the detail walk. A skill is a small directory; these
+    /// only ever fire on something pathological, and the resulting list is
+    /// flagged `truncated` so the log says why it is short. [R16-skills-bounded-walk]
+    static let maxDetailFiles = 500
+    static let maxDetailDepth = 8
+
+    /// Newest mtime in the skill dir plus the merged Library+rootfs file list.
+    /// Same output as the old `latestFileModificationDate` + `listSkillFiles`
+    /// pair, computed off the main actor.
+    static func readDiskDetail(libraryDir: URL, rootfsDir: URL) -> SkillDiskDetail {
+        var latest: Date?
+        var truncated = false
+        let keys: [URLResourceKey] = [.contentModificationDateKey, .isRegularFileKey]
+
+        var others = Set<String>()
+        for dir in [libraryDir, rootfsDir] {
+            guard let enumerator = FileManager.default.enumerator(
+                at: dir, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]
+            ) else { continue }
+            let dirComponents = dir.standardizedFileURL.pathComponents
+            var seen = 0
+            for case let fileURL as URL in enumerator {
+                seen += 1
+                let components = fileURL.standardizedFileURL.pathComponents
+                // Depth is measured from the skill directory itself (1 = a file
+                // directly inside it), so the cap means the same thing on both
+                // roots.
+                let depth = components.count - dirComponents.count
+                if seen > maxDetailFiles || depth > maxDetailDepth {
+                    truncated = true
+                    break   // bounded; the normal case never reaches this
+                }
+                let values = try? fileURL.resourceValues(forKeys: Set(keys))
+                if let date = values?.contentModificationDate {
+                    if latest == nil || date > latest! { latest = date }
+                }
+                guard values?.isRegularFile ?? false else { continue }
+                guard depth > 0 else { continue }
+                let rel = components[dirComponents.count...].joined(separator: "/")
+                if rel != "SKILL.md" { others.insert(rel) }
+            }
+        }
+
+        return SkillDiskDetail(
+            latestModDate: latest,
+            files: ["SKILL.md"] + others.sorted(),
+            truncated: truncated)
+    }
+
+    /// Prefer the Library SKILL.md (that is the copy `loadSkills` trusted for
+    /// metadata), fall back to the rootfs mirror, and report which one was read
+    /// so the main actor can apply the stale-metadata rules to the right file.
+    private static func read(row: SkillRowSnapshot, skillsDir: URL, rootfsSkillsDir: URL) -> SkillRowRead {
+        let skillFile = skillsDir.appendingPathComponent(row.id).appendingPathComponent("SKILL.md")
+        if let content = try? String(contentsOf: skillFile, encoding: .utf8) {
+            return SkillRowRead(row: row, content: content, contentSource: .library)
+        }
+        let rootfsFile = rootfsSkillsDir.appendingPathComponent(row.id).appendingPathComponent("SKILL.md")
+        if let content = try? String(contentsOf: rootfsFile, encoding: .utf8) {
+            return SkillRowRead(row: row, content: content, contentSource: .rootfs)
+        }
+        return SkillRowRead(row: row, content: nil, contentSource: nil)
     }
 }
 
@@ -102,9 +316,23 @@ final class SkillStore: ObservableObject {
         return library.appendingPathComponent("MinisChat/skills.db").path
     }
 
-    private var rootfsSkillsDir: URL {
-        let documents = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    /// Nonisolated so an off-main snapshot worker can be handed the path
+    /// without touching the store. [R16-skills-async-snapshot]
+    nonisolated static var rootfsSkillsDirURL: URL {
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         return documents.appendingPathComponent("alpine-rootfs/data/var/minis/skills")
+    }
+
+    private var rootfsSkillsDir: URL {
+        Self.rootfsSkillsDirURL
+    }
+
+    /// Both on-disk roots a skill can live in (Library copy + rootfs mirror),
+    /// resolved on the main actor for an off-main read. The pair must stay in
+    /// sync with `listSkillFiles`.
+    nonisolated func skillSearchDirectories(for skillId: String) -> (library: URL, rootfs: URL) {
+        (AIChatViewModel.minisSkillsPersistentDir.appendingPathComponent(skillId),
+         Self.rootfsSkillsDirURL.appendingPathComponent(skillId))
     }
 
     private init() {
@@ -1269,12 +1497,11 @@ Do not create extraneous files: README.md, INSTALLATION_GUIDE.md, CHANGELOG.md, 
     }
 
     /// Usage frequency label based on normalized distribution.
-    enum UsageFrequency: String {
-        case never = "Never Used"
-        case low = "Low Usage"
-        case regular = "Regular Usage"
-        case high = "High Usage"
-    }
+    ///
+    /// The enum itself is hoisted to file scope (`SkillUsageFrequency`) so it can
+    /// sit in off-main snapshot values; this alias keeps every existing call site
+    /// and `.never`/`.high` reference source-compatible.
+    typealias UsageFrequency = SkillUsageFrequency
 
     func usageFrequency(for skillId: String) -> UsageFrequency {
         guard let skill = skills.first(where: { $0.id == skillId }) else { return .never }
@@ -1420,10 +1647,282 @@ Do not create extraneous files: README.md, INSTALLATION_GUIDE.md, CHANGELOG.md, 
 
     // MARK: - Load from DB
 
-    /// Re-scan DB and disk for new/updated skills. Call after agent creates a skill file,
-    /// or when returning to foreground.
+    // MARK: - [R16-skills-async-snapshot] Coalesced async refresh
+
+    /// Bumped every time a refresh is requested. A snapshot prepared for an
+    /// older generation is discarded on arrival instead of being published over
+    /// newer state (the classic "slow disk read lands after a delete" bug).
+    private var listGeneration: Int = 0
+    /// A refresh is in flight. New requests during it are *merged* into it
+    /// rather than queued: they set `listRefreshAgain` and the in-flight task
+    /// loops once more with a newer generation.
+    private var listRefreshInFlight = false
+    private var listRefreshAgain = false
+    /// Counts completed publishes; the tests/harness use it to prove a no-op
+    /// refresh does not republish.
+    private(set) var listPublishCount: Int = 0
+
+    /// Re-scan DB and disk for new/updated skills. Call after the agent creates
+    /// a skill file, or when returning to the foreground.
+    ///
+    /// [R16-skills-async-snapshot] No longer synchronous: the SQLite row read
+    /// stays on the main actor (single connection), but the per-skill SKILL.md
+    /// reads and the orphan directory scan run on a background executor, and
+    /// the result is published as ONE `skills` assignment. `removeAll()` +
+    /// append-per-row (what used to publish an empty list and then N partial
+    /// lists, each retriggering the Skills `List`) is gone.
+    ///
+    /// Safe to call from `onAppear`: returns immediately, and repeated calls
+    /// while one refresh is running are merged into it.
     func reload() {
-        loadSkills()
+        scheduleListRefresh(reason: "reload")
+    }
+
+    /// Same entry point as `reload()`, with the trigger recorded for the
+    /// crash breadcrumb ("list.appear", "browser.dismiss", …). Never logs a
+    /// skill name or path. [R16-skills-breadcrumbs]
+    func reload(reason: String) {
+        scheduleListRefresh(reason: reason)
+    }
+
+    /// Awaitable form for callers that need the refresh to be done before they
+    /// continue (tests, backup restore). Coalesced like the sync call.
+    func reloadAndWait() async {
+        scheduleListRefresh(reason: "await")
+        // Wait for the in-flight refresh (started above or already running).
+        while listRefreshInFlight {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+    }
+
+    private func scheduleListRefresh(reason: String) {
+        if listRefreshInFlight {
+            // Merge: no second disk read, but bump the generation so the
+            // snapshot already being prepared is DROPPED instead of applied —
+            // it predates this request — and the loop re-runs for the new one.
+            listRefreshAgain = true
+            listGeneration &+= 1
+            CrashBreadcrumbs.record("skills.list.merge",
+                                    detail: "why=\(reason) gen=\(listGeneration)")
+            return
+        }
+        listRefreshInFlight = true
+        listRefreshAgain = false
+        listGeneration &+= 1
+        let generation = listGeneration
+        CrashBreadcrumbs.record("skills.list.start", detail: "why=\(reason) gen=\(generation)")
+        let startedAt = CFAbsoluteTimeGetCurrent()
+        Task { @MainActor in
+            await self.runListRefreshLoop(generation: generation, reason: reason, startedAt: startedAt)
+        }
+    }
+
+    private func runListRefreshLoop(generation: Int, reason: String, startedAt: CFAbsoluteTime) async {
+        var generation = generation
+        while true {
+            listRefreshAgain = false
+            let rows = readSkillRowSnapshots()
+            let skillsDir = skillsDir
+            let rootfs = Self.rootfsSkillsDirURL
+            // Background, value-in/value-out. Deliberately NOT
+            // Task.detached { self… }: nothing here captures the @MainActor
+            // store, only Sendable values.
+            let preparation = await Task.detached(priority: .userInitiated) {
+                SkillSnapshotWorker.prepare(rows: rows, skillsDir: skillsDir, rootfsSkillsDir: rootfs)
+            }.value
+
+            if Task.isCancelled {
+                listRefreshInFlight = false
+                CrashBreadcrumbs.record("skills.list.cancel", detail: "gen=\(generation) why=\(reason)")
+                return
+            }
+            let elapsedMS = Int(((CFAbsoluteTimeGetCurrent() - startedAt) * 1000).rounded())
+            if generation == listGeneration {
+                // Current generation: this is the only path that publishes.
+                let published = applyPreparation(preparation)
+                CrashBreadcrumbs.record("skills.list.end",
+                                        detail: "why=\(reason) gen=\(generation) rows=\(preparation.reads.count) disk=\(preparation.elapsedMS)ms total=\(elapsedMS)ms changed=\(published ? 1 : 0)")
+                if !published {
+                    AppLogger(category: "SkillStore").info(
+                        "[SkillsList] snapshot unchanged (\(preparation.reads.count) rows, disk \(preparation.elapsedMS)ms) — no publish")
+                }
+            } else {
+                // A request arrived while this snapshot was being prepared; it
+                // already bumped the generation. Drop this result rather than
+                // applying a view of the world that predates the request.
+                CrashBreadcrumbs.record("skills.list.stale",
+                                        detail: "gen=\(generation) now=\(listGeneration)")
+            }
+            guard listRefreshAgain else {
+                listRefreshInFlight = false
+                return
+            }
+            // The merge already bumped the generation; adopt it for the rerun.
+            generation = listGeneration
+            CrashBreadcrumbs.record("skills.list.rerun", detail: "gen=\(generation) after=\(elapsedMS)ms")
+        }
+    }
+
+    /// Read the `skills` table into plain values. Main actor only: this is the
+    /// one place that touches `db` for a list refresh.
+    private func readSkillRowSnapshots() -> [SkillRowSnapshot] {
+        var rows: [SkillRowSnapshot] = []
+        let sql = "SELECT id, name, description, version, import_source, is_enabled, installed_at, updated_at, use_count FROM skills"
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return rows }
+        defer { sqlite3_finalize(stmt) }
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            rows.append(SkillRowSnapshot(
+                id: String(cString: sqlite3_column_text(stmt, 0)),
+                name: String(cString: sqlite3_column_text(stmt, 1)),
+                description: String(cString: sqlite3_column_text(stmt, 2)),
+                version: String(cString: sqlite3_column_text(stmt, 3)),
+                importSourceRaw: String(cString: sqlite3_column_text(stmt, 4)),
+                isEnabled: sqlite3_column_int(stmt, 5) != 0,
+                installedAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 6)),
+                updatedAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 7)),
+                useCount: sqlite3_column_double(stmt, 8)))
+        }
+        return rows
+    }
+
+    /// Fold a prepared snapshot into `skills` with ONE assignment, then do the
+    /// (cheap, main-actor) DB fix-ups it implies. Returns true when the array
+    /// actually changed.
+    @discardableResult
+    private func applyPreparation(_ preparation: SkillPreparation) -> Bool {
+        var next: [Skill] = []
+        next.reserveCapacity(preparation.reads.count + preparation.orphans.count)
+
+        // Circuit Breaker, unchanged in spirit: a row whose SKILL.md is gone
+        // from BOTH roots is dropped from the DB — but only when storage looks
+        // ready and the loss is not a mass disappearance (unready mount /
+        // cold start).
+        var missingIds: [String] = []
+        for read in preparation.reads where !read.fileFound {
+            missingIds.append(read.row.id)
+        }
+        let tripped = Self.circuitBreakerTripped(
+            storageReady: preparation.storageReady,
+            totalCustom: preparation.reads.filter { $0.row.importSourceRaw != "bundled" }.count,
+            missingCustom: missingIds.count)
+        if tripped {
+            AppLogger(category: "SkillStore").error(
+                "Circuit breaker tripped or storage unready (\(missingIds.count) missing). Aborting dbDeleteSkill to prevent mass data wipe.")
+        }
+
+        for read in preparation.reads {
+            let row = read.row
+            // Missing SKILL.md in BOTH roots. The pre-R16 code deleted the row
+            // regardless of import source, but only after the circuit breaker
+            // (whose counters deliberately ignore bundled rows) cleared it.
+            if !read.fileFound {
+                guard tripped else {
+                    // SKILL.md gone from both roots → drop the DB row (as before).
+                    dbDeleteSkill(id: row.id)
+                    continue
+                }
+                // An unready mount / mass disappearance must never empty the
+                // library: keep the row in the list, just do not prune the DB.
+            }
+
+            var resolvedName = row.name
+            var resolvedDesc = row.description
+            var body = ""
+            var stale = false
+            if let content = read.content {
+                let parsed = Self.parse(skillMD: content)
+                body = parsed.body
+                if read.contentSource == .library {
+                    // Re-resolve name/description from disk when the DB has
+                    // stale values.
+                    //
+                    // [T-ios-skill-empty-description-never-refreshes] GH#215.
+                    // An EMPTY DB description is stale too, not just the literal
+                    // "|" / ">" block-scalar indicators the original check knew
+                    // about.
+                    //
+                    // How a skill gets stuck: the agent writes
+                    // /var/minis/skills/<name>/SKILL.md from the iSH shell, and
+                    // the orphan scan can register it while the file is still
+                    // being written and has no `description:` line yet. "" is
+                    // then persisted, and because the stale test only matched
+                    // "|" / ">", every later load trusted that "" forever. The
+                    // reporter confirmed touch, rewriting the frontmatter, and
+                    // even `rm -rf` + recreate all failed — nothing re-parses,
+                    // because the DB row (keyed by directory name) survives.
+                    //
+                    // Safe by construction against the a720585db concern (a
+                    // mid-edit / malformed SKILL.md must never wipe good
+                    // metadata): the refresh requires
+                    // `!parsed.description.isEmpty`, and a parse failure yields
+                    // exactly name == defaultSkillName && description == ""
+                    // (see `parseFailed` in rescanFromDisk). So a failed parse
+                    // can never satisfy this condition — it can only ever
+                    // REPLACE an empty value with a real one, never the reverse.
+                    //
+                    // It also cannot overwrite a user's deliberate description:
+                    // the DB value must be empty for this to fire, and an empty
+                    // description is not something a user meaningfully "set".
+                    let nameStale = (row.name == Self.defaultSkillName
+                        && parsed.name != Self.defaultSkillName)
+                    let descStale = (row.description == "|" || row.description == ">"
+                        || row.description.isEmpty)
+                        && !parsed.description.isEmpty
+                    if nameStale { resolvedName = parsed.name }
+                    if descStale { resolvedDesc = parsed.description }
+                    stale = nameStale || descStale
+                }
+            }
+            if stale {
+                dbUpdateSkillMeta(id: row.id, name: resolvedName, description: resolvedDesc,
+                                  version: row.version, updatedAt: row.updatedAt)
+            }
+            next.append(Skill(
+                id: row.id,
+                name: resolvedName,
+                description: resolvedDesc,
+                version: row.version,
+                importSource: SkillImportSource.fromDB(row.importSourceRaw),
+                isEnabled: row.isEnabled,
+                installedAt: row.installedAt,
+                updatedAt: row.updatedAt,
+                body: body,
+                useCount: row.useCount))
+        }
+
+        for orphan in preparation.orphans where !next.contains(where: { $0.id == orphan.id }) {
+            let now = Date()
+            let parsed = Self.parse(skillMD: orphan.content)
+            dbInsertSkill(id: orphan.id, name: parsed.name, description: parsed.description,
+                          version: parsed.version, importSource: .session,
+                          isEnabled: true, installedAt: now, updatedAt: now)
+            let skill = Skill(id: orphan.id, name: parsed.name, description: parsed.description,
+                              version: parsed.version, importSource: .session, isEnabled: true,
+                              installedAt: now, updatedAt: now, body: parsed.body)
+            syncToRootfs(skill: skill, content: orphan.content)
+            next.append(skill)
+            Task { await ChatStore.shared.markDirty(recordType: "Skill", recordId: orphan.id) }
+            AppLogger(category: "SkillSync").info(
+                "[Reconcile] ingested orphan shell-created skill id=\(CrashBreadcrumbs.hash8(orphan.id)) → markDirty for upload")
+        }
+
+        let changed = next != skills
+        if changed {
+            skills = next              // ← the single @Published mutation
+            listPublishCount += 1
+        }
+        return changed
+    }
+
+    /// Pure predicate so the mass-prune guard can be tested without a store.
+    nonisolated static func circuitBreakerTripped(
+        storageReady: Bool, totalCustom: Int, missingCustom: Int
+    ) -> Bool {
+        if !storageReady { return true }
+        return totalCustom >= 3
+            && missingCustom >= 3
+            && (Double(missingCustom) / Double(totalCustom) >= 0.40)
     }
 
     /// Rescan disk vs the previous in-memory snapshot, then markDirty
@@ -1449,10 +1948,13 @@ Do not create extraneous files: README.md, INSTALLATION_GUIDE.md, CHANGELOG.md, 
         var previousUpdatedAt: [String: Date] = [:]
         for skill in skills { previousUpdatedAt[skill.id] = skill.updatedAt }
 
-        // reload() already detects new dirs (discoverNewSkillsOnDisk)
-        // and drops orphans (the dbDeleteSkill branch inside loadSkills
-        // when both Library and rootfs SKILL.md are missing). It just
-        // doesn't markDirty for any of it — we layer that on top here.
+        // The synchronous loadSkills() below already detects new dirs (its
+        // orphan scan) and drops orphans (the dbDeleteSkill branch when both
+        // Library and rootfs SKILL.md are missing). It just doesn't markDirty
+        // for any of it — we layer that on top here. [R16-skills-async-snapshot]
+        // This stays synchronous on purpose: the caller diffs the new list
+        // against the old one in the same turn, and it only runs from the
+        // debounced fakefs notifier, not from a SwiftUI lifecycle callback.
         let previousIds = Set(previousUpdatedAt.keys)
         loadSkills()
         let currentIds = Set(skills.map { $0.id })
@@ -1526,147 +2028,17 @@ Do not create extraneous files: README.md, INSTALLATION_GUIDE.md, CHANGELOG.md, 
         return latest
     }
 
+    /// [R16-skills-async-snapshot] The synchronous entry point, kept for the
+    /// launch path (`init`, `reloadDatabase`) and for
+    /// `rescanAndMarkChangedSkillsDirty`, which needs the new list in the same
+    /// turn to diff it. It now shares `applyPreparation` with the async path, so
+    /// there is exactly one place that builds `skills` — and it publishes once.
     private func loadSkills() {
-        skills.removeAll()
-
-        // 1. Load skills already registered in the DB
-        var knownIds = Set<String>()
-        let sql = "SELECT id, name, description, version, import_source, is_enabled, installed_at, updated_at, use_count FROM skills"
-        var stmt: OpaquePointer?
-        if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
-            defer { sqlite3_finalize(stmt) }
-            while sqlite3_step(stmt) == SQLITE_ROW {
-                let id = String(cString: sqlite3_column_text(stmt, 0))
-                let name = String(cString: sqlite3_column_text(stmt, 1))
-                let description = String(cString: sqlite3_column_text(stmt, 2))
-                let version = String(cString: sqlite3_column_text(stmt, 3))
-                let importSourceStr = String(cString: sqlite3_column_text(stmt, 4))
-                let isEnabled = sqlite3_column_int(stmt, 5) != 0
-                let installedAt = Date(timeIntervalSince1970: sqlite3_column_double(stmt, 6))
-                let updatedAt = Date(timeIntervalSince1970: sqlite3_column_double(stmt, 7))
-                let useCount = sqlite3_column_double(stmt, 8)
-
-                let skillFile = skillsDir.appendingPathComponent(id).appendingPathComponent("SKILL.md")
-                var resolvedName = name
-                var resolvedDesc = description
-                var body: String = ""
-                if let content = try? String(contentsOf: skillFile, encoding: .utf8) {
-                    let parsed = Self.parse(skillMD: content)
-                    body = parsed.body
-                    // Re-resolve name/description from disk when DB has stale values
-                    let nameStale = (name == Self.defaultSkillName && parsed.name != Self.defaultSkillName)
-                    // [T-ios-skill-empty-description-never-refreshes] GH#215.
-                    // An EMPTY DB description is stale too, not just the literal
-                    // "|" / ">" block-scalar indicators the original check knew
-                    // about.
-                    //
-                    // How a skill gets stuck: the agent writes
-                    // /var/minis/skills/<name>/SKILL.md from the iSH shell, and
-                    // `discoverNewSkillsOnDisk` → `reconcileOrphanSkill` can
-                    // register it while the file is still being written and has
-                    // no `description:` line yet. "" is then persisted, and
-                    // because the stale test only matched "|" / ">", every later
-                    // load trusted that "" forever. The reporter confirmed
-                    // touch, rewriting the frontmatter, and even `rm -rf` +
-                    // recreate all failed — nothing re-parses, because the DB
-                    // row (keyed by directory name) survives. Only renaming the
-                    // skill worked, since that mints a new DB id.
-                    //
-                    // Safe by construction against the a720585db concern
-                    // (a mid-edit / malformed SKILL.md must never wipe good
-                    // metadata): the refresh requires `!parsed.description
-                    // .isEmpty`, and a parse failure yields exactly
-                    // name == defaultSkillName && description == "" (see
-                    // `parseFailed` in rescanFromDisk). So a failed parse can
-                    // never satisfy this condition — it can only ever REPLACE an
-                    // empty value with a real one, never the reverse.
-                    //
-                    // It also cannot overwrite a user's deliberate description:
-                    // the DB value must be empty for this to fire, and an empty
-                    // description is not something a user meaningfully "set".
-                    let descStale = (description == "|" || description == ">" || description.isEmpty)
-                        && !parsed.description.isEmpty
-                    if nameStale { resolvedName = parsed.name }
-                    if descStale { resolvedDesc = parsed.description }
-                    if nameStale || descStale {
-                        dbUpdateSkillMeta(id: id, name: resolvedName, description: resolvedDesc, version: version, updatedAt: updatedAt)
-                    }
-                } else {
-                    // SKILL.md missing from Library — check rootfs as well
-                    let rootfsFile = rootfsSkillsDir.appendingPathComponent(id).appendingPathComponent("SKILL.md")
-                    if let rootfsContent = try? String(contentsOf: rootfsFile, encoding: .utf8) {
-                        let parsed = Self.parse(skillMD: rootfsContent)
-                        body = parsed.body
-                    } else {
-                        // [T-ios-skill-circuit-breaker] Circuit Breaker:
-                        // Guard against mass pruning when container or rootfs mount is unready on cold start/crash.
-                        var isDir: ObjCBool = false
-                        let storageReady = fm.fileExists(atPath: skillsDir.path, isDirectory: &isDir) && isDir.boolValue
-                        var totalCustom = 0
-                        var missingCustom = 0
-                        let sqlCount = "SELECT id, import_source FROM skills WHERE import_source != 'bundled'"
-                        var cStmt: OpaquePointer?
-                        if sqlite3_prepare_v2(db, sqlCount, -1, &cStmt, nil) == SQLITE_OK {
-                            while sqlite3_step(cStmt) == SQLITE_ROW {
-                                totalCustom += 1
-                                let sId = String(cString: sqlite3_column_text(cStmt, 0))
-                                let f1 = skillsDir.appendingPathComponent(sId).appendingPathComponent("SKILL.md")
-                                let f2 = rootfsSkillsDir.appendingPathComponent(sId).appendingPathComponent("SKILL.md")
-                                if !fm.fileExists(atPath: f1.path) && !fm.fileExists(atPath: f2.path) {
-                                    missingCustom += 1
-                                }
-                            }
-                            sqlite3_finalize(cStmt)
-                        }
-                        let tripped = storageReady && totalCustom >= 3 && missingCustom >= 3 && (Double(missingCustom) / Double(totalCustom) >= 0.40)
-                        if !storageReady || tripped {
-                            AppLogger(category: "SkillStore").error("Circuit breaker tripped or storage unready (\(missingCustom)/\(totalCustom) missing). Aborting dbDeleteSkill for \(id) to prevent mass data wipe.")
-                        } else {
-                            // Skill files deleted from both locations — remove from DB
-                            dbDeleteSkill(id: id)
-                            continue
-                        }
-                    }
-                }
-
-                let skill = Skill(
-                    id: id,
-                    name: resolvedName,
-                    description: resolvedDesc,
-                    version: version,
-                    importSource: SkillImportSource.fromDB(importSourceStr),
-                    isEnabled: isEnabled,
-                    installedAt: installedAt,
-                    updatedAt: updatedAt,
-                    body: body,
-                    useCount: useCount
-                )
-                skills.append(skill)
-                knownIds.insert(id)
-            }
-        }
-
-        // 2. Discover skills on disk that are not in the DB (e.g. created by agent in a session)
-        discoverNewSkillsOnDisk(knownIds: knownIds)
-    }
-
-    /// Scan skills directory for subdirectories containing SKILL.md that aren't yet in the DB.
-    /// These are treated as session-created skills.
-    private func discoverNewSkillsOnDisk(knownIds: Set<String>) {
-        guard let entries = try? fm.contentsOfDirectory(at: skillsDir, includingPropertiesForKeys: [.isDirectoryKey]) else { return }
-
-        for entry in entries {
-            guard (try? entry.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true else { continue }
-            let id = entry.lastPathComponent
-            guard !knownIds.contains(id) else { continue }
-
-            // [T-ios-shell-created-skill-not-syncing] Reuse the shared reconcile
-            // so a disk-only skill (e.g. shell-created) is not just registered
-            // into the DB but also markDirty'd — the previous inline version
-            // ingested the row yet never queued it for CloudKit upload, so
-            // shell-created skills silently never synced.
-            reconcileOrphanSkill(id: id)
-        }
+        let preparation = SkillSnapshotWorker.prepare(
+            rows: readSkillRowSnapshots(),
+            skillsDir: skillsDir,
+            rootfsSkillsDir: Self.rootfsSkillsDirURL)
+        applyPreparation(preparation)
     }
 
     // MARK: - Rootfs Sync

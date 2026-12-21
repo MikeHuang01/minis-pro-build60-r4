@@ -67,18 +67,23 @@ check("the detail is presented in a lazy sheet with its own CompatNavigationStac
       root.contains(".sheet(item: $selectedSkillForDetail, onDismiss: { selectedSkillForDetail = nil }) { skill in\n            CompatNavigationStack {\n                SkillDetailView(skillId: skill.id)\n            }\n        }"))
 check("the existing import sheet and skills browser presentations are untouched",
       root.contains(".sheet(isPresented: $showImportSheet) {\n            ImportSkillSheet()\n        }")
-      && root.contains(".fullScreenCover(isPresented: $showSkillsBrowser, onDismiss: {\n            store.reload()\n        }) {\n            MinisSkillsBrowserView()\n        }"))
+      && root.contains(".fullScreenCover(isPresented: $showSkillsBrowser, onDismiss: {")
+      && root.contains("MinisSkillsBrowserView()"))
+// [R16-skills-list-refresh] R16 replaced the browser-dismiss `store.reload()`
+// with the async, coalesced entry point.
+check("the skills browser still refreshes the list on dismissal, via the async path",
+      root.contains("store.reload(reason: \"browser.dismiss\")"))
 
 // MARK: 2. SkillDetailView body reads snapshots only
 
 let detail = section(skills, from: "private struct SkillDetailView: View {", to: "// MARK: - Skill File Detail View") ?? ""
 let detailBody = section(detail, from: "    var body: some View {", to: "    private func usageFrequencyLabel(") ?? ""
 check("SkillDetailView source and body were found", !detail.isEmpty && !detailBody.isEmpty)
-check("detail snapshots the modification date, file list, usage and body preview in @State",
-      detail.contains("@State private var latestFileModDate: Date?")
-      && detail.contains("@State private var skillFiles: [String] = []")
-      && detail.contains("@State private var usageFrequency: SkillStore.UsageFrequency = .never")
-      && detail.contains("@State private var bodyPreviewText: String = \"\""))
+// [R16-skills-detail-snapshot] R16 replaced the four separate @State fields
+// with ONE snapshot value so a refresh publishes once, never half-applied.
+check("detail holds the modification date, file list, usage and body preview in one snapshot @State",
+      detail.contains("@State private var snapshot: SkillDetailSnapshot = .empty")
+      && detail.contains("@State private var snapshotGeneration = 0"))
 check("the old body-side computed disk/store readers are gone",
       !detail.contains("private var latestFileModDate: Date? {")
       && !detail.contains("private var skillFiles: [String] {")
@@ -89,20 +94,25 @@ check("SkillDetailView.body no longer enumerates disk or reads the store's file 
       && !detailBody.contains("store.listSkillFiles(")
       && !detailBody.contains("store.usageFrequency("))
 check("detail body renders the snapshotted state",
-      detailBody.contains("if let modDate = latestFileModDate {")
-      && detailBody.contains("Text(usageFrequencyLabel(usageFrequency))")
-      && detailBody.contains("if !bodyPreviewText.isEmpty {")
-      && detailBody.contains("Text(bodyPreviewText)")
-      && detailBody.contains("ForEach(skillFiles, id: \\.self) { relativePath in"))
+      detailBody.contains("if let modDate = snapshot.disk.latestModDate {")
+      && detailBody.contains("Text(usageFrequencyLabel(snapshot.usageFrequency))")
+      && detailBody.contains("if !snapshot.bodyPreview.isEmpty {")
+      && detailBody.contains("Text(snapshot.bodyPreview)")
+      && detailBody.contains("ForEach(snapshot.disk.files, id: \\.self) { relativePath in"))
 let reload = section(detail, from: "private func reloadDetailSnapshot() {", to: "/// First 5 non-empty lines of the skill body") ?? ""
-check("reloadDetailSnapshot computes the snapshot from the store/disk helpers",
+check("reloadDetailSnapshot reads the disk half on a background task and publishes once",
       !reload.isEmpty
-      && reload.contains("latestFileModDate = Self.latestFileModificationDate(in: store.skillDirectoryURL(for: skillId))")
-      && reload.contains("skillFiles = store.listSkillFiles(skillId)")
-      && reload.contains("usageFrequency = store.usageFrequency(for: skillId)")
-      && reload.contains("bodyPreviewText = Self.bodyPreview(from: skill.body)"))
-check("the snapshot is loaded when the detail appears",
-      detail.contains(".onAppear {\n            refreshUpdatedAgo()\n            reloadDetailSnapshot()\n        }"))
+      && reload.contains("store.skillSearchDirectories(for: skillId)")
+      && reload.contains("SkillSnapshotWorker.readDiskDetail(libraryDir: directories.library,")
+      && reload.contains("await Task.detached(priority: .userInitiated)")
+      && reload.contains("guard generation == snapshotGeneration else {")
+      && reload.contains("if next != snapshot { snapshot = next }")
+      && !reload.contains("store.listSkillFiles("))
+check("the snapshot is loaded when the detail appears, and the appear is breadcrumbed",
+      detail.contains(".onAppear {\n            refreshUpdatedAgo()\n            CrashBreadcrumbs.record(\"skills.detail.appear\",")
+      && detail.contains("reloadDetailSnapshot()\n        }")
+      && detail.contains(".onDisappear {")
+      && detail.contains("CrashBreadcrumbs.record(\"skills.detail.hide\","))
 check("rescan refreshes the snapshot",
       detail.contains("store.rescanFromDisk(skillId)\n                        refreshUpdatedAgo()\n                        reloadDetailSnapshot()"))
 check("Update from URL refreshes the snapshot when the task finishes",

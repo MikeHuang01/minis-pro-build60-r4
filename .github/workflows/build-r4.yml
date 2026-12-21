@@ -106,6 +106,9 @@ jobs:
       - name: Test Web Search hardening contracts
         run: swift src/ios/MinisTests/Standalone/WebSearchHardeningTests.swift
 
+      - name: Test R16 Web Search follow-up contracts
+        run: swift src/ios/MinisTests/Standalone/WebSearchR16HardeningTests.swift
+
       # R15: R13 device evidence found Info.plist had no NSBonjourServices and
       # `minis-debug logs` could not resolve MinisDebugLogReader from ObjC.
       - name: Test R15 evidence fixes
@@ -125,6 +128,28 @@ jobs:
 
       - name: Test R15 skills detail freeze fix
         run: swift src/ios/MinisTests/Standalone/R15SkillsFreezeTests.swift
+
+      # R16: the R15 device follow-up. These are source contracts plus a
+      # Foundation-only refresh-gate harness; the full app is compiled below.
+      - name: Test R16 runtime JIT and telemetry UI fixes
+        run: swift src/ios/MinisTests/Standalone/R16UIFixesTests.swift
+
+      - name: Test R16 skills return stability
+        run: swift src/ios/MinisTests/Standalone/R16SkillsStabilityTests.swift
+
+      - name: Test R16 diagnostics export includes crash reports
+        run: swift src/ios/MinisTests/Standalone/R16DiagnosticsExportTests.swift
+
+      # R16 source cards parse the persisted Sources block with the production
+      # Foundation-only parser; compile both files together as an executable.
+      - name: Test R16 Web Search source cards
+        run: |
+          set -e
+          tmpdir="$(mktemp -d)"
+          cp src/ios/Views/Chat/AIChatView/Support/WebSearchSources.swift "$tmpdir/WebSearchSources.swift"
+          cp src/ios/MinisTests/Standalone/R16WebSourcesUITests.swift "$tmpdir/main.swift"
+          swiftc "$tmpdir/WebSearchSources.swift" "$tmpdir/main.swift" -o "$tmpdir/r16-web-sources"
+          "$tmpdir/r16-web-sources"
 
       - name: Test runtime JIT gating, session telemetry and composer thinking control
         run: |
@@ -677,7 +702,21 @@ jobs:
 
           Source: ${{ github.sha }}
 
-          Fifteenth-round release: R15 fixes the issues confirmed by R13 device evidence and follow-up screenshots (R14 Web Search hardening and all R12/R13 features stay; all 25 AOJIT images and the real iSH xnet transparent network layer are included).
+          Sixteenth-round release: R16 fixes the three issues from the user's R15 device test and closes the documented R14/R15 backlog. All R15/R14/R13/R12 fixes and features remain, including all 25 AOJIT images and the real iSH xnet transparent network layer.
+
+          - Runtime JIT UI: removed the duplicate Runtime JIT card from Settings > Tools; RootFS Management is the only host. The separate Linux Acceleration JIT controls stay. Removed the Status row from the retained card.
+          - Telemetry strip: the token total no longer appends tok (speed still uses tok/s); the context ring now draws at 16 pt with a 1.75 pt stroke inside the shared 18 pt slot, versus 15 pt SF Symbols, and its centre compaction count is 10 pt. No implicit animation was reintroduced.
+          - Skills stability: dismissing a skill detail no longer triggers a synchronous list reload during the sheet transition. SQLite rows are still read on the main actor, but SKILL.md reads, orphan scans and detail directory walks move off-main; results are coalesced, generation-guarded and published once, with no removeAll/append storm. Lightweight hash-only breadcrumbs cover the list, row tap, detail and snapshot phases.
+          - Web Search: Anthropic empty-key endpoints omit x-api-key; OpenRouter OAuth without a stored key is not advertised; Anthropic max_uses and the clamped result count follow max_results; known official host/adapter mismatches fail before credential or network work; a 400/404 explicitly blaming the web-search beta triggers at most one retry with the beta flag, while auth, rate-limit, 5xx and ordinary parameter errors do not; the settings page snapshots Keychain-backed values instead of reading them in body.
+          - Sources cards: completed web_search results now render their real provider-returned Sources list as tappable title/domain/URL cards in the tool detail view. Only http/https links are accepted, at most eight are shown, and old or non-matching results keep their original text. The chat cell layout and reuse path are unchanged.
+          - Diagnostics export: crash-*.log reports written by CrashReporter are now included under crash-logs/ (newest five, tail-bounded), with the same log redaction as running logs. This closes the gap seen in the R15 bundle, which had the running log but not the crash reports it referenced.
+          - Tests: added R16 UI, skills stability, diagnostics, Web Search hardening and source-card contracts; updated R14/R15 tests for the new wording and sizes.
+
+          R16 evidence boundary: the R15 follow-up logs supplied on 2026-12-21 still contained no .ips and no crash-*.log, and no recorded main-thread hang for the reported Skills freeze, so R16 is not claimed as confirmed by an on-device stack. The R16 skills, telemetry, JIT, Web Search and diagnostics changes await real-device retest; CI and these source/policy checks are not a substitute.
+
+          Not included: OAuth-only native adapters for Claude Code, Codex, Gemini Cloud Code and Copilot; merging arbitrary per-model extraBodyParams into search; JIT code-region auto-grow or reclamation. Web Search real provider responses (including any relay that insists on the Anthropic beta flag) still need device/HTTP confirmation.
+
+          R15 (included): Fifteenth-round release: R15 fixes the issues confirmed by R13 device evidence and follow-up screenshots (R14 Web Search hardening and all R12/R13 features stay; all 25 AOJIT images and the real iSH xnet transparent network layer are included).
 
           - Local Discovery: Info.plist declares NSBonjourServices again — the 29 iOS-permitted Bonjour types from upstream 1.17 (remote pairing, smart home, media, printing, file sharing, general). R12 ported PeerBridge / BonjourOffload but missed this declaration, so minis-bonjour types returned an empty list with restricted=true on device. minis-bonjour types / list should now report the declared types; actual browse / resolve / connect still needs on-device confirmation.
           - minis-debug logs: MinisDebugLogReader now pins its Objective-C runtime name with @objc(MinisDebugLogReader). Previously NSClassFromString with the short name could not match the Swift runtime name Minis.MinisDebugLogReader, so minis-debug logs returned ok=false with MinisDebugLogReader bridge unavailable. DebugOffload.m also accepts module-qualified fallbacks, and the Debug-only DebugLocalDispatch pins its name too. OSLogStore / file log content still needs on-device confirmation.

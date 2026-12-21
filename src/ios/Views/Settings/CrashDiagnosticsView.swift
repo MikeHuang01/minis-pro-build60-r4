@@ -76,7 +76,8 @@ enum CrashDiagnostics {
 
     /// Builds the zip: breadcrumbs (the current run's include its page/sheet
     /// slots), the resource samples pulled out of every run, the minimal
-    /// contexts, MetricKit JSON and the last ~2 MB of the newest log.
+    /// contexts, MetricKit JSON, the last ~2 MB of the newest running log and
+    /// the crash reports (`crash-*.log`) the crash reporter has written.
     static func exportZip() throws -> URL {
         let stamp: String = {
             let df = DateFormatter(); df.dateFormat = "yyyyMMdd-HHmmss"; return df.string(from: Date())
@@ -106,6 +107,7 @@ enum CrashDiagnostics {
         if let log = LoggingManager.shared.logFiles().filter({ $0.type == "running" }).max(by: { $0.date < $1.date }) {
             sources.append(.init(kind: .log, path: "logs/\(log.name)") { CrashDiagnosticsExport.tail(of: log.url) })
         }
+        sources.append(contentsOf: CrashDiagnosticsExport.crashLogSources(in: logsDir))
         let info = Bundle.main.infoDictionary
         let header = "Minis crash diagnostics\nApp \(info?["CFBundleShortVersionString"] ?? "?") (\(info?["CFBundleVersion"] ?? "?"))"
             + "\nSystem \(UIDevice.current.systemName) \(UIDevice.current.systemVersion)\nExported \(stamp)"
@@ -152,7 +154,7 @@ struct CrashDiagnosticsView: View {
                 }
                 .disabled(exporting)
             } footer: {
-                Text("A zip of the breadcrumbs, crash contexts, MetricKit reports and the last 2 MB of the log. Keys, tokens, URL parameters, e-mail addresses and request bodies are removed first.")
+                Text("A zip of the breadcrumbs, crash contexts, MetricKit reports, the last 2 MB of the running log and the crash reports. Keys, tokens, URL parameters, e-mail addresses and request bodies are removed first.")
             }
             section("Earlier Runs", kinds: [.breadcrumbs])
             section("Crash Contexts", kinds: [.context])

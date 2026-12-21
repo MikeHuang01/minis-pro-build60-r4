@@ -22765,6 +22765,29 @@
         }
       }
     },
+    "A zip of the breadcrumbs, crash contexts, MetricKit reports, the last 2 MB of the running log and the crash reports. Keys, tokens, URL parameters, e-mail addresses and request bodies are removed first." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A zip of the breadcrumbs, crash contexts, MetricKit reports, the last 2 MB of the running log and the crash reports. Keys, tokens, URL parameters, e-mail addresses and request bodies are removed first."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将面包屑、崩溃上下文、MetricKit 报告、最近 2 MB 的运行日志和崩溃报告打包为 zip。导出前会先移除密钥、令牌、URL 参数、邮箱地址和请求体。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "將麵包屑、當機上下文、MetricKit 報告、最近 2 MB 的執行日誌和當機報告打包為 zip。匯出前會先移除金鑰、權杖、URL 參數、電子郵件地址和請求內容。"
+          }
+        }
+      }
+    },
     "A zip of the breadcrumbs, crash contexts, MetricKit reports and the last 2 MB of the log. Keys, tokens, URL parameters, e-mail addresses and request bodies are removed first." : {
       "extractionState" : "manual",
       "localizations" : {

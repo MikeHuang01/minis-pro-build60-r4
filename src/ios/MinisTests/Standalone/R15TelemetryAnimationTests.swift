@@ -47,8 +47,9 @@ check("the whole telemetry bar has no leftover .easeOut(duration: 0.25)",
 
 // Geometry / semantics that must stay identical (the fix only removes the
 // animation, it must not change visuals or meaning).
-check("ring keeps an 18pt square box",
-      ringSource.contains(".frame(width: TelemetryMetrics.iconSize, height: TelemetryMetrics.iconSize)"))
+check("ring draws 16pt inside an 18pt square slot",
+       ringSource.contains(".frame(width: TelemetryMetrics.ringDiameter, height: TelemetryMetrics.ringDiameter)")
+       && ringSource.contains(".frame(width: TelemetryMetrics.iconSize, height: TelemetryMetrics.iconSize)"))
 check("ring keeps a fractional trim",
       ringSource.contains(".trim(from: 0, to: min(1, max(0, fraction)))"))
 check("ring keeps the top-origin rotation",

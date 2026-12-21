@@ -26,7 +26,7 @@ enum WebSearchSettings {
     static func adapterOverride(providerId: String) -> String {
         UserDefaults.standard.string(forKey: overridePrefix + providerId) ?? "automatic"
     }
-    @MainActor static var currentModelHasAdapter: Bool {
+    @MainActor static var anyNativeAdapterAvailable: Bool {
         if isConfigured { return true }
         let store = ProviderConfigStore.shared
         // Any configured model whose provider resolves to a usable native
@@ -42,6 +42,8 @@ enum WebSearchSettings {
             return isAdapterUsable(override: adapterOverride(providerId: instance.id), instance: instance, modelId: nil)
         }
     }
+    @available(*, deprecated, renamed: "anyNativeAdapterAvailable")
+    @MainActor static var currentModelHasAdapter: Bool { anyNativeAdapterAvailable }
     @MainActor static func isAvailable(currentEntryId: String?) -> Bool {
         let store = ProviderConfigStore.shared
         if source != "follow" {
@@ -69,7 +71,15 @@ enum WebSearchSettings {
         let adapter = WebSearchService.resolvedAdapter(override: override, instance: instance, modelId: modelId)
         if adapter == "off" || adapter.isEmpty { return false }
         if WebSearchPolicy.independentAdapters.contains(adapter) { return isConfigured }
-        return WebSearchPolicy.nativeAdapters.contains(adapter)
+        guard WebSearchPolicy.nativeAdapters.contains(adapter) else { return false }
+        // OpenRouter OAuth stores an exchanged API key separately; without it
+        // native search would be advertised but fail during credential resolution.
+        if instance.providerType == .openRouter,
+           (ProviderKeychainHelper.loadAPIKey(instanceId: instance.id) ?? "").isEmpty,
+           !instance.allowsEmptyAPIKey {
+            return false
+        }
+        return true
     }
 
     enum Provider: String, CaseIterable, Identifiable {
@@ -128,7 +138,7 @@ enum WebSearchService {
         }
         let rawCount: Int = (args["max_results"] as? NSNumber)?.intValue
             ?? ((args["max_results"] as? String).flatMap { Int($0) } ?? 5)
-        let count = min(10, max(1, rawCount))
+        let count = WebSearchPolicy.clampedResultCount(rawCount)
         let store = ProviderConfigStore.shared
         let follow = WebSearchSettings.source == "follow"
         let candidates: [ModelEntry]
@@ -193,12 +203,44 @@ enum WebSearchService {
             // Settings → Network: a provider-tagged session follows that
             // provider's route (Direct returns the shared session unchanged).
             let session = NetworkSessionFactory.plain(tag: NetworkSessionFactory.tag(forProvider: instance.id))
-            let (data, response) = try await perform(prepared.request, session: session)
-            guard let http = response as? HTTPURLResponse else {
+            let first = try await perform(prepared.request, session: session)
+            var data = first.0
+            guard var http = first.1 as? HTTPURLResponse else {
                 return Result(output: "Error: \(adapter) Web Search returned no HTTP response.", success: false)
             }
+            var firstErrorDetail: String?
+            // Anthropic's web search tool is GA (`web_search_20250305`) and the
+            // normal request carries no beta header. Some deployments still
+            // gate it behind `web-search-2025-03-05`; retry once, only when a
+            // 400/404 body explicitly points at that beta/tool rejection.
+            if adapter == "anthropic",
+               WebSearchPolicy.shouldRetryAnthropicWithWebSearchBeta(statusCode: http.statusCode, body: data) {
+                firstErrorDetail = WebSearchPolicy.errorDetail(from: data, secrets: prepared.secrets)
+                var retryRequest = prepared.request
+                let existingBeta = retryRequest.value(forHTTPHeaderField: WebSearchPolicy.anthropicBetaHeaderName)
+                retryRequest.setValue(WebSearchPolicy.anthropicBetaHeaderValue(existing: existingBeta),
+                                      forHTTPHeaderField: WebSearchPolicy.anthropicBetaHeaderName)
+                do {
+                    let retry = try await perform(retryRequest, session: session)
+                    if let retryHTTP = retry.1 as? HTTPURLResponse {
+                        data = retry.0
+                        http = retryHTTP
+                    }
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch let retryError as URLError where retryError.code == .cancelled {
+                    // A stopped chat turn must stop the retry too.
+                    throw retryError
+                } catch {
+                    // A transport failure on the single retry must not hide the
+                    // provider's original, more precise 400/404 rejection.
+                }
+            }
             guard (200..<300).contains(http.statusCode) else {
-                let detail = WebSearchPolicy.errorDetail(from: data, secrets: prepared.secrets)
+                let retryDetail = WebSearchPolicy.errorDetail(from: data, secrets: prepared.secrets)
+                // Never hide an informative first rejection if the retry came
+                // back with an empty body.
+                let detail = retryDetail.isEmpty ? (firstErrorDetail ?? "") : retryDetail
                 let suffix = detail.isEmpty ? "" : " — \(detail)"
                 return Result(output: "Error: \(adapter) Web Search returned HTTP \(http.statusCode)\(suffix).", success: false)
             }
@@ -274,6 +316,15 @@ enum WebSearchService {
         let modelId = entry.model.id
         let providerType = instance.providerType
         let customBase = instance.effectiveCustomBaseURL
+        // Explicit override to a native adapter that the provider's known
+        // official endpoint does not speak: fail before sending a request
+        // instead of letting the server reject the body dialect. Custom
+        // relay hosts and independent Search APIs are never rejected here.
+        if let mismatch = WebSearchPolicy.nativeAdapterMismatchMessage(adapter: adapter,
+                                                                       providerType: providerType.rawValue,
+                                                                       customBase: customBase) {
+            throw NativeSearchError(message: mismatch)
+        }
         let credential = try await resolveCredential(instance: instance, providerType: providerType)
         let secrets = credential.token.isEmpty ? [] : [credential.token]
 
@@ -319,7 +370,11 @@ enum WebSearchService {
         case "anthropic":
             switch credential.kind {
             case .apiKey:
-                request.setValue(credential.token, forHTTPHeaderField: "x-api-key")
+                // Some Anthropic-compatible instances permit an empty key; do
+                // not send a syntactically present but empty authentication header.
+                if !credential.token.isEmpty {
+                    request.setValue(credential.token, forHTTPHeaderField: "x-api-key")
+                }
             case .manualToken:
                 // Same dual-auth shape as AnthropicProvider's manual-token path:
                 // proxies accept either x-api-key or Authorization: Bearer.
@@ -336,7 +391,7 @@ enum WebSearchService {
                 "model": modelId,
                 "max_tokens": 1800,
                 "messages": [["role": "user", "content": query]],
-                "tools": [["type": "web_search_20250305", "name": "web_search", "max_uses": 3]],
+                "tools": [["type": "web_search_20250305", "name": "web_search", "max_uses": count]],
             ]
         case "openaiResponses":
             applyOpenAIAuth(&request, instance: instance, credential: credential)

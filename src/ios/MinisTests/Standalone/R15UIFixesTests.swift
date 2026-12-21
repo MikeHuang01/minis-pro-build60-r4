@@ -42,7 +42,7 @@ check("WebSearchSettingsView snapshots groups/instances and adapter state on app
       && tools.contains("ForEach(instances) { instance in")
       && tools.contains("groups = store.config.modelGroups")
       && tools.contains("instances = store.config.instances")
-      && tools.contains("nativeAdapterAvailable = WebSearchSettings.currentModelHasAdapter"))
+      && tools.contains("nativeAdapterAvailable = WebSearchSettings.anyNativeAdapterAvailable"))
 check("WebSearchSettingsView body no longer reads ProviderConfigStore.shared or Keychain via computed adapter",
       !tools.contains("ForEach(ProviderConfigStore.shared.config.modelGroups)")
       && !tools.contains("ForEach(ProviderConfigStore.shared.config.instances)")

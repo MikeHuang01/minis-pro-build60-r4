@@ -7,7 +7,7 @@
 //  when this device has none, and the one action that changes it.
 //
 //  [T-rootfs-ui-jit-card] Keep the visible controls compact: a toggle, a short
-//  status value and always-visible explanatory / diagnostic footer copy.
+//  always-visible explanatory / diagnostic footer copy.
 //
 //  This view is SELF-CONTAINED on purpose. It renders exactly one `Section`, so
 //  the host settings page only has to place `RuntimeJITSettingsSection()` once
@@ -48,17 +48,6 @@ struct RuntimeJITSettingsSection: View {
                 Label(AppLocalized("Runtime JIT"),
                       systemImage: CompatSymbol.resolve("bolt.fill"))
             }
-
-            HStack(alignment: .firstTextBaseline) {
-                Text(AppLocalized("Status"))
-                    .foregroundColor(.secondary)
-                Spacer(minLength: 8)
-                Text(statusSummary)
-                    .foregroundColor(facts.map { statusColor(for: $0) } ?? .secondary)
-                    .multilineTextAlignment(.trailing)
-                    .lineLimit(1)
-            }
-            .font(.footnote)
 
         } header: {
             // Kept: the header is what anchors this card when it is dropped
@@ -258,14 +247,6 @@ struct RuntimeJITSettingsSection: View {
 
     // MARK: - Presentation helpers
 
-    /// A compact status value stays beside the label; details live in footer.
-    private var statusSummary: String {
-        guard let facts else {
-            return isProbing ? AppLocalized("Checking…") : AppLocalized("Status unavailable")
-        }
-        return RuntimeJITCapability.badge(for: RuntimeJITCapability.modeState(facts))
-    }
-
     /// The full-width caption explaining the current state, or nil while the
     /// first probe is still running.
     private var statusDetail: String? {
@@ -300,17 +281,6 @@ struct RuntimeJITSettingsSection: View {
         }
     }
 
-    private func statusColor(for facts: RuntimeJITCapability.Facts) -> Color {
-        switch RuntimeJITCapability.modeState(facts) {
-        case .active: return .green
-        case .pendingLaunch: return .orange
-        // Chosen but unobtainable in this process: worth attention, not the
-        // red reserved for something that just failed or destroys data.
-        case .requestedUnavailable: return .orange
-        case .off: return .secondary
-        }
-    }
-
 }
 
 /// What one probe pass collects, gathered off the main thread.
@@ -333,8 +303,9 @@ private struct RuntimeJITProbeSnapshot: Sendable {
 
 // MARK: - Where this section is used
 //
-// Inserted exactly once, in `ToolsSettingsView.body` directly after the
-// "Linux Acceleration" section:
+// Inserted exactly once, in `RootfsManagementView.body` when a rootfs is
+// installed. ToolsSettingsView keeps the Linux Acceleration JIT controls
+// directly in its own section:
 //
 //     RuntimeJITSettingsSection()
 //

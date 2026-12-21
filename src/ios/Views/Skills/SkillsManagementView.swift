@@ -41,6 +41,16 @@ struct SkillsManagementView: View {
     @State private var toastMessage: String?
     /// Bumped per toast so an older toast's timer cannot clear a newer one.
     @State private var toastToken = 0
+    /// [R16-skills-list-refresh] One refresh per appearance of this screen.
+    /// The skills list used to call `store.reload()` on EVERY `onAppear`, and
+    /// dismissing the detail sheet brings the underlying list back into view —
+    /// so closing the detail re-ran a synchronous SQLite read + one SKILL.md
+    /// read per skill exactly while the sheet's dismissal animation and the
+    /// List's re-layout were in flight. Everything the detail screen changes
+    /// (rename / update / delete / file save) already writes through
+    /// `SkillStore` directly, so that second reload bought nothing and only
+    /// added main-thread work at the worst possible moment.
+    @State private var didRunInitialRefresh = false
     /// Subscribed mirror of `SyncV2Bootstrap.isEnabled` so the
     /// Force-iCloud-Sync menu entry shows / hides reactively when
     /// the user flips the toggle in Settings.
@@ -88,6 +98,9 @@ struct SkillsManagementView: View {
                     // flipping it never also opens the detail.
                     Button {
                         selectedSkillForDetail = skill
+                        // [R16-skills-breadcrumbs] id hash only — no name/path.
+                        CrashBreadcrumbs.record("skills.row.tap",
+                                                detail: "id=\(CrashBreadcrumbs.hash8(skill.id))")
                     } label: {
                         HStack(spacing: 0) {
                             VStack(alignment: .leading, spacing: 2) {
@@ -141,7 +154,15 @@ struct SkillsManagementView: View {
         .navigationBarTitleDisplayMode(.inline)
         .compatSearchable(text: $searchQuery, placement: .navigationBarDrawer(displayMode: .always),
                     prompt: AppLocalized("Search skills"))
-        .onAppear { store.reload() }
+        // [R16-skills-list-refresh] Asynchronous, coalesced, one publish — and
+        // only once per appearance of this screen, so a detail-sheet dismissal
+        // no longer triggers a second load while the dismissal animates.
+        .onAppear {
+            guard !didRunInitialRefresh else { return }
+            didRunInitialRefresh = true
+            CrashBreadcrumbs.record("skills.list.appear", detail: "n=\(store.skills.count)")
+            store.reload(reason: "list.appear")
+        }
         .toolbar {
             ToolbarItem(placement: .compatTopBarTrailing) {
                 // Sort menu — same structure as the file browser's (sort-key
@@ -205,8 +226,12 @@ struct SkillsManagementView: View {
                 SkillDetailView(skillId: skill.id)
             }
         }
+        // [R16-skills-list-refresh] The browser can install skills through a
+        // path that does not go through this store's mutators, so it still
+        // needs an explicit external refresh on dismissal — now the async,
+        // coalesced one instead of a synchronous `loadSkills()`.
         .fullScreenCover(isPresented: $showSkillsBrowser, onDismiss: {
-            store.reload()
+            store.reload(reason: "browser.dismiss")
         }) {
             MinisSkillsBrowserView()
         }
@@ -509,10 +534,15 @@ private struct SkillDetailView: View {
     // `latestFileModDate` ran a FileManager enumerator over the skill
     // directory and `listSkillFiles` walked both the Library and rootfs copies
     // on every SwiftUI re-render of this screen.
-    @State private var latestFileModDate: Date?
-    @State private var skillFiles: [String] = []
-    @State private var usageFrequency: SkillStore.UsageFrequency = .never
-    @State private var bodyPreviewText: String = ""
+    //
+    // [R16-skills-detail-snapshot] The snapshot is now ONE value, produced off
+    // the main actor and published with a single assignment, so a refresh can
+    // never be observed half-applied (new file list + stale modification date).
+    @State private var snapshot: SkillDetailSnapshot = .empty
+    /// Generation token: a snapshot that was superseded while its disk read ran
+    /// is dropped instead of published. Prevents a slow refresh from an old
+    /// action from overwriting a newer one.
+    @State private var snapshotGeneration = 0
     @Environment(\.presentationMode) private var presentationMode
     /// Mirrors `SyncV2Bootstrap.isEnabled` so the per-skill Force iCloud
     /// Sync button shows / hides reactively when the user flips the
@@ -565,7 +595,7 @@ private struct SkillDetailView: View {
                         }
                     }
                     CompatLabeledContent("Version", value: skill.version)
-                    if let modDate = latestFileModDate {
+                    if let modDate = snapshot.disk.latestModDate {
                         CompatLabeledContent("Last Modified") {
                             Text(Self.relativeTime(modDate))
                                 .foregroundColor(.secondary)
@@ -602,8 +632,8 @@ private struct SkillDetailView: View {
                         }
                     })
                     CompatLabeledContent(AppLocalized("Usage")) {
-                        Text(usageFrequencyLabel(usageFrequency))
-                            .foregroundColor(usageFrequencyColor(usageFrequency))
+                        Text(usageFrequencyLabel(snapshot.usageFrequency))
+                            .foregroundColor(usageFrequencyColor(snapshot.usageFrequency))
                     }
                 }
 
@@ -681,9 +711,9 @@ private struct SkillDetailView: View {
                 }
 
                 // ── Body preview ──────────────────────────────────────
-                if !bodyPreviewText.isEmpty {
+                if !snapshot.bodyPreview.isEmpty {
                     Section(header: Text(LKey("Description"))) {
-                        Text(bodyPreviewText)
+                        Text(snapshot.bodyPreview)
                             .font(.system(.caption, design: .monospaced))
                             .foregroundColor(.secondary)
                             .lineLimit(nil)
@@ -692,7 +722,7 @@ private struct SkillDetailView: View {
 
                 // ── File list ─────────────────────────────────────────
                 Section(header: Text(LKey("Files"))) {
-                    ForEach(skillFiles, id: \.self) { relativePath in
+                    ForEach(snapshot.disk.files, id: \.self) { relativePath in
                         NavigationLink {
                             SkillFileDetailView(skillId: skillId, relativePath: relativePath) {
                                 refreshUpdatedAgo()
@@ -751,7 +781,15 @@ private struct SkillDetailView: View {
         }
         .onAppear {
             refreshUpdatedAgo()
+            CrashBreadcrumbs.record("skills.detail.appear",
+                                    detail: "id=\(CrashBreadcrumbs.hash8(skillId))")
             reloadDetailSnapshot()
+        }
+        .onDisappear {
+            // [R16-skills-breadcrumbs] Records the close side of the sheet so a
+            // future freeze can be localised to appear / work / disappear.
+            CrashBreadcrumbs.record("skills.detail.hide",
+                                    detail: "id=\(CrashBreadcrumbs.hash8(skillId))")
         }
         .sheet(isPresented: Binding(get: { shareZipURL != nil }, set: { if !$0 { cleanupShareZip() } })) {
             if let url = shareZipURL {
@@ -941,22 +979,46 @@ private struct SkillDetailView: View {
         }
     }
 
-    /// [T-skill-detail-freeze] Load the detail's disk/DB-derived values into
-    /// state. Called once on appearance and after every action that can change
-    /// the files or metadata (rescan, URL/file update, rename, file save) —
-    /// never from `body`.
+    /// [T-skill-detail-freeze][R16-skills-detail-snapshot] Load the detail's
+    /// disk/DB-derived values into state. Called once on appearance and after
+    /// every action that can change the files or metadata (rescan, URL/file
+    /// update, rename, file save) — never from `body`.
+    ///
+    /// The disk half (newest mtime + the merged Library/rootfs file list) runs
+    /// on a background executor; the store-derived half is read from the
+    /// in-memory list here (no SQLite). The result lands as ONE assignment and a
+    /// superseded generation is discarded instead of published.
     private func reloadDetailSnapshot() {
+        snapshotGeneration &+= 1
+        let generation = snapshotGeneration
         guard let skill else {
-            latestFileModDate = nil
-            skillFiles = []
-            usageFrequency = .never
-            bodyPreviewText = ""
+            snapshot = .empty
             return
         }
-        latestFileModDate = Self.latestFileModificationDate(in: store.skillDirectoryURL(for: skillId))
-        skillFiles = store.listSkillFiles(skillId)
-        usageFrequency = store.usageFrequency(for: skillId)
-        bodyPreviewText = Self.bodyPreview(from: skill.body)
+        let directories = store.skillSearchDirectories(for: skillId)
+        // Store-derived values are cheap and synchronous; capture them now so
+        // they match the body that triggered the refresh.
+        let usage = store.usageFrequency(for: skillId)
+        let preview = Self.bodyPreview(from: skill.body)
+        let startedAt = CFAbsoluteTimeGetCurrent()
+        CrashBreadcrumbs.record("skills.detail.snapshot.start",
+                                detail: "id=\(CrashBreadcrumbs.hash8(skillId)) gen=\(generation)")
+        Task { @MainActor in
+            let disk = await Task.detached(priority: .userInitiated) {
+                SkillSnapshotWorker.readDiskDetail(libraryDir: directories.library,
+                                                   rootfsDir: directories.rootfs)
+            }.value
+            guard generation == snapshotGeneration else {
+                CrashBreadcrumbs.record("skills.detail.snapshot.stale",
+                                        detail: "id=\(CrashBreadcrumbs.hash8(skillId)) gen=\(generation)")
+                return
+            }
+            let next = SkillDetailSnapshot(disk: disk, usageFrequency: usage, bodyPreview: preview)
+            if next != snapshot { snapshot = next }   // ← one publish
+            let ms = Int(((CFAbsoluteTimeGetCurrent() - startedAt) * 1000).rounded())
+            CrashBreadcrumbs.record("skills.detail.snapshot.end",
+                                    detail: "id=\(CrashBreadcrumbs.hash8(skillId)) gen=\(generation) files=\(disk.files.count) ms=\(ms)")
+        }
     }
 
     /// First 5 non-empty lines of the skill body (frontmatter already stripped).
@@ -970,22 +1032,6 @@ private struct SkillDetailView: View {
         return hasMore ? preview + "\n…" : preview
     }
 
-    /// Latest modification date across all files in the skill directory.
-    private static func latestFileModificationDate(in dir: URL) -> Date? {
-        let fm = FileManager.default
-        guard let enumerator = fm.enumerator(
-            at: dir,
-            includingPropertiesForKeys: [.contentModificationDateKey],
-            options: [.skipsHiddenFiles]
-        ) else { return nil }
-        var latest: Date?
-        for case let fileURL as URL in enumerator {
-            if let date = (try? fileURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate {
-                if latest == nil || date > latest! { latest = date }
-            }
-        }
-        return latest
-    }
 }
 
 // MARK: - Skill File Detail View
