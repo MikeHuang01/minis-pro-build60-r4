@@ -597,7 +597,8 @@ extension AIChatViewModel {
             .split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
-        let failure = String((lines.last ?? Substring("exit status failed")).prefix(600))
+        let failureLine: String = lines.last ?? "exit status failed"
+        let failure = String(failureLine.prefix(600))
         let prompt = String(
             format: AppLocalized("Retry this failed step: %@\n\nFailure: %@\n\nPlease retry only this step, using the failure to improve the approach. Keep all earlier steps and history; do not restart the task."),
             label, failure)
