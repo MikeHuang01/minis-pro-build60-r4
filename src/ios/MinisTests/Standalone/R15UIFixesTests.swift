@@ -102,7 +102,8 @@ check("ISH container DNS regression test expects the RootFS page to drop the dup
 
 let root = ios.deletingLastPathComponent().deletingLastPathComponent()
 let workflow = (try? String(contentsOf: root.appendingPathComponent(".github/workflows/build-r4.yml"), encoding: .utf8)) ?? ""
-for test in ["R15EvidenceFixTests", "R15BackgroundRetryTests", "R15HistorySummaryTests", "R15UIFixesTests"] {
+for test in ["R15EvidenceFixTests", "R15BackgroundRetryTests", "R15HistorySummaryTests", "R15UIFixesTests",
+             "R15TelemetryAnimationTests", "R15SkillsFreezeTests"] {
     check("CI runs \(test)", workflow.contains("swift src/ios/MinisTests/Standalone/\(test).swift"))
 }
 

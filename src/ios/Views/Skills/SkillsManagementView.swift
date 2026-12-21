@@ -29,6 +29,13 @@ struct SkillsManagementView: View {
     @ObservedObject private var store = SkillStore.shared
     @State private var showImportSheet = false
     @State private var showSkillsBrowser = false
+    /// [T-skill-detail-freeze] The tapped skill, presented in a lazy sheet.
+    /// The row used to be a closure `NavigationLink` inside this `List`; on
+    /// iOS 16 the pushed destination was built as part of the row's navigation
+    /// update, and `SkillDetailView.body` walked the filesystem on every render
+    /// (see `reloadDetailSnapshot`). Keep the destination out of the row and
+    /// present it only after the tap lands.
+    @State private var selectedSkillForDetail: Skill?
     @State private var searchQuery = ""
     /// Top toast shared by "Force iCloud Sync All" and "Copy Source URL".
     @State private var toastMessage: String?
@@ -74,29 +81,47 @@ struct SkillsManagementView: View {
             }
 
             ForEach(filteredSkills) { skill in
-                NavigationLink {
-                    SkillDetailView(skillId: skill.id)
-                } label: {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 4) {
-                                Text(skill.name).font(.body)
-                                importSourceBadge(skill.importSource)
+                HStack(spacing: 6) {
+                    // [T-skill-detail-freeze] The Button covers only the label
+                    // area (name, badge, description + trailing space). The
+                    // Toggle is a sibling, not part of the Button label, so
+                    // flipping it never also opens the detail.
+                    Button {
+                        selectedSkillForDetail = skill
+                    } label: {
+                        HStack(spacing: 0) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 4) {
+                                    Text(skill.name).font(.body)
+                                    importSourceBadge(skill.importSource)
+                                }
+                                if !skill.description.isEmpty {
+                                    Text(skill.description)
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                        .lineLimit(2)
+                                }
                             }
-                            if !skill.description.isEmpty {
-                                Text(skill.description)
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
-                                    .lineLimit(2)
-                            }
+                            Spacer(minLength: 8)
                         }
-                        Spacer()
-                        Toggle(AppLocalized(""), isOn: Binding(
-                            get: { skill.isEnabled },
-                            set: { store.setEnabled(skill.id, enabled: $0) }
-                        ))
-                        .labelsHidden()
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    Toggle(AppLocalized(""), isOn: Binding(
+                        get: { skill.isEnabled },
+                        set: { store.setEnabled(skill.id, enabled: $0) }
+                    ))
+                    .labelsHidden()
+                    // Keep the disclosure chevron the NavigationLink row had,
+                    // and let it open the detail as part of the same tap
+                    // target while staying out of VoiceOver's duplicate speech.
+                    Image(systemName: CompatSymbol.resolve("chevron.right"))
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(.secondary)
+                        .frame(width: 16, height: 28)
+                        .contentShape(Rectangle())
+                        .onTapGesture { selectedSkillForDetail = skill }
+                        .accessibilityHidden(true)
                 }
                 .modifier(SkillSourceURLContextMenu(url: skill.importSource.copyableURL) {
                     showToast(AppLocalized("Source URL copied"))
@@ -171,6 +196,14 @@ struct SkillsManagementView: View {
         }
         .sheet(isPresented: $showImportSheet) {
             ImportSkillSheet()
+        }
+        // [T-skill-detail-freeze] Lazy detail presentation: the destination is
+        // only built once a row is tapped, and it gets its own navigation stack
+        // so the file rows inside `SkillDetailView` still push normally.
+        .sheet(item: $selectedSkillForDetail, onDismiss: { selectedSkillForDetail = nil }) { skill in
+            CompatNavigationStack {
+                SkillDetailView(skillId: skill.id)
+            }
         }
         .fullScreenCover(isPresented: $showSkillsBrowser, onDismiss: {
             store.reload()
@@ -470,6 +503,16 @@ private struct SkillDetailView: View {
     @State private var showForceSyncDone = false
     @State private var showSourceURLCopied = false
     @State private var showDeleteConfirm = false
+    // [T-skill-detail-freeze] Everything the detail body shows that comes from
+    // disk / the store is snapshotted here once on appearance (and refreshed
+    // after each mutating action) instead of being recomputed inside `body`:
+    // `latestFileModDate` ran a FileManager enumerator over the skill
+    // directory and `listSkillFiles` walked both the Library and rootfs copies
+    // on every SwiftUI re-render of this screen.
+    @State private var latestFileModDate: Date?
+    @State private var skillFiles: [String] = []
+    @State private var usageFrequency: SkillStore.UsageFrequency = .never
+    @State private var bodyPreviewText: String = ""
     @Environment(\.presentationMode) private var presentationMode
     /// Mirrors `SyncV2Bootstrap.isEnabled` so the per-skill Force iCloud
     /// Sync button shows / hides reactively when the user flips the
@@ -481,22 +524,6 @@ private struct SkillDetailView: View {
         store.skills.first(where: { $0.id == skillId })
     }
 
-    /// First 5 non-empty lines of the skill body (frontmatter already stripped)
-    private var bodyPreview: String {
-        guard let skill else { return "" }
-        let nonEmpty = skill.body
-            .components(separatedBy: "\n")
-            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-        let lines = Array(nonEmpty.prefix(5))
-        let preview = lines.joined(separator: "\n")
-        let hasMore = nonEmpty.count > 5
-        return hasMore ? preview + "\n…" : preview
-    }
-
-    private var skillFiles: [String] {
-        store.listSkillFiles(skillId)
-    }
-
     private static func relativeTime(_ date: Date) -> String {
         let seconds = Int(Date().timeIntervalSince(date))
         if seconds < 60 { return "just now" }
@@ -506,24 +533,6 @@ private struct SkillDetailView: View {
         if hours < 24 { return "\(hours) hr ago" }
         let days = hours / 24
         return "\(days) day\(days == 1 ? "" : "s") ago"
-    }
-
-    /// Latest modification date across all files in the skill directory.
-    private var latestFileModDate: Date? {
-        let dir = store.skillDirectoryURL(for: skillId)
-        let fm = FileManager.default
-        guard let enumerator = fm.enumerator(
-            at: dir,
-            includingPropertiesForKeys: [.contentModificationDateKey],
-            options: [.skipsHiddenFiles]
-        ) else { return nil }
-        var latest: Date?
-        for case let fileURL as URL in enumerator {
-            if let date = (try? fileURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate {
-                if latest == nil || date > latest! { latest = date }
-            }
-        }
-        return latest
     }
 
     var body: some View {
@@ -593,9 +602,8 @@ private struct SkillDetailView: View {
                         }
                     })
                     CompatLabeledContent(AppLocalized("Usage")) {
-                        let freq = store.usageFrequency(for: skill.id)
-                        Text(usageFrequencyLabel(freq))
-                            .foregroundColor(usageFrequencyColor(freq))
+                        Text(usageFrequencyLabel(usageFrequency))
+                            .foregroundColor(usageFrequencyColor(usageFrequency))
                     }
                 }
 
@@ -628,6 +636,8 @@ private struct SkillDetailView: View {
 
                     Button {
                         store.rescanFromDisk(skillId)
+                        refreshUpdatedAgo()
+                        reloadDetailSnapshot()
                         showRescanDone = true
                         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { showRescanDone = false }
                     } label: {
@@ -671,9 +681,9 @@ private struct SkillDetailView: View {
                 }
 
                 // ── Body preview ──────────────────────────────────────
-                if !bodyPreview.isEmpty {
+                if !bodyPreviewText.isEmpty {
                     Section(header: Text(LKey("Description"))) {
-                        Text(bodyPreview)
+                        Text(bodyPreviewText)
                             .font(.system(.caption, design: .monospaced))
                             .foregroundColor(.secondary)
                             .lineLimit(nil)
@@ -684,7 +694,10 @@ private struct SkillDetailView: View {
                 Section(header: Text(LKey("Files"))) {
                     ForEach(skillFiles, id: \.self) { relativePath in
                         NavigationLink {
-                            SkillFileDetailView(skillId: skillId, relativePath: relativePath)
+                            SkillFileDetailView(skillId: skillId, relativePath: relativePath) {
+                                refreshUpdatedAgo()
+                                reloadDetailSnapshot()
+                            }
                         } label: {
                             Label {
                                 Text(relativePath)
@@ -723,6 +736,12 @@ private struct SkillDetailView: View {
         .navigationTitle(skill?.name ?? "Skill")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            // [T-skill-detail-freeze] The detail is presented in its own
+            // navigation stack inside a sheet, so it needs an explicit Done
+            // button (the pushed route used to get the system Back button).
+            ToolbarItem(placement: .compatTopBarLeading) {
+                Button(AppLocalized("Done")) { presentationMode.wrappedValue.dismiss() }
+            }
             ToolbarItem(placement: .compatTopBarTrailing) {
                 Button { shareSkill() } label: {
                     Image(systemName: CompatSymbol.resolve("square.and.arrow.up"))
@@ -730,7 +749,10 @@ private struct SkillDetailView: View {
                 .disabled(skill == nil)
             }
         }
-        .onAppear { refreshUpdatedAgo() }
+        .onAppear {
+            refreshUpdatedAgo()
+            reloadDetailSnapshot()
+        }
         .sheet(isPresented: Binding(get: { shareZipURL != nil }, set: { if !$0 { cleanupShareZip() } })) {
             if let url = shareZipURL {
                 ActivityView(activityItems: [url]) {
@@ -752,6 +774,8 @@ private struct SkillDetailView: View {
                 } catch {
                     updateError = error.localizedDescription
                 }
+                refreshUpdatedAgo()
+                reloadDetailSnapshot()
             }
         }
         .compatAlert(AppLocalized("Delete Skill"), isPresented: $showDeleteConfirm,
@@ -791,6 +815,8 @@ private struct SkillDetailView: View {
         let newName = editingName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !newName.isEmpty, let skill, newName != skill.name else { return }
         store.renameSkill(skillId, newName: newName)
+        refreshUpdatedAgo()
+        reloadDetailSnapshot()
     }
 
     private func fileIcon(for path: String) -> String {
@@ -816,6 +842,7 @@ private struct SkillDetailView: View {
             }
             isUpdating = false
             refreshUpdatedAgo()
+            reloadDetailSnapshot()
         }
     }
 
@@ -913,6 +940,52 @@ private struct SkillDetailView: View {
         default:         updatedAgoText = "\(Int(elapsed / 86400)) days ago"
         }
     }
+
+    /// [T-skill-detail-freeze] Load the detail's disk/DB-derived values into
+    /// state. Called once on appearance and after every action that can change
+    /// the files or metadata (rescan, URL/file update, rename, file save) —
+    /// never from `body`.
+    private func reloadDetailSnapshot() {
+        guard let skill else {
+            latestFileModDate = nil
+            skillFiles = []
+            usageFrequency = .never
+            bodyPreviewText = ""
+            return
+        }
+        latestFileModDate = Self.latestFileModificationDate(in: store.skillDirectoryURL(for: skillId))
+        skillFiles = store.listSkillFiles(skillId)
+        usageFrequency = store.usageFrequency(for: skillId)
+        bodyPreviewText = Self.bodyPreview(from: skill.body)
+    }
+
+    /// First 5 non-empty lines of the skill body (frontmatter already stripped).
+    private static func bodyPreview(from body: String) -> String {
+        let nonEmpty = body
+            .components(separatedBy: "\n")
+            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        let lines = Array(nonEmpty.prefix(5))
+        let preview = lines.joined(separator: "\n")
+        let hasMore = nonEmpty.count > 5
+        return hasMore ? preview + "\n…" : preview
+    }
+
+    /// Latest modification date across all files in the skill directory.
+    private static func latestFileModificationDate(in dir: URL) -> Date? {
+        let fm = FileManager.default
+        guard let enumerator = fm.enumerator(
+            at: dir,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else { return nil }
+        var latest: Date?
+        for case let fileURL as URL in enumerator {
+            if let date = (try? fileURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate {
+                if latest == nil || date > latest! { latest = date }
+            }
+        }
+        return latest
+    }
 }
 
 // MARK: - Skill File Detail View
@@ -920,6 +993,10 @@ private struct SkillDetailView: View {
 private struct SkillFileDetailView: View {
     let skillId: String
     let relativePath: String
+    /// [T-skill-detail-freeze] Lets the parent detail refresh its snapshotted
+    /// file list / modification date after a save without relying on
+    /// `onAppear` firing again on pop.
+    var onSaved: () -> Void = {}
 
     @ObservedObject private var store = SkillStore.shared
     @State private var content: String = ""
@@ -964,6 +1041,7 @@ private struct SkillFileDetailView: View {
             try store.writeSkillFile(skillId, relativePath: relativePath, content: content)
             hasChanges = false
             saveError = nil
+            onSaved()
         } catch {
             saveError = error.localizedDescription
         }

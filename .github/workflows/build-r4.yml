@@ -120,6 +120,12 @@ jobs:
       - name: Test R15 settings, token and rootfs UI fixes
         run: swift src/ios/MinisTests/Standalone/R15UIFixesTests.swift
 
+      - name: Test R15 telemetry animation consistency
+        run: swift src/ios/MinisTests/Standalone/R15TelemetryAnimationTests.swift
+
+      - name: Test R15 skills detail freeze fix
+        run: swift src/ios/MinisTests/Standalone/R15SkillsFreezeTests.swift
+
       - name: Test runtime JIT gating, session telemetry and composer thinking control
         run: |
           failed=0
@@ -678,8 +684,10 @@ jobs:
           - Search API Settings freeze: the row in Agent Tools is now a button that opens WebSearchSettingsView in a lazy sheet with a Done button (instead of a NavigationLink destination inside the Form, which iOS 16 can evaluate repeatedly during the push). Provider groups, instances and the native-adapter status are snapshotted on appear rather than read from the store and Keychain on every body render.
           - Token Usage sheet: the Agent Loop section now also shows Compactions (same sessionCompactionCount as the composer ring), alongside Total Loops.
           - Failed background tasks: a failed background task card (run_in_background / long tool moved to background, status failed) now has a retry button. Like the failed-step tool retry, it appends a new user retry turn asking the model to retry only that step; it never rewinds the transcript or restarts the task from that point. Busy turns disable the button.
-          - Chat history summaries: folded background-task results (the "[Background task bg-… — …]" readable summaries merged into tool-result carrier rows) no longer render as user bubbles when a session is reloaded. They stay in model history and their tool results still restore the assistant's tool cards.
-          - RootFS management: removed the duplicate Container Network (DNS) control; Shell Container DNS remains only in Settings > Network. The green "Rootfs installed successfully" row is no longer shown after install (error and reset/restore status rows remain).
+          - Chat history summaries: folded background-task results (the '[Background task bg-… — …]' readable summaries merged into tool-result carrier rows) no longer render as user bubbles when a session is reloaded. They stay in model history and their tool results still restore the assistant's tool cards.
+          - RootFS management: removed the duplicate Container Network (DNS) control; Shell Container DNS remains only in Settings > Network. The green 'Rootfs installed successfully' row is no longer shown after install (error and reset/restore status rows remain).
+          - Composer telemetry animation: the context-usage ring no longer carries its own implicit animation. While the keyboard moved the composer, that animation made the ring and its percent label lag and drift away from the four neighbouring icons; all five now move together.
+          - Skills detail freeze/crash: opening a skill from Settings > Skills no longer relies on a closure NavigationLink destination in the List. The detail opens in a lazy sheet, and its file list, latest-modified date, usage frequency and body preview are snapshotted on appearance instead of enumerating the skill directory from body on every render. Tapping the row still opens detail while the trailing enable toggle remains independent.
           - R13 evidence confirmed: /proc/ish/jit images 25 in use, 0 rejected (abi c7e70f43), AOT on, and Python / Node / SQLite / Pillow / NumPy / SSH smoke tests pass. /proc/ish/xnet reports supported 1 (enabled 0 is expected while Default Route is Direct and Tailscale is off). Network Routing default true is upstream 1.17 behaviour.
           - R14 (included): Web Search hardening — provider-accurate endpoints, Automatic adapter only for official endpoints (relays choose the protocol adapter explicitly), manual / OAuth credentials, Network routing, custom UA / headers, Sources citations; xnet resolver re-sync retry.
 

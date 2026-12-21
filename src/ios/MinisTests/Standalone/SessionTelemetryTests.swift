@@ -220,10 +220,17 @@ check("total token segment uses database symbol and tok unit",
        bar.contains("symbol: \"cylinder.split.1x2\"")
        && bar.contains("SessionTelemetry.compact(telemetry.totalTokens) + \" tok\"")
        && source("Shared/Compat14/Compat14UI.swift").contains("\"cylinder.split.1x2\": [\"cylinder\", \"externaldrive\", \"internaldrive\"]"))
-check("context usage uses animated trimmed circle with top-origin rotation",
+// [2026-12-21 device finding] The composer gauge must move in lock-step with
+// the four neighbouring icons. The old ring carried `.animation(.easeOut(...))`
+// on its outer HStack, which implicitly animated *layout* moves too and made the
+// ring + percent lag/ghost for ~0.25s while the neighbours jumped with the
+// keyboard transition. The trim/rotation geometry stays; the implicit animation
+// must be gone, with no `.animation` anywhere inside `ContextUsageRing`.
+let ringSource = String(bar[bar.range(of: "private struct ContextUsageRing")!.lowerBound...])
+check("context usage uses trimmed circle with top-origin rotation and NO implicit layout animation",
       bar.contains("Circle()") && bar.contains(".trim(from: 0, to: min(1, max(0, fraction)))")
       && bar.contains(".rotationEffect(.degrees(-90))")
-      && bar.contains(".animation(.easeOut(duration: 0.25))"))
+      && !ringSource.contains(".animation("))
 check("context ring displays its session compaction count in a scalable label matched to the 18pt ring",
       bar.contains("Text(\"\\(max(0, compactionCount))\")")
       && bar.contains("size: TelemetryMetrics.compactionTextSize")

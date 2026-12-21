@@ -58,11 +58,15 @@ check("Tokens plus First Token remain available without usage counters",
 check("token total uses cylinder database symbol and tok unit",
       bar.contains("symbol: \"cylinder.split.1x2\"")
       && bar.contains("SessionTelemetry.compact(telemetry.totalTokens) + \" tok\""))
-check("context segment uses compact dynamic ring and percent label",
+// [2026-12-21 device finding] The ring must not carry an implicit `.animation`:
+// it animated the layout move and made the context gauge drift/ghost against the
+// four neighbouring icons during the keyboard transition. Trim/rotation stay.
+let ringSource = String(bar[bar.range(of: "private struct ContextUsageRing")!.lowerBound...])
+check("context segment uses compact dynamic ring and percent label without implicit layout animation",
       bar.contains("ContextUsageRing(fraction: context.fraction")
       && bar.contains(".trim(from: 0, to: min(1, max(0, fraction)))")
       && bar.contains(".rotationEffect(.degrees(-90))")
-      && bar.contains(".animation(.easeOut(duration: 0.25))"))
+      && !ringSource.contains(".animation("))
 check("ring center displays compact count in a box matched to the shared icon size",
       bar.contains("Text(\"\\(max(0, compactionCount))\")")
       && bar.contains(".frame(width: TelemetryMetrics.iconSize, height: TelemetryMetrics.iconSize)"))

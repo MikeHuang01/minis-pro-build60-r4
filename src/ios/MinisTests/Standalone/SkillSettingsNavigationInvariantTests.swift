@@ -151,9 +151,18 @@ let searchablePosition = skillsRoot.range(of: ".compatSearchable(text: $searchQu
 check("Skills fixes the title bar to inline before searchable is attached",
       titlePosition != nil && inlineModePosition != nil && searchablePosition != nil
       && titlePosition! < inlineModePosition! && inlineModePosition! < searchablePosition!)
-check("the Settings Skills root is not wrapped in another NavigationStack/View",
-      !skillsRoot.contains("NavigationStack") && !skillsRoot.contains("NavigationView")
-      && !skillsRoot.contains("CompatNavigationStack"))
+// [T-skill-detail-freeze] R16: the skill detail is presented in a lazy sheet
+// that hosts its own CompatNavigationStack inside the sheet content. The root
+// List itself must still not be wrapped in another stack (SettingsSheet owns
+// the navigation for this page); only the presented sheet may host one.
+let skillsRootBody = section(skillsRoot, from: "    var body: some View {", to: ".sheet(isPresented: $showImportSheet)") ?? ""
+check("the Settings Skills root List is not wrapped in another NavigationStack/View",
+      !skillsRootBody.isEmpty
+      && !skillsRootBody.contains("NavigationStack") && !skillsRootBody.contains("NavigationView")
+      && !skillsRootBody.contains("CompatNavigationStack"))
+check("the only CompatNavigationStack in Skills is the lazy detail sheet host",
+      skillsRoot.components(separatedBy: "CompatNavigationStack").count - 1 == 1
+      && skillsRoot.contains(".sheet(item: $selectedSkillForDetail, onDismiss: { selectedSkillForDetail = nil }) { skill in\n            CompatNavigationStack {\n                SkillDetailView(skillId: skill.id)"))
 check("only explicit import/browser actions add presentations to Skills",
       skillsRoot.contains(".sheet(isPresented: $showImportSheet)")
       && skillsRoot.contains(".fullScreenCover(isPresented: $showSkillsBrowser, onDismiss: {"))

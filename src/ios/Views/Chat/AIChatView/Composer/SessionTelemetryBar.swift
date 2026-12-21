@@ -244,8 +244,15 @@ struct SessionTelemetryBar: View {
 
 /// An 18pt ring matches the four SF Symbols' `TelemetryMetrics.iconSize` box,
 /// leaving a ~14pt inner diameter for up to three monospaced digits at 9pt (with
-/// `minimumScaleFactor` for the overflow case). The implicit animation is
-/// iOS 14-safe.
+/// `minimumScaleFactor` for the overflow case).
+///
+/// 2026-12-21 device finding: this ring used to carry an implicit 0.25 s
+/// ease-out animation on its outer HStack. That implicit animation also covered
+/// *layout* changes, so when the keyboard opened the ring + percent visibly
+/// lagged/ghosted for ~0.25 s while the four neighbouring icons (which have no
+/// animation) moved instantly with the layout. The gauge must move and appear in
+/// lock-step with the neighbours, so the implicit animation is intentionally
+/// gone — no animation on the ring or its percent.
 private struct ContextUsageRing: View {
     let fraction: Double
     let percent: Int
@@ -277,6 +284,8 @@ private struct ContextUsageRing: View {
                 .minimumScaleFactor(0.7)
         }
         .fixedSize(horizontal: false, vertical: true)
-        .animation(.easeOut(duration: 0.25))
+        // No implicit animation here on purpose: it would also animate the
+        // frame/layout move and make the ring drift against the neighbouring
+        // icons during the keyboard transition (2026-12-21 device finding).
     }
 }

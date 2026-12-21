@@ -1,0 +1,130 @@
+#!/usr/bin/env swift
+// R16 (2026-12-21): tapping a skill in Settings > Skills froze and exited the
+// app on iOS 16.0.2. The row was a closure NavigationLink inside the List whose
+// destination (SkillDetailView) ran a FileManager enumerator and
+// store.listSkillFiles from `body` on every render.
+//
+// These source contracts pin the minimal fix:
+//  - the row opens the detail through a lazy sheet, not a closure NavigationLink
+//  - the Toggle stays a sibling of the detail Button so it still toggles alone
+//  - SkillDetailView snapshots its disk/DB-derived values into @State on
+//    appearance and refreshes them after mutating actions; `body` only reads state
+//  - file rows still push inside the sheet's own CompatNavigationStack and
+//    refresh the parent snapshot after a successful save
+//
+// Device behavior (first-frame latency, Toggle hit-testing) still needs a real
+// iPhone run; syntax is checked separately with tree-sitter-swift.
+//
+// Run: swift R15SkillsFreezeTests.swift
+import Foundation
+
+let ios = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+func readIOS(_ rel: String) -> String {
+    (try? String(contentsOf: ios.appendingPathComponent(rel), encoding: .utf8)) ?? ""
+}
+func section(_ text: String, from start: String, to end: String) -> String? {
+    guard let startRange = text.range(of: start),
+          let endRange = text.range(of: end, range: startRange.upperBound..<text.endIndex) else { return nil }
+    return String(text[startRange.lowerBound..<endRange.lowerBound])
+}
+
+var failures = 0
+func check(_ label: String, _ ok: Bool) {
+    if ok { print("PASS \(label)") } else { print("FAIL \(label)"); failures += 1 }
+}
+
+let skills = readIOS("Views/Skills/SkillsManagementView.swift")
+check("SkillsManagementView.swift was found", !skills.isEmpty)
+
+// MARK: 1. Row -> lazy sheet (no closure NavigationLink destination in the List row)
+
+let root = section(skills, from: "struct SkillsManagementView: View {", to: "private func forceSyncAllSkills()") ?? ""
+let row = section(root, from: "ForEach(filteredSkills) { skill in", to: ".onDelete { offsets in") ?? ""
+check("the Skills row source was found", !row.isEmpty)
+check("SkillsManagementView holds the tapped skill in state for a lazy sheet",
+      root.contains("@State private var selectedSkillForDetail: Skill?"))
+check("the skill row no longer pushes a closure NavigationLink destination",
+      !row.contains("NavigationLink {") && !row.contains("NavigationLink(destination:"))
+check("the row's detail opener is a plain Button that selects the skill",
+      row.contains("Button {\n                        selectedSkillForDetail = skill\n                    } label: {")
+      && row.contains(".buttonStyle(.plain)"))
+check("the row keeps the name, source badge, 2-line description and the Toggle",
+      row.contains("Text(skill.name).font(.body)")
+      && row.contains("importSourceBadge(skill.importSource)")
+      && row.contains(".lineLimit(2)")
+      && row.contains("Toggle(AppLocalized(\"\"), isOn: Binding("))
+check("the Toggle is a sibling after the Button (not inside its label) and still writes the store",
+      row.contains("                    .buttonStyle(.plain)\n                    Toggle(AppLocalized(\"\"), isOn: Binding(\n                        get: { skill.isEnabled },\n                        set: { store.setEnabled(skill.id, enabled: $0) }\n                    ))\n                    .labelsHidden()"))
+check("the disclosure chevron stays for sighted users, is hidden from VoiceOver and opens the detail",
+      row.contains("Image(systemName: CompatSymbol.resolve(\"chevron.right\"))")
+      && row.contains(".onTapGesture { selectedSkillForDetail = skill }")
+      && row.contains(".accessibilityHidden(true)"))
+check("the source URL context menu and swipe-to-delete stay on the row",
+      row.contains(".modifier(SkillSourceURLContextMenu(url: skill.importSource.copyableURL) {")
+      && root.contains(".onDelete { offsets in"))
+check("the detail is presented in a lazy sheet with its own CompatNavigationStack",
+      root.contains(".sheet(item: $selectedSkillForDetail, onDismiss: { selectedSkillForDetail = nil }) { skill in\n            CompatNavigationStack {\n                SkillDetailView(skillId: skill.id)\n            }\n        }"))
+check("the existing import sheet and skills browser presentations are untouched",
+      root.contains(".sheet(isPresented: $showImportSheet) {\n            ImportSkillSheet()\n        }")
+      && root.contains(".fullScreenCover(isPresented: $showSkillsBrowser, onDismiss: {\n            store.reload()\n        }) {\n            MinisSkillsBrowserView()\n        }"))
+
+// MARK: 2. SkillDetailView body reads snapshots only
+
+let detail = section(skills, from: "private struct SkillDetailView: View {", to: "// MARK: - Skill File Detail View") ?? ""
+let detailBody = section(detail, from: "    var body: some View {", to: "    private func usageFrequencyLabel(") ?? ""
+check("SkillDetailView source and body were found", !detail.isEmpty && !detailBody.isEmpty)
+check("detail snapshots the modification date, file list, usage and body preview in @State",
+      detail.contains("@State private var latestFileModDate: Date?")
+      && detail.contains("@State private var skillFiles: [String] = []")
+      && detail.contains("@State private var usageFrequency: SkillStore.UsageFrequency = .never")
+      && detail.contains("@State private var bodyPreviewText: String = \"\""))
+check("the old body-side computed disk/store readers are gone",
+      !detail.contains("private var latestFileModDate: Date? {")
+      && !detail.contains("private var skillFiles: [String] {")
+      && !detail.contains("private var bodyPreview: String {"))
+check("SkillDetailView.body no longer enumerates disk or reads the store's file list/usage",
+      !detailBody.contains("FileManager.default.enumerator")
+      && !detailBody.contains("fm.enumerator")
+      && !detailBody.contains("store.listSkillFiles(")
+      && !detailBody.contains("store.usageFrequency("))
+check("detail body renders the snapshotted state",
+      detailBody.contains("if let modDate = latestFileModDate {")
+      && detailBody.contains("Text(usageFrequencyLabel(usageFrequency))")
+      && detailBody.contains("if !bodyPreviewText.isEmpty {")
+      && detailBody.contains("Text(bodyPreviewText)")
+      && detailBody.contains("ForEach(skillFiles, id: \\.self) { relativePath in"))
+let reload = section(detail, from: "private func reloadDetailSnapshot() {", to: "/// First 5 non-empty lines of the skill body") ?? ""
+check("reloadDetailSnapshot computes the snapshot from the store/disk helpers",
+      !reload.isEmpty
+      && reload.contains("latestFileModDate = Self.latestFileModificationDate(in: store.skillDirectoryURL(for: skillId))")
+      && reload.contains("skillFiles = store.listSkillFiles(skillId)")
+      && reload.contains("usageFrequency = store.usageFrequency(for: skillId)")
+      && reload.contains("bodyPreviewText = Self.bodyPreview(from: skill.body)"))
+check("the snapshot is loaded when the detail appears",
+      detail.contains(".onAppear {\n            refreshUpdatedAgo()\n            reloadDetailSnapshot()\n        }"))
+check("rescan refreshes the snapshot",
+      detail.contains("store.rescanFromDisk(skillId)\n                        refreshUpdatedAgo()\n                        reloadDetailSnapshot()"))
+check("Update from URL refreshes the snapshot when the task finishes",
+      detail.contains("isUpdating = false\n            refreshUpdatedAgo()\n            reloadDetailSnapshot()"))
+check("the file picker import/update path refreshes the snapshot",
+      detail.contains("                refreshUpdatedAgo()\n                reloadDetailSnapshot()\n            }\n        }\n        .compatAlert(AppLocalized(\"Delete Skill\")"))
+check("renaming refreshes the snapshot",
+      detail.contains("store.renameSkill(skillId, newName: newName)\n        refreshUpdatedAgo()\n        reloadDetailSnapshot()"))
+
+// MARK: 3. File rows still push and refresh the parent snapshot after save
+
+check("detail file rows keep pushing SkillFileDetailView inside the sheet's stack and refresh the snapshot",
+      detail.contains("NavigationLink {\n                            SkillFileDetailView(skillId: skillId, relativePath: relativePath) {\n                                refreshUpdatedAgo()\n                                reloadDetailSnapshot()\n                            }\n                        } label: {"))
+let fileDetail = section(skills, from: "private struct SkillFileDetailView: View {", to: "// MARK: - Minis Skills Browser") ?? ""
+check("SkillFileDetailView notifies the detail after a successful save",
+      fileDetail.contains("var onSaved: () -> Void = {}")
+      && fileDetail.contains("            saveError = nil\n            onSaved()\n        } catch {"))
+check("the detail sheet gets an explicit Done button instead of the system Back button",
+      detail.contains("ToolbarItem(placement: .compatTopBarLeading) {\n                Button(AppLocalized(\"Done\")) { presentationMode.wrappedValue.dismiss() }\n            }"))
+
+if failures > 0 {
+    print("R15SkillsFreezeTests FAILED (\(failures))")
+    exit(1)
+}
+print("R15SkillsFreezeTests passed")
