@@ -89,6 +89,11 @@ struct TokenUsageSheet: View {
 
                 Section(header: Text(LKey("Agent Loop"))) {
                     StatRow(label: "Total Loops", value: "\(s.loopCount)", icon: "repeat")
+                    // [T-r15-token-sheet-compactions] Same number as the
+                    // composer ring's compaction count, also available here for
+                    // a quick glance at how often this session was compacted.
+                    StatRow(label: "Compactions", value: "\(vm.sessionCompactionCount)",
+                            icon: "arrow.down.right.and.arrow.up.left")
                 }
             }
             .navigationTitle(LKey("Session Token Usage"))

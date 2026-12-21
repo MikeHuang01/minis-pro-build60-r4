@@ -232,6 +232,12 @@ struct ToolsSettingsView: View {
     @AppStorage(UserAskSettings.notifyInBackgroundKey) private var userAskNotify: Bool = UserAskSettings.defaultNotifyInBackground
     @State private var notificationsDenied = false
     @State private var showScheduledTasks = false
+    /// [T-websearch-settings-freeze] R15: present Search API Settings in a
+    /// lazy sheet instead of a NavigationLink destination inside this Form.
+    /// On iOS 16 a Form row's destination builder can be evaluated eagerly /
+    /// repeatedly during the push (the same freeze the Runtime Environment
+    /// rows were moved out of the Form for in R9).
+    @State private var showWebSearchSettings = false
     // [T-tool-loading-mode] Mirrors ToolLoadingSettings.globalMode. Deliberately
     // @State, not @AppStorage: the value is a rawValue Int and the resolver must
     // stay the single decoder for legacy/Android-written values.
@@ -368,11 +374,19 @@ struct ToolsSettingsView: View {
 
             Section {
                 toolRow(AppLocalized("Web Search"), tool: "web_search", icon: "magnifyingglass", isOn: $webSearchEnabled)
-                NavigationLink {
-                    WebSearchSettingsView()
+                Button {
+                    showWebSearchSettings = true
                 } label: {
-                    Label(AppLocalized("Search API Settings"), systemImage: CompatSymbol.resolve("key.fill"))
+                    HStack {
+                        Label(AppLocalized("Search API Settings"), systemImage: CompatSymbol.resolve("key.fill"))
+                        Spacer()
+                        Image(systemName: CompatSymbol.resolve("chevron.right"))
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(.secondary)
+                    }
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
             } footer: {
                 Text(AppLocalized("Searches the public web with Tavily, Brave Search, or Exa. The API key is kept in the Keychain and is not sent to the chat model. When off, web_search is removed from the tool schema."))
             }
@@ -466,6 +480,11 @@ struct ToolsSettingsView: View {
         .sheet(isPresented: $showScheduledTasks) {
             CompatNavigationStack {
                 ScheduledTasksSettingsView()
+            }
+        }
+        .sheet(isPresented: $showWebSearchSettings) {
+            CompatNavigationStack {
+                WebSearchSettingsView()
             }
         }
         .compatTask {
@@ -692,18 +711,20 @@ struct ToolsSettingsView: View {
 /// Configuration for the independent public-web search APIs. Keeping this
 /// separate from provider credentials allows a DeepSeek chat model to search.
 struct WebSearchSettingsView: View {
+    @Environment(\.presentationMode) private var presentationMode
     @AppStorage(WebSearchSettings.providerKey) private var providerRaw: String = WebSearchSettings.Provider.tavily.rawValue
     @AppStorage(WebSearchSettings.sourceKey) private var sourceRaw: String = "follow"
     @State private var apiKey: String = ""
+    /// [T-websearch-settings-freeze] Snapshot the provider store once on
+    /// appearance instead of reading it (and the Keychain) from `body` on every
+    /// render. Rendered inside a lazy sheet (see ToolsSettingsView); the
+    /// NavigationLink-in-Form route froze on iOS 16.
+    @State private var groups: [ModelGroup] = []
+    @State private var instances: [ProviderInstance] = []
+    @State private var nativeAdapterAvailable = false
 
     private var provider: WebSearchSettings.Provider {
         WebSearchSettings.Provider(rawValue: providerRaw) ?? .tavily
-    }
-
-    /// Ready means an independent Search API key is saved OR at least one
-    /// enabled provider can answer web_search natively (Automatic adapter).
-    private var nativeAdapterAvailable: Bool {
-        WebSearchSettings.currentModelHasAdapter
     }
 
     private var statusText: String {
@@ -723,7 +744,7 @@ struct WebSearchSettingsView: View {
             Section(header: Text(AppLocalized("Search Source"))) {
                 Picker(AppLocalized("Source"), selection: $sourceRaw) {
                     Text(AppLocalized("Follow Current Model")).tag("follow")
-                    ForEach(ProviderConfigStore.shared.config.modelGroups) { group in
+                    ForEach(groups) { group in
                         Text(group.name).tag(group.id)
                     }
                 }
@@ -748,7 +769,7 @@ struct WebSearchSettingsView: View {
                 }
             }
             Section(header: Text(AppLocalized("Provider Adapter Overrides")), footer: Text(AppLocalized("Automatic only matches official provider endpoints and compatible sign-ins. For a relay or custom base URL, choose the protocol adapter explicitly, or Off."))) {
-                ForEach(ProviderConfigStore.shared.config.instances) { instance in
+                ForEach(instances) { instance in
                     Picker(instance.label, selection: Binding(
                         get: { WebSearchSettings.adapterOverride(providerId: instance.id) },
                         set: { UserDefaults.standard.set($0, forKey: WebSearchSettings.overridePrefix + instance.id) }
@@ -773,7 +794,18 @@ struct WebSearchSettingsView: View {
         .listStyle(.insetGrouped)
         .navigationTitle(AppLocalized("Search API Settings"))
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { apiKey = WebSearchSettings.apiKey }
+        .toolbar {
+            ToolbarItem(placement: .compatTopBarTrailing) {
+                Button(AppLocalized("Done")) { presentationMode.wrappedValue.dismiss() }
+            }
+        }
+        .onAppear {
+            apiKey = WebSearchSettings.apiKey
+            let store = ProviderConfigStore.shared
+            groups = store.config.modelGroups
+            instances = store.config.instances
+            nativeAdapterAvailable = WebSearchSettings.currentModelHasAdapter
+        }
     }
 }
 

@@ -110,7 +110,12 @@ static NSNumber *_Nullable opt_double(int argc, char **argv, const char *name) {
 /// (OSLogStore + LoggingManager file). Unlike every other subcommand this does
 /// NOT route through DebugLocalDispatch, so it works in Release builds.
 static int cmd_logs(int argc, char **argv, int stdout_fd, int stderr_fd, BOOL compact, BOOL quiet) {
-    Class reader = NSClassFromString(@"MinisDebugLogReader");
+    // The class pins the short ObjC runtime name in Swift (@objc(MinisDebugLogReader));
+    // keep the module-qualified fallbacks so a missing annotation cannot regress
+    // `minis-debug logs` into "bridge unavailable" again (R13_EVIDENCE).
+    Class reader = NSClassFromString(@"MinisDebugLogReader")
+        ?: NSClassFromString(@"Minis.MinisDebugLogReader")
+        ?: NSClassFromString(@"MinisApp.MinisDebugLogReader");
     if (!reader) {
         NSDictionary *err = noff_json_error(TOOL_NAME, @"logs", NOFF_ERR_INTERNAL_ERROR,
                                              @"MinisDebugLogReader bridge unavailable");
@@ -156,7 +161,9 @@ static int cmd_logs(int argc, char **argv, int stdout_fd, int stderr_fd, BOOL co
 /// Returns the response body as a JSON string. Never nil — on bridge failure
 /// returns a synthetic JSON-RPC error envelope so callers always get JSON.
 static NSString *dispatch_local_rpc(NSString *envelopeJSON) {
-    Class bridge = NSClassFromString(@"DebugLocalDispatch");
+    Class bridge = NSClassFromString(@"DebugLocalDispatch")
+        ?: NSClassFromString(@"Minis.DebugLocalDispatch")
+        ?: NSClassFromString(@"MinisApp.DebugLocalDispatch");
     if (!bridge) {
         return @"{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32001,\"message\":\"DebugLocalDispatch unavailable (Release build?)\"}}";
     }

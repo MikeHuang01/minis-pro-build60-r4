@@ -106,6 +106,20 @@ jobs:
       - name: Test Web Search hardening contracts
         run: swift src/ios/MinisTests/Standalone/WebSearchHardeningTests.swift
 
+      # R15: R13 device evidence found Info.plist had no NSBonjourServices and
+      # `minis-debug logs` could not resolve MinisDebugLogReader from ObjC.
+      - name: Test R15 evidence fixes
+        run: swift src/ios/MinisTests/Standalone/R15EvidenceFixTests.swift
+
+      - name: Test R15 background task retry
+        run: swift src/ios/MinisTests/Standalone/R15BackgroundRetryTests.swift
+
+      - name: Test R15 history summary filtering
+        run: swift src/ios/MinisTests/Standalone/R15HistorySummaryTests.swift
+
+      - name: Test R15 settings, token and rootfs UI fixes
+        run: swift src/ios/MinisTests/Standalone/R15UIFixesTests.swift
+
       - name: Test runtime JIT gating, session telemetry and composer thinking control
         run: |
           failed=0
@@ -597,6 +611,11 @@ jobs:
           unzip -tq out/"${{ inputs.app_name }}-unsigned.ipa"
           echo "== sizes =="
           ls -lh out/
+          echo "== Bonjour declarations =="
+          /usr/libexec/PlistBuddy -c 'Print :NSBonjourServices' "$APP/Info.plist" | tee /tmp/bonjour.txt
+          bonjour_count=$(grep -cE '_(tcp|udp)$' /tmp/bonjour.txt || true)
+          echo "bonjour types: $bonjour_count"
+          test "$bonjour_count" -ge 25
 
       - name: Upload dSYMs
         uses: actions/upload-artifact@v4
@@ -652,17 +671,19 @@ jobs:
 
           Source: ${{ github.sha }}
 
-          Fourteenth-round release: R14 Web Search hardening on top of R13 (all R12/R13 features stay; all 25 AOJIT images and the real iSH xnet transparent network layer are included).
+          Fifteenth-round release: R15 fixes the issues confirmed by R13 device evidence and follow-up screenshots (R14 Web Search hardening and all R12/R13 features stay; all 25 AOJIT images and the real iSH xnet transparent network layer are included).
 
-          - Web Search endpoints now match the chat providers: OpenRouter (https://openrouter.ai/api/v1), xAI (https://api.x.ai/v1), Kimi Code (/coding/v1), GitHub Copilot (no /v1), Anthropic (always /v1/messages), Gemini (base already carries /v1beta, never doubled), OpenAI Chat/Responses, and Azure OpenAI deployments (/openai/deployments/<model>/... with api-key auth).
-          - Automatic adapter selection is address/sign-in/model aware. DeepSeek and any custom-base OpenAI-compatible relay are no longer auto-mapped to OpenAI Chat web_search_options; Automatic only picks known official endpoints whose native tool fits the sign-in. For a relay or custom base choose the protocol adapter explicitly (or a Search API / a model group).
-          - Web Search credentials: API key, a manually pasted bearer token (manual-oauth-token), OpenRouter API key issued by its OAuth login, and xAI/Kimi OAuth bearers. Claude Code, Codex, Gemini Cloud Code and GitHub Copilot sign-ins return an explicit not-supported-for-native-Web-Search message instead of a misleading missing-API-key error.
-          - Search requests follow Settings > Network (provider tag for native adapters, Default Route for Tavily/Brave/Exa), apply the provider custom User-Agent and per-model custom headers (reserved auth/content headers refused), and use a 45s timeout with task cancellation.
-          - Native responses append a de-duplicated Sources list: Anthropic text citations and web_search_tool_result blocks, OpenAI Responses output_text annotations, OpenAI Chat / OpenRouter url_citation annotations, xAI citations, Gemini groundingChunks. The bogus anthropic-beta: web_search_20250305 header is removed (the dated tool type is GA). Gemini uses x-goog-api-key (official host: header only; custom base: also keeps ?key= for GeminiProvider-compatible relays). OpenAI Chat bodies use max_completion_tokens on official OpenAI and max_tokens elsewhere; xAI uses search_parameters Live Search; OpenRouter uses the web plugin.
-          - xnet: ShellTransparentNet now retries (up to 8 times, 2s apart) when the local entry exists but the guest resolv.conf has not been created yet, so DNS interception picks up resolvers without waiting for the 30s health check. Network Routing default remains ON exactly like upstream 1.17; with Default Route = Direct traffic still goes direct.
-          - Web Search settings copy updated (Network routing note, automatic-adapter note for relays, native-adapter status line), with en/zh-Hans/zh-Hant strings.
+          - Local Discovery: Info.plist declares NSBonjourServices again — the 29 iOS-permitted Bonjour types from upstream 1.17 (remote pairing, smart home, media, printing, file sharing, general). R12 ported PeerBridge / BonjourOffload but missed this declaration, so minis-bonjour types returned an empty list with restricted=true on device. minis-bonjour types / list should now report the declared types; actual browse / resolve / connect still needs on-device confirmation.
+          - minis-debug logs: MinisDebugLogReader now pins its Objective-C runtime name with @objc(MinisDebugLogReader). Previously NSClassFromString with the short name could not match the Swift runtime name Minis.MinisDebugLogReader, so minis-debug logs returned ok=false with MinisDebugLogReader bridge unavailable. DebugOffload.m also accepts module-qualified fallbacks, and the Debug-only DebugLocalDispatch pins its name too. OSLogStore / file log content still needs on-device confirmation.
+          - Search API Settings freeze: the row in Agent Tools is now a button that opens WebSearchSettingsView in a lazy sheet with a Done button (instead of a NavigationLink destination inside the Form, which iOS 16 can evaluate repeatedly during the push). Provider groups, instances and the native-adapter status are snapshotted on appear rather than read from the store and Keychain on every body render.
+          - Token Usage sheet: the Agent Loop section now also shows Compactions (same sessionCompactionCount as the composer ring), alongside Total Loops.
+          - Failed background tasks: a failed background task card (run_in_background / long tool moved to background, status failed) now has a retry button. Like the failed-step tool retry, it appends a new user retry turn asking the model to retry only that step; it never rewinds the transcript or restarts the task from that point. Busy turns disable the button.
+          - Chat history summaries: folded background-task results (the "[Background task bg-… — …]" readable summaries merged into tool-result carrier rows) no longer render as user bubbles when a session is reloaded. They stay in model history and their tool results still restore the assistant's tool cards.
+          - RootFS management: removed the duplicate Container Network (DNS) control; Shell Container DNS remains only in Settings > Network. The green "Rootfs installed successfully" row is no longer shown after install (error and reset/restore status rows remain).
+          - R13 evidence confirmed: /proc/ish/jit images 25 in use, 0 rejected (abi c7e70f43), AOT on, and Python / Node / SQLite / Pillow / NumPy / SSH smoke tests pass. /proc/ish/xnet reports supported 1 (enabled 0 is expected while Default Route is Direct and Tailscale is off). Network Routing default true is upstream 1.17 behaviour.
+          - R14 (included): Web Search hardening — provider-accurate endpoints, Automatic adapter only for official endpoints (relays choose the protocol adapter explicitly), manual / OAuth credentials, Network routing, custom UA / headers, Sources citations; xnet resolver re-sync retry.
 
-          Not included: OAuth-only native search adapters for Claude Code / Codex / Gemini Cloud Code / Copilot; a streaming citation card; skill description/trigger hints. Device behavior, AOJIT runtime hits, xnet connectivity and package installation still need on-device confirmation. CI and static checks are not a substitute for on-device acceptance.
+          Not included: OAuth-only native search adapters for Claude Code / Codex / Gemini Cloud Code / Copilot; a streaming citation card; skill description/trigger hints. UI items, AOJIT Fix install path, Tailscale / proxy / DNS connectivity and Web Search real responses still need user-side confirmation. CI and static checks are not a substitute for on-device acceptance.
 
           Packages:
           - MinisPro-unsigned.ipa — unsigned, for sideload signers / TrollStore.

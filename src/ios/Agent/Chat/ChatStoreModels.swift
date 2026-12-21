@@ -473,6 +473,29 @@ struct RawMessage: Identifiable, Codable, Hashable {
         }
     }
 
+    /// User-role carrier rows contain tool results and internal notes only.
+    /// Keep ordinary text and attachments visible as genuine user messages.
+    var isInternalResultCarrier: Bool {
+        guard role == .user, !parts.isEmpty else { return false }
+        var hasInternalNote = false
+        var hasToolResult = false
+        for part in parts {
+            switch part {
+            case .toolResult:
+                hasToolResult = true
+            case .text(let text):
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let isInternal = trimmed.isEmpty || AgentCallback.isInternalSystemReminder(text)
+                    || AgentCallback.isFoldedBackgroundSummary(text)
+                guard isInternal else { return false }
+                if !trimmed.isEmpty { hasInternalNote = true }
+            default:
+                return false
+            }
+        }
+        return hasToolResult || hasInternalNote
+    }
+
     /// [T-bridge-message-ui-leak] The internal assistant "bridge" row older
     /// builds inserted when a queued user message interrupted a tool loop
     /// (#579), to keep …user(tool_result) → assistant(bridge) → user(queued)…

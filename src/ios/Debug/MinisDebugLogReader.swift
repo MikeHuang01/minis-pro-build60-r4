@@ -23,7 +23,12 @@ import OSLog
 ///
 /// NOTE: not `#if DEBUG`-gated — Release availability is the whole point
 /// (T-ios-minis-debug-logs-oslogstore).
-@objc public final class MinisDebugLogReader: NSObject {
+/// `@objc(MinisDebugLogReader)` pins the Objective-C runtime name. Without it
+/// Swift exposes the class as `Minis.MinisDebugLogReader`, so the
+/// `NSClassFromString(@"MinisDebugLogReader")` lookup in DebugOffload.m
+/// returned nil and `minis-debug logs` failed with "bridge unavailable"
+/// (R13_EVIDENCE on device, R15 fix).
+@objc(MinisDebugLogReader) public final class MinisDebugLogReader: NSObject {
 
     @objc(sharedInstance)
     public static let shared = MinisDebugLogReader()

@@ -109,8 +109,9 @@ struct RootfsManagementView: View {
                 minisDevSection
             }
 
-            // [T-container-network-dns GH#396]
-            ContainerNetworkSection()
+            // [T-r15-dns-dedup] Shell Container DNS has a single home in
+            // Settings › Network (ContainerDnsSettingsView). The RootFS page
+            // no longer embeds the same control a second time.
 
             Section(header: Text(LKey("Actions"))) {
                 if !viewModel.isInstalled {
@@ -1782,7 +1783,10 @@ class RootfsManagementViewModel: ObservableObject {
                 DispatchQueue.main.async {
                     self.isProcessing = false
                     self.lastOperationSuccess = true
-                    self.resultMessage = "✅ " + AppLocalized("Rootfs installed successfully")
+                    // [T-r15-no-install-banner] Success is already obvious from
+                    // the page state; do not add a green "Rootfs installed
+                    // successfully" row. Errors below still report.
+                    self.resultMessage = nil
                     self.refresh()
                 }
             } catch {
@@ -2064,6 +2068,7 @@ class RootfsManagementViewModel: ObservableObject {
         statusMessage = operation.localizedTitle
         DispatchQueue.global(qos: .userInitiated).async {
             let outcome: Result<String, Error>
+            var quietInstall = false
             do {
                 switch operation {
                 case .reset(let keepUserData):
@@ -2074,6 +2079,7 @@ class RootfsManagementViewModel: ObservableObject {
                 case .install:
                     try RootfsManager.shared.installIfNeeded()
                     outcome = .success(AppLocalized("Rootfs installed successfully"))
+                    quietInstall = true
                 case .restore(let backupPath):
                     let url = URL(fileURLWithPath: backupPath, isDirectory: true)
                     try RootfsManager.shared.restoreUserData(from: url)
@@ -2082,12 +2088,14 @@ class RootfsManagementViewModel: ObservableObject {
             } catch {
                 outcome = .failure(error)
             }
+            let suppressInstallBanner = quietInstall
             DispatchQueue.main.async {
                 self.isProcessing = false
                 switch outcome {
 case .success(let message):
                     self.lastOperationSuccess = true
-                    self.resultMessage = "✅ " + message
+                    // [T-r15-no-install-banner] Install success needs no green row.
+                    self.resultMessage = suppressInstallBanner ? nil : "✅ " + message
                     // A reset/restore invalidates every cached RootFS-derived
                     // answer, so re-establish both the install state and the
                     // MinisDev scan.

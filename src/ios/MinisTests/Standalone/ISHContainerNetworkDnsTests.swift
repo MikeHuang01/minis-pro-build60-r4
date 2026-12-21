@@ -248,7 +248,12 @@ check("registered at launch", builtins.contains("registerNetwork(into: r)"))
 check("bridge: bare CLI values + normalize/validate before the confirmation sheet",
       bridge.contains("ConfigValue.decode(cliValue: valueJSON, for: cliSchema)")
       && bridge.contains("newValue = try field.normalizeForWrite(parsedValue)\n                    try field.validateForWrite(newValue)"))
-check("Rootfs page has the Container Network section", view.contains("ContainerNetworkSection()") && view.contains("Text(\"Container Network\")"))
+// [T-r15-dns-dedup] R15: Settings › Network › Shell Container DNS is the one
+// place for this control; the RootFS page must not embed it a second time.
+check("Rootfs page no longer embeds the Container Network section", !view.contains("ContainerNetworkSection()"))
+let shellDns = source("Views/Rootfs/ContainerDnsSettingsView.swift")
+check("Shell Container DNS page keeps the shared Container Network section",
+      shellDns.contains("ContainerNetworkSection()"))
 
 print(failures == 0 ? "\n✅ ALL PASSED" : "\n❌ \(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

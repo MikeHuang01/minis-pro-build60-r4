@@ -125,6 +125,24 @@ struct AgentCallback: Equatable {
         text.hasPrefix("<\(tag) ") || text.hasPrefix("<\(tag)>")
     }
 
+    /// Recognizes the display wrapper used for folded background-task results.
+    /// Status text is intentionally opaque because it may be localized.
+    static func isFoldedBackgroundSummary(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let header = trimmed.split(whereSeparator: { $0.isNewline }).first,
+              header.hasPrefix("[Background task "), header.hasSuffix("]"),
+              let separator = header.range(of: " — ") else { return false }
+        let jobId = String(header[header.index(header.startIndex, offsetBy: "[Background task ".count)..<separator.lowerBound])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let status = String(header[separator.upperBound..<header.index(before: header.endIndex)])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return !jobId.isEmpty && !status.isEmpty
+    }
+
+    static func isInternalSystemReminder(_ text: String) -> Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("<system-reminder>")
+    }
+
     /// The envelope range inside a longer message, or nil when there is none.
     ///
     /// [T-callback-embedded-envelope] `isCallbackText` is a PREFIX test, which

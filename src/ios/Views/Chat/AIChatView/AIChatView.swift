@@ -685,6 +685,12 @@ struct AIChatView: View {
                                let mine = vm.sessionId, sid != mine { return }
                             agentCallbackDetail = AgentCallbackDetailTarget(callback: cb, hostSessionId: vm.sessionId)
                         }
+                        .onReceive(NotificationCenter.default.publisher(for: .retryFailedBackgroundTask)) { note in
+                            guard let cb = note.userInfo?["callback"] as? AgentCallback else { return }
+                            if let sid = note.userInfo?["sessionId"] as? String, !sid.isEmpty,
+                               let mine = vm.sessionId, sid != mine { return }
+                            _ = vm.retryFailedBackgroundTaskAppended(callback: cb)
+                        }
                         .onReceive(NotificationCenter.default.publisher(for: .openHelperSheet)) { note in
                             guard let childId = note.userInfo?["childSessionId"] as? String else { return }
                             if let parent = note.userInfo?["parentSessionId"] as? String, !parent.isEmpty,

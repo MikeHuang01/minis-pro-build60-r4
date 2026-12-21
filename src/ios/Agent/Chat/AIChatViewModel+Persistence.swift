@@ -358,8 +358,10 @@ extension AIChatViewModel {
                 continue
             }
 
-            if raw.role == .user && raw.isToolResultOnly {
-                // Tool-result user messages: apply results to the current assistant's tool blocks
+            if raw.role == .user && (raw.isToolResultOnly || raw.isInternalResultCarrier) {
+                // Internal tool-result carriers can include a folded background
+                // summary or system reminder. Keep them in loadedHistory above,
+                // but never materialize them as a user bubble.
                 if let assistant = currentAssistant {
                     Self.applyToolResults(from: raw, to: assistant, mediaResolver: resolver)
                 }

@@ -583,6 +583,28 @@ extension AIChatViewModel {
         return submitProgrammaticPrompt(prompt, origin: .userRetry, silent: false, bypassContextPrompt: true)
     }
 
+    /// Retry one failed background command while preserving the full transcript.
+    @discardableResult
+    func retryFailedBackgroundTaskAppended(callback: AgentCallback) -> ProgrammaticSubmitOutcome {
+        guard !isProcessing else { return .rejected(reason: "processing") }
+        guard callback.kind == .background, callback.status == "failed" else {
+            return .rejected(reason: "not_failed_background")
+        }
+
+        let title = callback.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let label = title.isEmpty ? "Background task \(callback.jobId)" : "Background task \(callback.jobId) — \(title)"
+        let lines = callback.body
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let failure = String((lines.last ?? Substring("exit status failed")).prefix(600))
+        let prompt = String(
+            format: AppLocalized("Retry this failed step: %@\n\nFailure: %@\n\nPlease retry only this step, using the failure to improve the approach. Keep all earlier steps and history; do not restart the task."),
+            label, failure)
+        logger.info("[RetryDiag] append-only background retry job=\(callback.jobId.prefix(12)) history=\(self.agentHistory.count) messages=\(self.messages.count)")
+        return submitProgrammaticPrompt(prompt, origin: .userRetry, silent: false, bypassContextPrompt: true)
+    }
+
     private static func appendedRetryToolName(_ block: AssistantBlock) -> String {
         switch block.kind {
         case .shellTool: return "shell_execute"

@@ -13,6 +13,8 @@ extension Notification.Name {
     /// parsed `AgentCallback`; `userInfo["sessionId"]` the parent session it
     /// belongs to, so only that conversation's host presents the sheet.
     static let openAgentCallback = Notification.Name("openAgentCallback")
+    /// Posted to the owning chat when a failed background task is retried.
+    static let retryFailedBackgroundTask = Notification.Name("retryFailedBackgroundTask")
 }
 
 struct AgentCallbackDetailTarget: Identifiable {
@@ -143,6 +145,7 @@ struct AgentCallbackCellView: View {
 
     let callback: AgentCallback
     let sessionId: String?
+    @EnvironmentObject private var vm: AIChatViewModel
 
     private var accent: Color {
         // [T-scheduled-task-card] Amber for the scheduler, whatever its status:
@@ -235,6 +238,10 @@ struct AgentCallbackCellView: View {
         guard HelperBlockInfo.canRetryManually(HelperBlockInfo.parse(block),
                                               hasChildSession: true) else { return nil }
         return block
+    }
+
+    private var retryableBackground: Bool {
+        callback.kind == .background && callback.status == "failed"
     }
 
     /// `interrupted` reads as "Resume" (there was real progress to continue);
@@ -372,6 +379,31 @@ struct AgentCallbackCellView: View {
                                   isResume: callbackRetryIsResume,
                                   diameter: 22)
                     .padding(.trailing, 2)
+            }
+            if retryableBackground {
+                Button {
+                    var info: [String: Any] = ["callback": callback]
+                    // ChatMessageRow passes sessionId nil; fall back to the
+                    // injected view model so only this conversation's
+                    // AIChatView handles the retry notification.
+                    if let sid = sessionId ?? vm.sessionId, !sid.isEmpty { info["sessionId"] = sid }
+                    NotificationCenter.default.post(name: .retryFailedBackgroundTask, object: nil, userInfo: info)
+                } label: {
+                    ZStack {
+                        Circle().fill(accent.opacity(0.18))
+                        Image(systemName: CompatSymbol.resolve("arrow.clockwise"))
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(accent)
+                    }
+                    .frame(width: 22, height: 22)
+                    .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(vm.isProcessing)
+                .opacity(vm.isProcessing ? 0.45 : 1)
+                .accessibilityLabel(LKey("Retry this step"))
+                .accessibilityIdentifier("backgroundTaskRetryButton")
+                .padding(.trailing, 2)
             }
             Image(systemName: CompatSymbol.resolve("chevron.right"))
                 .font(.system(size: 12, weight: .semibold))
