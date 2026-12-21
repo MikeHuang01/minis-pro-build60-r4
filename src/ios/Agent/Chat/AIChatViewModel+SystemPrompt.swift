@@ -501,10 +501,11 @@ extension AIChatViewModel {
     }
 
     /// The tool schema is conditional; keep the prompt's feature availability
-    /// notice consistent with the same global gate and local API configuration.
-    var webSearchStatusFragment: String {
-        if AgentToolSwitch.webSearch.isEnabled && WebSearchSettings.isConfigured {
-            return "\n\nWeb Search status: ENABLED. The web_search tool uses the locally configured \(WebSearchSettings.provider.title) API and returns source URLs."
+    /// notice consistent with the same gate and adapter resolution as
+    /// ToolDefinitions (a provider-native adapter does not need a Search API).
+    func webSearchStatusFragment(currentEntryId: String?) -> String {
+        if AgentToolSwitch.webSearch.isEnabled && WebSearchSettings.isAvailable(currentEntryId: currentEntryId) {
+            return "\n\nWeb Search status: ENABLED. The web_search tool is registered and returns web results; cite the source URLs it returns."
         }
         return "\n\nWeb Search status: DISABLED or not configured. The web_search tool is not registered. Do not claim you searched the web; the user can enable it and configure a Search API in Settings › Agent Tools."
     }

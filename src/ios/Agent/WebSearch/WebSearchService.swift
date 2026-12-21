@@ -8,6 +8,9 @@ enum WebSearchSettings {
     static let overridePrefix = "webSearch.adapterOverride."
     private static let keychainInstance = "web-search-global"
     private static let keychainAccount = "web-search-api-key"
+    /// Keychain account for a bearer token pasted via "Configure Manually"
+    /// (the same literal the provider factory reads).
+    static let manualOAuthTokenAccount = "manual-oauth-token"
     static var isConfigured: Bool {
         provider != .none && !(apiKey).isEmpty
     }
@@ -24,28 +27,49 @@ enum WebSearchSettings {
         UserDefaults.standard.string(forKey: overridePrefix + providerId) ?? "automatic"
     }
     @MainActor static var currentModelHasAdapter: Bool {
-        ProviderConfigStore.shared.config.instances.contains { instance in
-            instance.isEnabled && WebSearchService.automaticAdapter(instance.providerType) != "off"
-        } || isConfigured
+        if isConfigured { return true }
+        let store = ProviderConfigStore.shared
+        // Any configured model whose provider resolves to a usable native
+        // adapter (explicit override, or an address/sign-in-aware Automatic).
+        if store.config.modelEntries.contains(where: { entry in
+            guard let instance = store.instance(for: entry.providerInstanceId), instance.isEnabled else { return false }
+            return isAdapterUsable(override: adapterOverride(providerId: instance.id), instance: instance, modelId: entry.model.id)
+        }) { return true }
+        // Fallback for an enabled provider with no model entry yet (explicit
+        // override only: Automatic needs a concrete model id).
+        return store.config.instances.contains { instance in
+            guard instance.isEnabled else { return false }
+            return isAdapterUsable(override: adapterOverride(providerId: instance.id), instance: instance, modelId: nil)
+        }
     }
     @MainActor static func isAvailable(currentEntryId: String?) -> Bool {
+        let store = ProviderConfigStore.shared
         if source != "follow" {
-            guard let group = ProviderConfigStore.shared.config.modelGroups.first(where: { $0.id == source }) else { return false }
+            guard let group = store.config.modelGroups.first(where: { $0.id == source }) else { return false }
             return group.memberEntryIds.contains { id in
-                guard let entry = ProviderConfigStore.shared.entry(for: id),
-                      let instance = ProviderConfigStore.shared.instance(for: entry.providerInstanceId) else { return false }
-                return adapterAvailable(adapterOverride(providerId: instance.id), providerType: instance.providerType)
+                guard let entry = store.entry(for: id),
+                      let instance = store.instance(for: entry.providerInstanceId),
+                      instance.isEnabled else { return false }
+                return isAdapterUsable(override: adapterOverride(providerId: instance.id),
+                                       instance: instance, modelId: entry.model.id)
             }
         }
-        guard let entry = currentEntryId.flatMap({ ProviderConfigStore.shared.entry(for: $0) }),
-              let instance = ProviderConfigStore.shared.instance(for: entry.providerInstanceId) else { return false }
-        return adapterAvailable(adapterOverride(providerId: instance.id), providerType: instance.providerType)
+        guard let entry = currentEntryId.flatMap({ store.entry(for: $0) }),
+              let instance = store.instance(for: entry.providerInstanceId),
+              instance.isEnabled else { return false }
+        return isAdapterUsable(override: adapterOverride(providerId: instance.id),
+                               instance: instance, modelId: entry.model.id)
     }
-    static func adapterAvailable(_ override: String, providerType: ProviderType) -> Bool {
-        if override == "off" { return false }
-        let adapter = override == "automatic" ? WebSearchService.automaticAdapter(providerType) : override
-        if ["tavily", "brave", "exa"].contains(adapter) { return isConfigured }
-        return ["anthropic", "openaiResponses", "openaiChat", "gemini"].contains(adapter)
+
+    /// Whether the resolved adapter can be offered to the model. Automatic only
+    /// yields adapters that fit the provider address and sign-in; an explicit
+    /// override to a native adapter is still offered so the request can report
+    /// a precise error if that endpoint refuses it.
+    @MainActor static func isAdapterUsable(override: String, instance: ProviderInstance, modelId: String?) -> Bool {
+        let adapter = WebSearchService.resolvedAdapter(override: override, instance: instance, modelId: modelId)
+        if adapter == "off" || adapter.isEmpty { return false }
+        if WebSearchPolicy.independentAdapters.contains(adapter) { return isConfigured }
+        return WebSearchPolicy.nativeAdapters.contains(adapter)
     }
 
     enum Provider: String, CaseIterable, Identifiable {
@@ -65,7 +89,36 @@ enum WebSearchSettings {
 
 enum WebSearchService {
     struct Result { let output: String; let success: Bool }
-    private struct SearchItem: Decodable { let title: String?; let url: String?; let content: String?; let description: String? }
+
+    /// Official 1.17 wording for "nothing can search for this model".
+    static let unavailableText = "Error: web search is not available - no Web Search group is set and this model's provider has no search adapter."
+
+    // MARK: - Settings → adapter resolution
+
+    @MainActor static func automaticAdapter(instance: ProviderInstance, modelId: String?) -> String {
+        WebSearchPolicy.automaticAdapter(providerType: instance.providerType.rawValue,
+                                         customBase: instance.effectiveCustomBaseURL,
+                                         credentialType: instance.credentialType.rawValue,
+                                         modelId: modelId ?? "",
+                                         hasManualToken: hasManualOAuthToken(instance: instance))
+    }
+
+    @MainActor static func resolvedAdapter(override: String, instance: ProviderInstance, modelId: String?) -> String {
+        WebSearchPolicy.resolvedAdapter(override: override,
+                                        providerType: instance.providerType.rawValue,
+                                        customBase: instance.effectiveCustomBaseURL,
+                                        credentialType: instance.credentialType.rawValue,
+                                        modelId: modelId ?? "",
+                                        hasManualToken: hasManualOAuthToken(instance: instance))
+    }
+
+    static func hasManualOAuthToken(instance: ProviderInstance) -> Bool {
+        guard instance.credentialType == .oauth else { return false }
+        return !(ProviderKeychainHelper.loadOAuthString(instanceId: instance.id,
+                                                        account: WebSearchSettings.manualOAuthTokenAccount) ?? "").isEmpty
+    }
+
+    // MARK: - Entry point
 
     @MainActor static func search(argsJson: String, currentEntryId: String? = nil) async -> Result {
         guard let data = argsJson.data(using: .utf8),
@@ -73,133 +126,289 @@ enum WebSearchService {
               let query = (args["query"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !query.isEmpty else {
             return Result(output: "Error: web_search needs a non-empty query.", success: false)
         }
-        let count = min(10, max(1, args["max_results"] as? Int ?? 5))
+        let rawCount: Int = (args["max_results"] as? NSNumber)?.intValue
+            ?? ((args["max_results"] as? String).flatMap { Int($0) } ?? 5)
+        let count = min(10, max(1, rawCount))
         let store = ProviderConfigStore.shared
+        let follow = WebSearchSettings.source == "follow"
         let candidates: [ModelEntry]
-        if WebSearchSettings.source == "follow" {
+        if follow {
             candidates = currentEntryId.flatMap { store.entry(for: $0) }.map { [$0] } ?? []
         } else if let group = store.config.modelGroups.first(where: { $0.id == WebSearchSettings.source }) {
             candidates = group.memberEntryIds.compactMap { store.entry(for: $0) }
         } else {
             candidates = []
         }
-        if candidates.isEmpty {
-            return Result(output: "Error: web search is not available - no Web Search group is set and this model's provider has no search adapter.", success: false)
-        }
+        if candidates.isEmpty { return Result(output: unavailableText, success: false) }
         var errors: [String] = []
         for entry in candidates {
             guard let instance = store.instance(for: entry.providerInstanceId) else { continue }
+            guard instance.isEnabled else { errors.append("\(instance.label): provider disabled"); continue }
             let override = WebSearchSettings.adapterOverride(providerId: instance.id)
-            if override == "off" { errors.append("\(instance.label): adapter off"); continue }
-            let adapter = override == "automatic" ? automaticAdapter(instance.providerType) : override
-            if ["tavily", "brave", "exa"].contains(adapter) {
+            let adapter = resolvedAdapter(override: override, instance: instance, modelId: entry.model.id)
+            if adapter == "off" || adapter.isEmpty {
+                if follow { return Result(output: unavailableText, success: false) }
+                errors.append("\(instance.label): adapter off")
+                continue
+            }
+            if WebSearchPolicy.independentAdapters.contains(adapter) {
                 guard WebSearchSettings.isConfigured else { errors.append("\(instance.label): Search API not configured"); continue }
                 let result = await searchIndependent(query: query, count: count, provider: WebSearchSettings.Provider(rawValue: adapter) ?? .none)
                 if result.success { return result }
                 errors.append(result.output)
-            } else if let result = await searchNative(query: query, count: count, entry: entry, instance: instance, adapter: adapter) {
+            } else if WebSearchPolicy.nativeAdapters.contains(adapter) {
+                let result = await searchNative(query: query, count: count, entry: entry, instance: instance, adapter: adapter)
                 if result.success { return result }
                 errors.append(result.output)
             } else {
                 errors.append("\(instance.label): no compatible Web Search adapter")
             }
         }
-        return Result(output: errors.isEmpty ? "Error: web search is not available - no Web Search group is set and this model's provider has no search adapter." : "Error: all Web Search sources failed. " + errors.joined(separator: " | "), success: false)
+        if errors.isEmpty { return Result(output: unavailableText, success: false) }
+        return Result(output: "Error: all Web Search sources failed. " + errors.joined(separator: " | "), success: false)
     }
 
-    fileprivate static func automaticAdapter(_ type: ProviderType) -> String {
-        switch type {
-        case .anthropic: return "anthropic"
-        case .openAIResponses: return "openaiResponses"
-        case .openAI, .openRouter, .xAI, .kimiCode, .githubCopilot: return "openaiChat"
-        case .gemini: return "gemini"
-        default: return "off"
-        }
+    // MARK: - Native (provider-hosted) search
+
+    private struct NativeCredential {
+        enum Kind { case apiKey, manualToken, oauthSignIn }
+        let token: String
+        let kind: Kind
+        var isSignIn: Bool { kind == .oauthSignIn }
     }
 
-    private static func searchNative(query: String, count: Int, entry: ModelEntry, instance: ProviderInstance, adapter: String) async -> Result? {
-        guard let key = ProviderKeychainHelper.loadAPIKey(instanceId: instance.id), !key.isEmpty else { return Result(output: "Error: provider API key is unavailable.", success: false) }
+    private struct NativeSearchError: Error { let message: String }
+
+    private struct NativePrepared {
+        var request: URLRequest
+        let secrets: [String]
+    }
+
+    private static func searchNative(query: String, count: Int, entry: ModelEntry,
+                                     instance: ProviderInstance, adapter: String) async -> Result {
         do {
-            let configuredBase = instance.effectiveCustomBaseURL ?? defaultBase(instance.providerType)
-            let base: String
-            if instance.appendV1Suffix && configuredBase.hasSuffix("/v1") {
-                base = String(configuredBase.dropLast(3))
-            } else {
-                base = configuredBase
+            var prepared = try await buildNativeRequest(query: query, count: count, entry: entry,
+                                                        instance: instance, adapter: adapter)
+            prepared.request.timeoutInterval = 45
+            // Settings → Network: a provider-tagged session follows that
+            // provider's route (Direct returns the shared session unchanged).
+            let session = NetworkSessionFactory.plain(tag: NetworkSessionFactory.tag(forProvider: instance.id))
+            let (data, response) = try await perform(prepared.request, session: session)
+            guard let http = response as? HTTPURLResponse else {
+                return Result(output: "Error: \(adapter) Web Search returned no HTTP response.", success: false)
             }
-            let body: [String: Any]
-            let path = endpointPath(adapter: adapter, appendV1: instance.appendV1Suffix)
-            var request = URLRequest(url: URL(string: base.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + path)!)
-            request.httpMethod = "POST"
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            switch adapter {
-            case "anthropic":
-                request.setValue(key, forHTTPHeaderField: "x-api-key")
-                request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
-                request.setValue("web_search_20250305", forHTTPHeaderField: "anthropic-beta")
-                body = ["model": entry.model.id, "max_tokens": 1800, "messages": [["role": "user", "content": query]], "tools": [["type": "web_search_20250305", "name": "web_search", "max_uses": 3]]]
-            case "openaiResponses":
-                request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-                body = ["model": entry.model.id, "input": query, "tools": [["type": "web_search"]], "max_output_tokens": 1800]
-            case "openaiChat":
-                request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-                body = ["model": entry.model.id, "messages": [["role": "user", "content": query]], "web_search_options": ["search_context_size": "medium"], "max_tokens": 1800]
-            case "gemini":
-                request.setValue("application/json", forHTTPHeaderField: "Accept")
-                body = ["contents": [["role": "user", "parts": [["text": query]]]], "tools": [["googleSearch": [:]]], "generationConfig": ["maxOutputTokens": 1800]]
-            default: return nil
+            guard (200..<300).contains(http.statusCode) else {
+                let detail = WebSearchPolicy.errorDetail(from: data, secrets: prepared.secrets)
+                let suffix = detail.isEmpty ? "" : " — \(detail)"
+                return Result(output: "Error: \(adapter) Web Search returned HTTP \(http.statusCode)\(suffix).", success: false)
             }
-            if adapter == "gemini" {
-                let geminiPath = (instance.appendV1Suffix ? "/v1beta/models/" : "/models/") + "\(entry.model.id):generateContent?key=\(key.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? key)"
-                request.url = URL(string: base.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + geminiPath)
-            }
-            request.httpBody = try JSONSerialization.data(withJSONObject: body)
-            let (data, response) = try await perform(request)
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                return Result(output: "Error: \(adapter) Web Search returned HTTP \((response as? HTTPURLResponse)?.statusCode ?? -1).", success: false)
-            }
-            let text = parseNative(data, adapter: adapter)
-            return Result(output: text.isEmpty ? "Error: \(adapter) search response contained no result text." : text, success: !text.isEmpty)
-        } catch { return Result(output: "Error: \(adapter) Web Search failed (\(error.localizedDescription)).", success: false) }
+            let parsed = WebSearchPolicy.parseNative(data, adapter: adapter)
+            let text = WebSearchPolicy.formatNative(parsed)
+            return Result(output: text.isEmpty ? "Error: \(adapter) search response contained no result text." : text,
+                          success: !text.isEmpty)
+        } catch let error as NativeSearchError {
+            return Result(output: "Error: \(error.message)", success: false)
+        } catch {
+            return Result(output: "Error: \(adapter) Web Search failed (\(error.localizedDescription)).", success: false)
+        }
     }
 
-    private static func defaultBase(_ type: ProviderType) -> String {
-        switch type {
-        case .anthropic: return "https://api.anthropic.com"
-        case .gemini: return "https://generativelanguage.googleapis.com"
-        default: return "https://api.openai.com"
+    /// Credential resolution mirrors the chat provider factory: API key, then a
+    /// manually pasted bearer token; sign-in OAuth is only used where the
+    /// provider's native search accepts a plain bearer (xAI / Kimi). Claude
+    /// Code, Codex, Gemini Cloud Code and Copilot sign-ins return a precise
+    /// "not supported" message instead of a misleading "API key unavailable".
+    private static func resolveCredential(instance: ProviderInstance, providerType: ProviderType) async throws -> NativeCredential {
+        // OpenRouter's OAuth flow exchanges for a permanent API key stored in
+        // the API-key slot (OpenRouterOAuthManager), so always read that first.
+        if providerType == .openRouter {
+            if let key = ProviderKeychainHelper.loadAPIKey(instanceId: instance.id), !key.isEmpty {
+                return NativeCredential(token: key, kind: .apiKey)
+            }
+            if instance.allowsEmptyAPIKey { return NativeCredential(token: "", kind: .apiKey) }
+            throw NativeSearchError(message: "provider API key is unavailable.")
+        }
+        switch instance.credentialType {
+        case .apiKey:
+            let key = ProviderKeychainHelper.loadAPIKey(instanceId: instance.id) ?? ""
+            if key.isEmpty && !instance.allowsEmptyAPIKey {
+                throw NativeSearchError(message: "provider API key is unavailable.")
+            }
+            return NativeCredential(token: key, kind: .apiKey)
+        case .oauth:
+            if let manual = ProviderKeychainHelper.loadOAuthString(instanceId: instance.id, account: WebSearchSettings.manualOAuthTokenAccount), !manual.isEmpty {
+                return NativeCredential(token: manual, kind: .manualToken)
+            }
+            switch providerType {
+            case .xAI:
+                let token = try await XAIOAuthManager.shared.validAccessToken(instanceId: instance.id)
+                return NativeCredential(token: token, kind: .oauthSignIn)
+            case .kimiCode:
+                let token = try await KimiOAuthManager.shared.validAccessToken(instanceId: instance.id)
+                return NativeCredential(token: token, kind: .oauthSignIn)
+            case .anthropic:
+                throw NativeSearchError(message: "Anthropic OAuth (Claude Code) sign-in does not support native Web Search in this build; add an API key for the provider or use a Search API / a model group.")
+            case .gemini:
+                throw NativeSearchError(message: "Gemini OAuth (Cloud Code Assist) sign-in does not support native Web Search in this build; add an API key for the provider or use a Search API / a model group.")
+            case .openAI, .openAIResponses:
+                throw NativeSearchError(message: "OpenAI OAuth (Codex) sign-in does not support native Web Search in this build; add an API key for the provider or use a Search API / a model group.")
+            case .githubCopilot:
+                throw NativeSearchError(message: "GitHub Copilot sign-in does not provide a native Web Search tool; use a Search API or a model group.")
+            case .antigravity, .openRouter, .unsupported:
+                throw NativeSearchError(message: "\(providerType.displayName) sign-in does not support native Web Search; use a Search API or a model group.")
+            }
         }
     }
-    private static func endpointPath(adapter: String, appendV1: Bool) -> String {
-        let versionPrefix = appendV1 ? "/v1" : ""
-        switch adapter {
-        case "anthropic": return versionPrefix + "/messages"
-        case "openaiResponses": return versionPrefix + "/responses"
-        case "openaiChat": return versionPrefix + "/chat/completions"
-        default: return "/v1beta/models/"
+
+    private static func applyOpenAIAuth(_ request: inout URLRequest, instance: ProviderInstance, credential: NativeCredential) {
+        let azure = instance.azureMode && (instance.providerType == .openAI || instance.providerType == .openAIResponses)
+        if azure {
+            request.setValue(credential.token, forHTTPHeaderField: "api-key")
+        } else if !credential.token.isEmpty {
+            request.setValue("Bearer \(credential.token)", forHTTPHeaderField: "Authorization")
         }
     }
-    private static func parseNative(_ data: Data, adapter: String) -> String {
-        guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return "" }
+
+    private static func buildNativeRequest(query: String, count: Int, entry: ModelEntry,
+                                           instance: ProviderInstance, adapter: String) async throws -> NativePrepared {
+        let modelId = entry.model.id
+        let providerType = instance.providerType
+        let customBase = instance.effectiveCustomBaseURL
+        let credential = try await resolveCredential(instance: instance, providerType: providerType)
+        let secrets = credential.token.isEmpty ? [] : [credential.token]
+
+        var urlString: String
         switch adapter {
         case "anthropic":
-            let blocks = json["content"] as? [[String: Any]] ?? []
-            return blocks.compactMap { $0["text"] as? String }.joined(separator: "\n")
-        case "openaiResponses":
-            if let outputText = json["output_text"] as? String, !outputText.isEmpty { return outputText }
-            let items = json["output"] as? [[String: Any]] ?? []
-            return items.flatMap { $0["content"] as? [[String: Any]] ?? [] }.compactMap { $0["text"] as? String }.joined(separator: "\n")
-        case "openaiChat":
-            let choices = json["choices"] as? [[String: Any]] ?? []
-            return choices.compactMap { ($0["message"] as? [String: Any])?["content"] as? String }.joined(separator: "\n")
+            urlString = WebSearchPolicy.anthropicMessagesURL(customBase: customBase, appendV1Suffix: instance.appendV1Suffix)
+        case "openaiResponses", "openaiChat":
+            guard let url = WebSearchPolicy.openAIURL(providerType: providerType.rawValue,
+                                                      customBase: customBase,
+                                                      appendV1Suffix: instance.appendV1Suffix,
+                                                      modelId: modelId,
+                                                      adapter: adapter,
+                                                      azureMode: instance.azureMode) else {
+                throw NativeSearchError(message: "\(adapter) Web Search could not build a request URL.")
+            }
+            urlString = url
         case "gemini":
-            let candidates = json["candidates"] as? [[String: Any]] ?? []
-            return candidates.flatMap { ($0["content"] as? [String: Any])?["parts"] as? [[String: Any]] ?? [] }.compactMap { $0["text"] as? String }.joined(separator: "\n")
-        default: return ""
+            urlString = WebSearchPolicy.geminiGenerateURL(customBase: customBase, modelId: modelId)
+            let officialGemini = WebSearchPolicy.host(WebSearchPolicy.geminiBase(customBase: customBase)) == "generativelanguage.googleapis.com"
+            if credential.kind != .oauthSignIn && !officialGemini && !credential.token.isEmpty {
+                // GeminiProvider authenticates custom bases with ?key=; mirror
+                // that here and also send the header below, so a relay that
+                // reads either style accepts the request.
+                let separator = urlString.contains("?") ? "&" : "?"
+                let encoded = credential.token.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? credential.token
+                urlString += separator + "key=" + encoded
+            }
+        default:
+            throw NativeSearchError(message: "\(adapter) Web Search is not supported.")
         }
+        guard let url = URL(string: urlString) else {
+            throw NativeSearchError(message: "Invalid Web Search URL.")
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(MinisUserAgent.default, forHTTPHeaderField: "User-Agent")
+
+        var body: [String: Any] = [:]
+        switch adapter {
+        case "anthropic":
+            switch credential.kind {
+            case .apiKey:
+                request.setValue(credential.token, forHTTPHeaderField: "x-api-key")
+            case .manualToken:
+                // Same dual-auth shape as AnthropicProvider's manual-token path:
+                // proxies accept either x-api-key or Authorization: Bearer.
+                request.setValue(credential.token, forHTTPHeaderField: "x-api-key")
+                request.setValue("Bearer \(credential.token)", forHTTPHeaderField: "Authorization")
+            case .oauthSignIn:
+                throw NativeSearchError(message: "Anthropic OAuth (Claude Code) sign-in does not support native Web Search in this build; add an API key for the provider or use a Search API / a model group.")
+            }
+            request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+            // `web_search_20250305` is a GA server-tool type. R12 also sent it
+            // as an `anthropic-beta` flag, which is not a valid beta name; the
+            // dated tool type needs no beta header.
+            body = [
+                "model": modelId,
+                "max_tokens": 1800,
+                "messages": [["role": "user", "content": query]],
+                "tools": [["type": "web_search_20250305", "name": "web_search", "max_uses": 3]],
+            ]
+        case "openaiResponses":
+            applyOpenAIAuth(&request, instance: instance, credential: credential)
+            body = [
+                "model": modelId,
+                "input": query,
+                "tools": [["type": "web_search"]],
+                "max_output_tokens": 1800,
+            ]
+        case "openaiChat":
+            applyOpenAIAuth(&request, instance: instance, credential: credential)
+            let dialect = WebSearchPolicy.chatDialect(providerType: providerType.rawValue, customBase: customBase)
+            body = [
+                "model": modelId,
+                "messages": [["role": "user", "content": query]],
+            ]
+            body[WebSearchPolicy.chatTokenField(providerType: providerType.rawValue, customBase: customBase)] = 1800
+            switch dialect {
+            case "openrouter":
+                // OpenRouter's web plugin (the alternative is a `:online`
+                // model suffix, which would change the model id).
+                body["plugins"] = [["id": "web", "max_results": count]]
+            case "xai":
+                // xAI Live Search is driven by search_parameters, not by
+                // OpenAI's web_search_options.
+                body["search_parameters"] = ["mode": "auto", "return_citations": true]
+            default:
+                body["web_search_options"] = ["search_context_size": "medium"]
+            }
+        case "gemini":
+            guard credential.kind != .oauthSignIn else {
+                throw NativeSearchError(message: "Gemini OAuth (Cloud Code Assist) sign-in does not support native Web Search in this build; add an API key for the provider or use a Search API / a model group.")
+            }
+            // Header auth keeps the key out of the URL (and logs). Custom bases
+            // also carry ?key= above, mirroring GeminiProvider.
+            request.setValue(credential.token, forHTTPHeaderField: "x-goog-api-key")
+            body = [
+                "contents": [["role": "user", "parts": [["text": query]]]],
+                "tools": [["googleSearch": [:]]],
+                "generationConfig": ["maxOutputTokens": 1800],
+            ]
+        default:
+            throw NativeSearchError(message: "\(adapter) Web Search is not supported.")
+        }
+        // Provider-level extra headers (mirrors LLMProviderFactory).
+        if providerType == .openRouter {
+            request.setValue("https://github.com/OpenMinis/OpenMinis", forHTTPHeaderField: "HTTP-Referer")
+            request.setValue("Minis App", forHTTPHeaderField: "X-Title")
+        }
+        if providerType == .githubCopilot {
+            for (key, value) in CopilotConstants.baseHeaders { request.setValue(value, forHTTPHeaderField: key) }
+            for (key, value) in CopilotConstants.perRequestHeaders(forBody: body) { request.setValue(value, forHTTPHeaderField: key) }
+        }
+        // A per-provider custom User-Agent only applies to custom-base relay
+        // instances, and never to an OAuth sign-in whose client identity is
+        // protocol-required (same rule as applyCustomUserAgent).
+        if !credential.isSignIn, instance.supportsCustomUserAgent, let ua = instance.effectiveCustomUserAgent {
+            request.setValue(ua, forHTTPHeaderField: "User-Agent")
+        }
+        // Per-model custom headers, applied last; reserved auth/content headers
+        // are refused exactly as in LLMProviderFactory.applyModelOverrides.
+        for (key, value) in WebSearchPolicy.filteredCustomHeaders(entry.overrides.customHeaders) {
+            request.setValue(value, forHTTPHeaderField: key)
+        }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return NativePrepared(request: request, secrets: secrets)
     }
 
+    // MARK: - Independent Search APIs (Tavily / Brave / Exa)
+
     private static func searchIndependent(query: String, count: Int, provider: WebSearchSettings.Provider) async -> Result {
+        let key = WebSearchSettings.apiKey
         do {
             var request: URLRequest
             switch provider {
@@ -207,67 +416,77 @@ enum WebSearchService {
                 request = URLRequest(url: URL(string: "https://api.tavily.com/search")!)
                 request.httpMethod = "POST"
                 request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                request.httpBody = try JSONSerialization.data(withJSONObject: ["api_key": WebSearchSettings.apiKey, "query": query, "max_results": count, "search_depth": "basic"])
+                request.httpBody = try JSONSerialization.data(withJSONObject: ["api_key": key, "query": query, "max_results": count, "search_depth": "basic"])
             case .brave:
                 var components = URLComponents(string: "https://api.search.brave.com/res/v1/web/search")!
                 components.queryItems = [URLQueryItem(name: "q", value: query), URLQueryItem(name: "count", value: String(count))]
                 request = URLRequest(url: components.url!)
-                request.setValue(WebSearchSettings.apiKey, forHTTPHeaderField: "X-Subscription-Token")
+                request.setValue(key, forHTTPHeaderField: "X-Subscription-Token")
                 request.setValue("application/json", forHTTPHeaderField: "Accept")
             case .exa:
                 request = URLRequest(url: URL(string: "https://api.exa.ai/search")!)
                 request.httpMethod = "POST"
                 request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                request.setValue(WebSearchSettings.apiKey, forHTTPHeaderField: "x-api-key")
+                request.setValue(key, forHTTPHeaderField: "x-api-key")
                 request.httpBody = try JSONSerialization.data(withJSONObject: ["query": query, "numResults": count, "contents": ["text": true]])
             case .none:
                 return Result(output: "Error: no Search API selected.", success: false)
             }
-            let (responseData, response) = try await perform(request)
+            request.timeoutInterval = 30
+            // Independent APIs are app traffic without a provider tag: follow
+            // the ambient tag (defaults to the Default Route).
+            let session = NetworkSessionFactory.plain()
+            let (responseData, response) = try await perform(request, session: session)
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
                 let status = (response as? HTTPURLResponse)?.statusCode ?? -1
-                return Result(output: "Error: Search API returned HTTP \(status). Check the provider and API key.", success: false)
+                let detail = WebSearchPolicy.errorDetail(from: responseData, secrets: [key])
+                let suffix = detail.isEmpty ? "" : " — \(detail)"
+                return Result(output: "Error: Search API returned HTTP \(status). Check the provider and API key.\(suffix)", success: false)
             }
-            let items = try decodeItems(responseData, provider: provider)
+            let items = WebSearchPolicy.independentItems(responseData, provider: provider.rawValue)
             guard !items.isEmpty else { return Result(output: "No search results found.", success: true) }
-            let text = items.prefix(count).enumerated().map { index, item in
-                "\(index + 1). \(item.title ?? "Untitled")\n\(item.url ?? "")\n\(item.content ?? item.description ?? "")"
-            }.joined(separator: "\n\n")
-            return Result(output: text, success: true)
+            return Result(output: WebSearchPolicy.formatIndependent(items, count: count), success: true)
         } catch {
             return Result(output: "Error: web search failed (\(error.localizedDescription)).", success: false)
         }
     }
 
-    private static func decodeItems(_ data: Data, provider: WebSearchSettings.Provider) throws -> [SearchItem] {
-        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
-        switch provider {
-        case .tavily:
-            let results = json["results"] as? [[String: Any]] ?? []
-            return results.map { SearchItem(title: $0["title"] as? String, url: $0["url"] as? String, content: $0["content"] as? String, description: nil) }
-        case .brave:
-            let web = json["web"] as? [String: Any] ?? [:]
-            let results = web["results"] as? [[String: Any]] ?? []
-            return results.map { SearchItem(title: $0["title"] as? String, url: $0["url"] as? String, content: nil, description: $0["description"] as? String) }
-        case .exa:
-            let results = json["results"] as? [[String: Any]] ?? []
-            return results.map { SearchItem(title: $0["title"] as? String, url: $0["url"] as? String, content: $0["text"] as? String, description: nil) }
-        case .none: return []
+    // MARK: - HTTP (iOS 14 compatible, cancellable)
+
+    private final class CancellationBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var task: URLSessionDataTask?
+        private var cancelled = false
+        func set(_ task: URLSessionDataTask) {
+            lock.lock(); self.task = task; let alreadyCancelled = cancelled; lock.unlock()
+            if alreadyCancelled { task.cancel() }
+        }
+        func cancel() {
+            lock.lock(); cancelled = true; let current = task; lock.unlock()
+            current?.cancel()
         }
     }
 
     /// `URLSession.data(for:)` is iOS 15+, so bridge the iOS 14-compatible
-    /// completion-handler API instead.
-    private static func perform(_ request: URLRequest) async throws -> (Data, URLResponse) {
-        try await withCheckedThrowingContinuation { continuation in
-            URLSession.shared.dataTask(with: request) { data, response, error in
-                if let error = error { continuation.resume(throwing: error); return }
-                guard let data = data, let response = response else {
-                    continuation.resume(throwing: URLError(.badServerResponse))
-                    return
+    /// completion-handler API instead. Stopping a chat turn also cancels the
+    /// in-flight search request.
+    private static func perform(_ request: URLRequest, session: URLSession) async throws -> (Data, URLResponse) {
+        let box = CancellationBox()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let task = session.dataTask(with: request) { data, response, error in
+                    if let error = error { continuation.resume(throwing: error); return }
+                    guard let data = data, let response = response else {
+                        continuation.resume(throwing: URLError(.badServerResponse))
+                        return
+                    }
+                    continuation.resume(returning: (data, response))
                 }
-                continuation.resume(returning: (data, response))
-            }.resume()
+                box.set(task)
+                task.resume()
+            }
+        } onCancel: {
+            box.cancel()
         }
     }
 }

@@ -57,6 +57,8 @@ final class ShellTransparentNet: @unchecked Sendable {
     private var state = State()
     private var entryKey = ""
     private var routesKey = ""
+    private var resolverRetryCount = 0
+    private var resolverRetryScheduled = false
     private var switchPushed = false
     private var pathMonitor: NWPathMonitor?
     private var lastPathKey = ""
@@ -132,6 +134,18 @@ final class ShellTransparentNet: @unchecked Sendable {
             local = LocalNetworks.current()
             resolvers = ISHKernel.xnetGuestResolvers()
             routes = (try? TailscaleNode.shared.hookRoutes(tag: tag, localNetworks: local, resolvers: resolvers)) ?? [:]
+        }
+        if port == nil || !resolvers.isEmpty {
+            resolverRetryCount = 0
+        } else if resolverRetryCount < 8 && !resolverRetryScheduled {
+            resolverRetryCount += 1
+            resolverRetryScheduled = true
+            let retry = resolverRetryCount
+            xnetLogger.info("[Net][Xparent] app: guest resolvers not ready; retry \(retry)/8 in 2s")
+            queue.asyncAfter(deadline: .now() + 2) {
+                self.resolverRetryScheduled = false
+                self.syncOnQueue(reason: reason + " (resolver retry \(retry))")
+            }
         }
         let hook = routes["hook"] as? [String] ?? []
         let exempt = routes["exempt"] as? [String] ?? []

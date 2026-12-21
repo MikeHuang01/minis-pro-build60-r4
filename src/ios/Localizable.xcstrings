@@ -308368,6 +308368,75 @@
           }
         }
       }
+    },
+    "Choose Tavily, Brave Search, or Exa. The key is stored in the Keychain and is not included in prompts or logs. Search API requests follow Settings › Network (Default Route)." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose Tavily, Brave Search, or Exa. The key is stored in the Keychain and is not included in prompts or logs. Search API requests follow Settings › Network (Default Route)."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择 Tavily、Brave Search 或 Exa。密钥保存在钥匙串中，不会写入提示词或日志。搜索 API 请求遵循「设置 › 网络」的默认路由。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇 Tavily、Brave Search 或 Exa。金鑰儲存在鑰匙圈中，不會寫入提示詞或日誌。搜尋 API 請求遵循「設定 › 網路」的預設路由。"
+          }
+        }
+      }
+    },
+    "Automatic only matches official provider endpoints and compatible sign-ins. For a relay or custom base URL, choose the protocol adapter explicitly, or Off." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatic only matches official provider endpoints and compatible sign-ins. For a relay or custom base URL, choose the protocol adapter explicitly, or Off."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「自动」只匹配官方供应商端点和兼容的登录方式。中转站或自定义 Base URL 请手动选择对应协议适配器，或选择关闭。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「自動」只比對官方供應商端點與相容的登入方式。中轉站或自訂 Base URL 請手動選擇對應協定轉接器，或選擇關閉。"
+          }
+        }
+      }
+    },
+    "No Search API key is set. Provider-native search adapters can still answer web_search." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No Search API key is set. Provider-native search adapters can still answer web_search."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "尚未设置搜索 API 密钥。供应商原生搜索适配器仍可响应 web_search。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "尚未設定搜尋 API 金鑰。供應商原生搜尋轉接器仍可回應 web_search。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

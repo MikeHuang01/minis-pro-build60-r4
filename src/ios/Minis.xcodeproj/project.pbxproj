@@ -673,6 +673,7 @@
 		E12B4DD3BC702CC5352D8F4F /* MinisDiagShim.m in Sources */ = {isa = PBXBuildFile; fileRef = E12F4DD3BC702CC5352D8F4F /* MinisDiagShim.m */; };
 		E12BFDC9B8F0792CF76DFB0F /* ISHKernel+TransparentNetShim.m in Sources */ = {isa = PBXBuildFile; fileRef = E12FFDC9B8F0792CF76DFB0F /* ISHKernel+TransparentNetShim.m */; };
 		E12BBDA80C1EEFC7BE5E151B /* BonjourOffload.m in Sources */ = {isa = PBXBuildFile; fileRef = E12FBDA80C1EEFC7BE5E151B /* BonjourOffload.m */; };
+		E12B35003BA2C9F2D0A26F0A /* WebSearchPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12F35003BA2C9F2D0A26F0A /* WebSearchPolicy.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -1552,6 +1553,7 @@
 		E12FFDC9B8F0792CF76DFB0F /* ISHKernel+TransparentNetShim.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = "ISHKernel+TransparentNetShim.m"; path = "NativeOffloads/ISHKernel+TransparentNetShim.m"; sourceTree = "<group>"; };
 		E12FCFD690EB65794943FFCE /* BonjourOffload.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "BonjourOffload.h"; path = "NativeOffloads/BonjourOffload.h"; sourceTree = "<group>"; };
 		E12FBDA80C1EEFC7BE5E151B /* BonjourOffload.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = "BonjourOffload.m"; path = "NativeOffloads/BonjourOffload.m"; sourceTree = "<group>"; };
+		E12F35003BA2C9F2D0A26F0A /* WebSearchPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "WebSearchPolicy.swift"; path = "Agent/WebSearch/WebSearchPolicy.swift"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -1897,6 +1899,7 @@
 				E12FFDC9B8F0792CF76DFB0F /* ISHKernel+TransparentNetShim.m */,
 				E12FCFD690EB65794943FFCE /* BonjourOffload.h */,
 				E12FBDA80C1EEFC7BE5E151B /* BonjourOffload.m */,
+				E12F35003BA2C9F2D0A26F0A /* WebSearchPolicy.swift */,
 			);
 			name = Minis;
 			sourceTree = "<group>";
@@ -3866,6 +3869,7 @@
 				E12B4DD3BC702CC5352D8F4F /* MinisDiagShim.m in Sources */,
 				E12BFDC9B8F0792CF76DFB0F /* ISHKernel+TransparentNetShim.m in Sources */,
 				E12BBDA80C1EEFC7BE5E151B /* BonjourOffload.m in Sources */,
+				E12B35003BA2C9F2D0A26F0A /* WebSearchPolicy.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

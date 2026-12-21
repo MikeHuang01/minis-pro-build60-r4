@@ -700,6 +700,21 @@ struct WebSearchSettingsView: View {
         WebSearchSettings.Provider(rawValue: providerRaw) ?? .tavily
     }
 
+    /// Ready means an independent Search API key is saved OR at least one
+    /// enabled provider can answer web_search natively (Automatic adapter).
+    private var nativeAdapterAvailable: Bool {
+        WebSearchSettings.currentModelHasAdapter
+    }
+
+    private var statusText: String {
+        if provider != .none && !apiKey.isEmpty { return AppLocalized("Web Search is ready.") }
+        if nativeAdapterAvailable {
+            return AppLocalized("No Search API key is set. Provider-native search adapters can still answer web_search.")
+        }
+        if provider == .none { return AppLocalized("Web Search is not configured.") }
+        return AppLocalized("Enter an API key to enable web_search.")
+    }
+
     var body: some View {
         // A plain inset-grouped List (as on the Environment Variables page)
         // keeps every row native on iOS 14 and avoids Form's style-config
@@ -716,7 +731,7 @@ struct WebSearchSettingsView: View {
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
-            Section(header: Text(AppLocalized("Search API")), footer: Text(AppLocalized("Choose Tavily, Brave Search, or Exa. The key is stored in the Keychain and is not included in prompts or logs. Search requests go directly to the selected API."))) {
+            Section(header: Text(AppLocalized("Search API")), footer: Text(AppLocalized("Choose Tavily, Brave Search, or Exa. The key is stored in the Keychain and is not included in prompts or logs. Search API requests follow Settings › Network (Default Route)."))) {
                 Picker(AppLocalized("Provider"), selection: $providerRaw) {
                     ForEach(WebSearchSettings.Provider.allCases) { item in
                         Text(item.title).tag(item.rawValue)
@@ -732,7 +747,7 @@ struct WebSearchSettingsView: View {
                     }
                 }
             }
-            Section(header: Text(AppLocalized("Provider Adapter Overrides"))) {
+            Section(header: Text(AppLocalized("Provider Adapter Overrides")), footer: Text(AppLocalized("Automatic only matches official provider endpoints and compatible sign-ins. For a relay or custom base URL, choose the protocol adapter explicitly, or Off."))) {
                 ForEach(ProviderConfigStore.shared.config.instances) { instance in
                     Picker(instance.label, selection: Binding(
                         get: { WebSearchSettings.adapterOverride(providerId: instance.id) },
@@ -751,7 +766,7 @@ struct WebSearchSettingsView: View {
                 }
             }
             Section {
-                Text(provider == .none ? AppLocalized("Web Search is not configured.") : (apiKey.isEmpty ? AppLocalized("Enter an API key to enable web_search.") : AppLocalized("Web Search is ready.")))
+                Text(statusText)
                     .foregroundColor(provider != .none && !apiKey.isEmpty ? .green : .secondary)
             }
         }

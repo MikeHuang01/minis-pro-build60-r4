@@ -100,6 +100,12 @@ jobs:
       - name: Test stream-open timeout and cancellation
         run: swift src/ios/MinisTests/Standalone/Compat14StreamOpenTests.swift
 
+      # R14: runs the Foundation-only WebSearchPolicy file for real (URLs,
+      # automatic adapter matrix, headers, citations, error redaction) and
+      # checks the app-only wiring contracts.
+      - name: Test Web Search hardening contracts
+        run: swift src/ios/MinisTests/Standalone/WebSearchHardeningTests.swift
+
       - name: Test runtime JIT gating, session telemetry and composer thinking control
         run: |
           failed=0
@@ -646,17 +652,17 @@ jobs:
 
           Source: ${{ github.sha }}
 
-          Thirteenth-round release: R12 fixes and Web Search plus the real iSH xnet transparent network layer, rebuilt with all 25 AOJIT images.
+          Fourteenth-round release: R14 Web Search hardening on top of R13 (all R12/R13 features stay; all 25 AOJIT images and the real iSH xnet transparent network layer are included).
 
-          - AOJIT install: apk fetch --recursive is now called with the plain package name (apk-tools only matches names, never name=version). After download the offline plan must match the online plan exactly; a safe additions-only install is tried first. If preparation fails while the world and installed database are unchanged, the app falls back to the official online apk add and tells the user that existing dependencies may have been upgraded.
-          - AOJIT images: all 25 recorded images are linked (musl, BusyBox, zlib, Python 3.12.16, Node.js 22.23.5, SQLite 3.48.0, OpenSSL libcrypto/libssl, PCRE2, Pillow, libwebp, libjpeg-turbo, NumPy, OpenSSH ssh/scp, and ten CPython extension modules), recorded from the same R10+ JIT runtime ABI c7e70f43 / JIT_CODE_VERSION 11.
-          - Dashboard telemetry: five icons share one 18pt box, the context ring is 18pt instead of 20pt, its compaction number is 9pt instead of 7pt, and all values share one 11pt monospaced font.
-          - Environment Variables: the search field is an opaque fixed row inside the page instead of a translucent navigation-bar drawer that flashed over the Privacy Mode row during the push transition.
-          - About: restores the credit Modified by MikeHuang01 (二改作者：MikeHuang01).
-          - Network: Settings > Network with Network Routing master switch, Default Route and per-feature routes, HTTP/HTTPS/SOCKS5 proxies, built-in Tailscale (browser login link, status, peers, subnet routes, exit node, Exit Node DNS, fail-closed), Local Discovery for minis-bonjour and Shell Container DNS Auto/Custom. AI providers, backup/rclone, MCP, browser and media sessions route through the embedded Go entry. Transparent network: the upstream OpenMinis/ish-arm64 xnet layer (fs/xnet.c, sock.c, fd.h, poll.c) is now compiled into iSH. Guest TCP connect, UDP relay and DNS interception are hooked to the local entry, so programs that ignore proxy environment variables (ssh, nc, static binaries) can follow proxy/Tailscale routes too. Shell proxy variables remain. Real-device Tailscale/proxy/DNS connectivity still needs verification.
-          - Web Search: Agent Tools switch for web_search, Search Source (Follow Current Model or a model group tried in member order), per-provider adapter override (Automatic, Anthropic web_search_20250305, OpenAI Responses web_search, OpenAI Chat web_search_options, Gemini googleSearch, off) and standalone Tavily / Brave Search / Exa API keys in the Keychain. Requests use the provider custom base URL and API key; OAuth-only providers and arbitrary relay dialects may need separate authentication or are not supported yet.
+          - Web Search endpoints now match the chat providers: OpenRouter (https://openrouter.ai/api/v1), xAI (https://api.x.ai/v1), Kimi Code (/coding/v1), GitHub Copilot (no /v1), Anthropic (always /v1/messages), Gemini (base already carries /v1beta, never doubled), OpenAI Chat/Responses, and Azure OpenAI deployments (/openai/deployments/<model>/... with api-key auth).
+          - Automatic adapter selection is address/sign-in/model aware. DeepSeek and any custom-base OpenAI-compatible relay are no longer auto-mapped to OpenAI Chat web_search_options; Automatic only picks known official endpoints whose native tool fits the sign-in. For a relay or custom base choose the protocol adapter explicitly (or a Search API / a model group).
+          - Web Search credentials: API key, a manually pasted bearer token (manual-oauth-token), OpenRouter API key issued by its OAuth login, and xAI/Kimi OAuth bearers. Claude Code, Codex, Gemini Cloud Code and GitHub Copilot sign-ins return an explicit not-supported-for-native-Web-Search message instead of a misleading missing-API-key error.
+          - Search requests follow Settings > Network (provider tag for native adapters, Default Route for Tavily/Brave/Exa), apply the provider custom User-Agent and per-model custom headers (reserved auth/content headers refused), and use a 45s timeout with task cancellation.
+          - Native responses append a de-duplicated Sources list: Anthropic text citations and web_search_tool_result blocks, OpenAI Responses output_text annotations, OpenAI Chat / OpenRouter url_citation annotations, xAI citations, Gemini groundingChunks. The bogus anthropic-beta: web_search_20250305 header is removed (the dated tool type is GA). Gemini uses x-goog-api-key (official host: header only; custom base: also keeps ?key= for GeminiProvider-compatible relays). OpenAI Chat bodies use max_completion_tokens on official OpenAI and max_tokens elsewhere; xAI uses search_parameters Live Search; OpenRouter uses the web plugin.
+          - xnet: ShellTransparentNet now retries (up to 8 times, 2s apart) when the local entry exists but the guest resolv.conf has not been created yet, so DNS interception picks up resolvers without waiting for the 30s health check. Network Routing default remains ON exactly like upstream 1.17; with Default Route = Direct traffic still goes direct.
+          - Web Search settings copy updated (Network routing note, automatic-adapter note for relays, native-adapter status line), with en/zh-Hans/zh-Hant strings.
 
-          Not included in this build: skill description/trigger hints, local Shortcuts wake automation. Device behavior, AOJIT runtime hits and package installation still need on-device confirmation. CI and static checks are not a substitute for on-device acceptance.
+          Not included: OAuth-only native search adapters for Claude Code / Codex / Gemini Cloud Code / Copilot; a streaming citation card; skill description/trigger hints. Device behavior, AOJIT runtime hits, xnet connectivity and package installation still need on-device confirmation. CI and static checks are not a substitute for on-device acceptance.
 
           Packages:
           - MinisPro-unsigned.ipa — unsigned, for sideload signers / TrollStore.
